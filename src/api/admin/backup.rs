@@ -1482,7 +1482,9 @@ fn job_sentences(conversions: &[crate::api::admin::config::ConversionStarted]) -
     conversions
         .iter()
         .filter_map(|c| {
-            c.job_id
+            c.job
+                .as_ref()
+                .ok()
                 .map(|id| format!("a re-encrypt job (job {id}) runs for bucket '{}'", c.bucket))
         })
         .collect()
@@ -2707,11 +2709,9 @@ advanced:\n  event_delivery:\n    enabled: true\n    destinations:\n    - name: 
         reads.push(serde_json::to_string(&sectioned).unwrap());
         reads.push(
             serde_json::to_string(
-                &crate::api::admin::bucket_encryption_view::effective_encryption(
-                    &cfg,
-                    "releases",
-                    Some("hz"),
-                ),
+                &crate::config::BucketPlace::recorded(&cfg, "releases", "hz").and_then(|p| {
+                    crate::api::admin::bucket_encryption_view::effective_encryption(&cfg, &p)
+                }),
             )
             .unwrap(),
         );

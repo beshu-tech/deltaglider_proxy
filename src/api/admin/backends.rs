@@ -99,8 +99,8 @@ pub struct BackendMutationResponse {
     pub warnings: Vec<String>,
     /// The conversions that the write started (buckets that start to
     /// encrypt and hold objects), with their re-encrypt jobs.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub conversions: Vec<super::config::ConversionStarted>,
+    #[serde(flatten)]
+    pub conversions: super::config::Conversions,
     /// The downgrades a confirmation lifts (a 409 refusal).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub encryption_downgrades: Vec<crate::config::EncryptionDowngrade>,
@@ -389,11 +389,8 @@ pub async fn list_bucket_origins(
             let backend = backend_name
                 .as_deref()
                 .and_then(|name| backend_by_name.get(name).copied());
-            let mut effective_encryption = super::bucket_encryption_view::effective_encryption(
-                &cfg,
-                &bucket.name,
-                backend_name.as_deref(),
-            );
+            let mut effective_encryption = crate::config::BucketPlace::listed(&cfg, &bucket)
+                .and_then(|p| super::bucket_encryption_view::effective_encryption(&cfg, &p));
             if let Some(e) = effective_encryption.as_mut() {
                 let verdict = crate::coordination::atomicity::backend_verdict(
                     &cfg,
@@ -542,8 +539,8 @@ pub async fn create_bucket_on_backend(
     // without them is refused before anything is created. A fresh probe;
     // the transition's gate runs again under the lock for a block of the
     // bucket's own.
-    let encrypts = probe
-        .write_encryption_for_bucket(&bucket_key)
+    let encrypts = crate::config::BucketPlace::new_bucket(&probe, &bucket_key)
+        .and_then(|p| probe.write_encryption_at(&p))
         .is_some_and(|w| w.mode == "aes256-gcm-proxy");
     if let Err(r) = match encrypts {
         true => crate::coordination::atomicity::require_atomic_writes(
@@ -668,9 +665,9 @@ pub async fn bucket_encryption_preview(
     let mut cfg = state.config.read().await.clone();
     // The config the create would make (route only), then THE resolver.
     route_bucket(&mut cfg, &key, q.backend.trim(), None)?;
-    let mut e =
-        super::bucket_encryption_view::effective_encryption(&cfg, &key, Some(q.backend.trim()))
-            .ok_or(AdminError::gone(crate::admin_entity::AdminEntity::Backend))?;
+    let mut e = crate::config::BucketPlace::fixed(&cfg, &key)
+        .and_then(|p| super::bucket_encryption_view::effective_encryption(&cfg, &p))
+        .ok_or(AdminError::gone(crate::admin_entity::AdminEntity::Backend))?;
     let verdict = crate::coordination::atomicity::backend_verdict(
         &cfg,
         &state.s3_state.backend_capabilities,
@@ -753,7 +750,7 @@ async fn apply_backend_edit(
             }
             let (status, Json(mut body)) = mutation(ok, None);
             body.warnings = a.warnings;
-            body.conversions = a.conversions;
+            body.conversions = a.conversions.into();
             (status, Json(body)).into_response()
         }
         // An edit that answers 404 names a backend that is gone.
@@ -1157,7 +1154,7 @@ pub async fn legacy_key_usage(
             // A bucket override's legacy key id (THE key resolution).
             let bucket = bucket.to_ascii_lowercase();
             let resolved = cfg
-                .encryption_for_bucket(&bucket)
+                .fixed_encryption(&bucket)
                 .filter(|e| e.from_bucket && e.backend == name)
                 .ok_or(AdminError::no_match(format!(
                     "bucket '{bucket}' has no encryption override on backend '{name}'"
@@ -1181,10 +1178,7 @@ pub async fn legacy_key_usage(
                 continue;
             }
             // The buckets stored on this backend.
-            if cfg
-                .encryption_for_bucket(&b.name)
-                .is_some_and(|e| e.backend == name)
-            {
+            if crate::config::BucketPlace::listed(&cfg, b).is_some_and(|p| p.backend() == name) {
                 if let Some(e) = &b.unavailable {
                     usage.error(format!("{}: {e}", b.name));
                 }

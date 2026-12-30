@@ -2437,28 +2437,34 @@ pub(crate) fn spawn_plaintext_refusal_check(state: &Arc<AppState>, config: &Conf
     let config = config.clone();
     tokio::spawn(async move {
         let engine = state.engine.load_full();
-        let buckets = match engine.list_buckets().await {
+        let rows = match engine.list_bucket_origins().await {
             Ok(b) => b,
             Err(e) => {
                 warn!("plaintext check: the bucket list failed: {e}");
                 return;
             }
         };
-        let refusing = buckets.iter().filter(|b| {
-            config.encryption_for_bucket(b).is_some_and(|e| {
-                matches!(
-                    e.config,
-                    deltaglider_proxy::config::BackendEncryptionConfig::Aes256GcmProxy { .. }
-                )
+        // Each bucket with the encryption of the backend that holds it.
+        let places: Vec<_> = rows
+            .iter()
+            .filter_map(|row| deltaglider_proxy::config::BucketPlace::listed(&config, row))
+            .filter(|place| {
+                config.encryption_of(place).is_some_and(|e| {
+                    matches!(
+                        e.config,
+                        deltaglider_proxy::config::BackendEncryptionConfig::Aes256GcmProxy { .. }
+                    )
+                })
             })
-        });
+            .collect();
         use deltaglider_proxy::maintenance::conversion::{start_at_boot, BootConversion};
         use futures::StreamExt;
         // A few buckets at a time: each scan sends one HEAD per object.
         let (state, config) = (&state, &config);
-        futures::stream::iter(refusing)
-            .for_each_concurrent(BOOT_SCANS_AT_ONCE, |bucket| async move {
-                match start_at_boot(state, config, bucket, SAMPLE).await {
+        futures::stream::iter(&places)
+            .for_each_concurrent(BOOT_SCANS_AT_ONCE, |place| async move {
+                let bucket = place.bucket();
+                match start_at_boot(state, config, place, SAMPLE).await {
                     Ok(BootConversion::WindowOpen | BootConversion::NoPlaintext) => {}
                     Ok(BootConversion::Started { run, job_id }) => info!(
                         "bucket '{bucket}' encrypts with a proxy key and holds plaintext history: \

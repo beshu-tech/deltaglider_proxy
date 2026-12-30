@@ -2181,8 +2181,8 @@ pub fn replication_scope_overlap_error(
     let dest = storage_of(&rule.destination.bucket);
     let src_prefix = crate::replication::normalize_prefix(&rule.source.prefix);
     let dest_prefix = crate::replication::normalize_prefix(&rule.destination.prefix);
-    crate::replication::destination_covers_source(src == dest, &src_prefix, &dest_prefix).then(
-        || {
+    crate::replication::destination_covers_source(src.may_share(&dest), &src_prefix, &dest_prefix)
+        .then(|| {
             format!(
                 "replication rule '{}': the destination {}/{} contains the source {}/{} \
                  (both are the storage {src}). The rule would find its own source objects \
@@ -2190,8 +2190,7 @@ pub fn replication_scope_overlap_error(
                  prefix outside the source, or another bucket.",
                 rule.name, rule.destination.bucket, dest_prefix, rule.source.bucket, src_prefix,
             )
-        },
-    )
+        })
 }
 
 /// Enabled rules whose output is copied again with a LONGER key, without end:
@@ -4289,7 +4288,7 @@ mod tests {
     /// Every bucket is its own storage on one backend.
     fn plain(bucket: &str) -> crate::config::StorageKey {
         crate::config::StorageKey {
-            backend: "default".into(),
+            backend: Some("default".into()),
             real_bucket: bucket.into(),
         }
     }
@@ -4626,7 +4625,7 @@ mod tests {
     fn replication_gate_rejects_an_aliased_destination_that_contains_its_source() {
         // `releases` and `downloads` both route to hetzner-fsn1/releases.
         let aliased = |b: &str| crate::config::StorageKey {
-            backend: "hetzner-fsn1".into(),
+            backend: Some("hetzner-fsn1".into()),
             real_bucket: if b == "downloads" {
                 "releases".into()
             } else {

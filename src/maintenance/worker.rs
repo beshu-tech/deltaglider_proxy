@@ -1102,6 +1102,35 @@ fn settle_gate_switch(now_conditional: bool, saved: Result<(), String>) -> Resul
     }
 }
 
+/// The place of the job's bucket now ([`crate::config::BucketPlace::resolve`]),
+/// checked against the backend the job was queued with (`recorded`). Any other
+/// answer stops the run before it writes: retried, never settled.
+async fn checked_place(
+    config: &SharedConfig,
+    state: &AppState,
+    bucket: &str,
+    recorded: Option<&str>,
+) -> Result<crate::config::BucketPlace, Stop> {
+    let Some(recorded) = recorded else {
+        return Err(Stop::Failed(format!(
+            "the job has no recorded backend for bucket '{bucket}'; start the re-encrypt again"
+        )));
+    };
+    let cfg = config.read().await.clone();
+    let engine = state.engine.load_full();
+    let place = crate::config::BucketPlace::resolve(engine.storage(), &cfg, bucket)
+        .await
+        .map_err(|e| Stop::FailedTransient(format!("{e}; the run stops and is retried")))?;
+    if place.backend() != recorded {
+        return Err(Stop::FailedTransient(format!(
+            "bucket '{bucket}' is now on backend '{}', not on backend '{recorded}' where the job \
+             started; the run stops and is retried",
+            place.backend()
+        )));
+    }
+    Ok(place)
+}
+
 /// The three phases, resumable at page granularity. Returns Err(reason)
 /// only for job-fatal conditions (per-object failures are recorded and
 /// skipped over instead).
@@ -1118,6 +1147,8 @@ async fn execute_phases(
     // conditional on what the job read (judged again now: a backend
     // definition can change while a job waits). ──
     let mut params = super::conversion::ReencryptParams::of(job.params.as_deref());
+    let recorded = params.place.clone();
+    let place = checked_place(config, state, bucket, recorded.as_deref()).await?;
     // ── Encryption needs atomic writes (N2): a run that encrypts with a
     // proxy key starts only on a backend with a CAS verdict for its
     // current definition, else after a fresh probe that proves them (a
@@ -1125,12 +1156,12 @@ async fn execute_phases(
     {
         let cfg = config.read().await.clone();
         if matches!(
-            resolve_desired(&cfg, bucket),
+            resolve_desired(&cfg, &place),
             Ok(super::DesiredEncryption::Proxy { .. })
         ) {
             let what = format!("the re-encrypt job of bucket '{bucket}'");
             if let Err(r) =
-                crate::coordination::atomicity::proven_for_bucket(state, &cfg, bucket, &what).await
+                crate::coordination::atomicity::proven_for_bucket(state, &cfg, &place, &what).await
             {
                 return Err(match r.verdict {
                     crate::coordination::CapabilityVerdict::Unknown { .. } => {
@@ -1143,7 +1174,7 @@ async fn execute_phases(
     }
     let conditional = {
         let cfg = config.read().await.clone();
-        super::conversion::rewrites_are_conditional(state, &cfg, bucket).await
+        super::conversion::rewrites_are_conditional(state, &cfg, &place).await
     };
     if conditional != params.conditional_writes {
         params.conditional_writes = conditional;
@@ -1185,6 +1216,10 @@ async fn execute_phases(
 
     let mut visitor = Reencrypt {
         config,
+        place: PlaceCheck::Live {
+            state,
+            recorded: recorded.as_deref(),
+        },
         bucket,
         desired: None,
         writes_plaintext: false,
@@ -1203,11 +1238,12 @@ async fn execute_phases(
     // ── Phase: references (deltaspace reference.bin blobs) ──
     if phase == "references" {
         holder.check().await?;
+        let place = checked_place(config, state, bucket, recorded.as_deref()).await?;
         let (desired, writes_plaintext) = {
             let cfg = config.read().await;
-            let desired = resolve_desired(&cfg, bucket)
+            let desired = resolve_desired(&cfg, &place)
                 .map_err(|e| format!("config changed mid-run: {e}"))?;
-            (desired, super::bucket_writes_plaintext(&cfg, bucket))
+            (desired, super::bucket_writes_plaintext(&cfg, &place))
         };
         let engine = state.engine.load().clone();
         // The objects walk read them (one listing of the bucket, not two);
@@ -1293,6 +1329,7 @@ async fn execute_phases(
                  object(s) were not converted: a run that converts every object deletes them"
             ));
         } else {
+            checked_place(config, state, bucket, recorded.as_deref()).await?;
             let (deleted, given_up) =
                 purge_plaintext_versions(state, db, holder, job, &Counters::of(&row)).await?;
             notes.push(format!("{deleted} noncurrent plaintext version(s) deleted"));
@@ -1310,6 +1347,7 @@ async fn execute_phases(
     }
 
     // ── Close the conversion: only when nothing failed, by identity. ──
+    checked_place(config, state, bucket, recorded.as_deref()).await?;
     let row = current_row(db, job).await;
     // Every adoption of the job, a resumed run's included (the row counts
     // them; the in-memory count is this process's run only).
@@ -1569,10 +1607,24 @@ where
     }
 }
 
+/// How a re-encrypt page finds the place of its bucket.
+#[derive(Clone, Copy)]
+enum PlaceCheck<'a> {
+    /// [`checked_place`] against the backend the job was queued with.
+    Live {
+        state: &'a AppState,
+        recorded: Option<&'a str>,
+    },
+    /// Unit tests of a visit: the config's only backend.
+    #[cfg(test)]
+    Fixed,
+}
+
 /// The reencrypt per-object step: rewrite an object whose at-rest state
 /// does not match the backend's current mode.
 struct Reencrypt<'a> {
     config: &'a SharedConfig,
+    place: PlaceCheck<'a>,
     bucket: &'a str,
     desired: Option<DesiredEncryption>,
     /// The bucket writes plaintext (its rule serves plaintext): its
@@ -1594,12 +1646,21 @@ impl ObjectVisitor for Reencrypt<'_> {
         // Re-resolve the desired state every page: a config apply mid-run
         // swaps the engine; the job must follow (or abort if the mode
         // became unsupported).
+        let place = match self.place {
+            PlaceCheck::Live { state, recorded } => {
+                checked_place(self.config, state, self.bucket, recorded).await?
+            }
+            #[cfg(test)]
+            PlaceCheck::Fixed => {
+                crate::config::BucketPlace::fixed(&*self.config.read().await, self.bucket)
+                    .expect("a test bucket on the only backend")
+            }
+        };
         let cfg = self.config.read().await;
         self.desired = Some(
-            resolve_desired(&cfg, self.bucket)
-                .map_err(|e| format!("config changed mid-run: {e}"))?,
+            resolve_desired(&cfg, &place).map_err(|e| format!("config changed mid-run: {e}"))?,
         );
-        self.writes_plaintext = super::bucket_writes_plaintext(&cfg, self.bucket);
+        self.writes_plaintext = super::bucket_writes_plaintext(&cfg, &place);
         Ok(())
     }
 
@@ -2879,6 +2940,50 @@ mod tests {
     }
 
     use super::*;
+
+    /// Every step of a re-encrypt run that writes, deletes or closes runs
+    /// after a place check: run start, each page, references, purge, close.
+    #[test]
+    fn every_step_of_a_reencrypt_run_checks_the_place_first() {
+        crate::source_scan::subject::require_defined(
+            "every_step_of_a_reencrypt_run_checks_the_place_first",
+            &[
+                "checked_place",
+                "execute_phases",
+                "worker::purge_plaintext_versions",
+            ],
+        );
+        let body = crate::source_scan::fn_body(include_str!("worker.rs"), "execute_phases");
+        let checks: Vec<usize> = body
+            .match_indices("checked_place(")
+            .map(|(i, _)| i)
+            .collect();
+        let before = |needle: &str| {
+            let at = body
+                .find(needle)
+                .unwrap_or_else(|| panic!("execute_phases lost `{needle}`"));
+            assert!(
+                checks.iter().any(|c| *c < at),
+                "no place check before `{needle}`"
+            );
+            at
+        };
+        let gate = before("rewrites_are_conditional(");
+        let refs = before("rewrite_reference_if_needed(");
+        let purge = before("purge_plaintext_versions(state");
+        let close = before("conversion::finish(");
+        // One check between each pair of steps, not one for all.
+        for (from, to) in [(gate, refs), (refs, purge), (purge, close)] {
+            assert!(checks.iter().any(|c| *c > from && *c < to), "{from}..{to}");
+        }
+        let text = include_str!("worker.rs");
+        let visitor = &text[text.find("impl ObjectVisitor for Reencrypt<'_>").unwrap()..];
+        let page = crate::source_scan::fn_body(visitor, "begin_page");
+        assert!(
+            page.contains("checked_place("),
+            "each page checks the place"
+        );
+    }
 
     /// The drain's stop after its deadline, from the counts re-read then
     /// (background first, then the total; the guard lowers them in the

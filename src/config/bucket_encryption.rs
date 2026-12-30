@@ -589,11 +589,11 @@ impl Config {
         // Owner decision 4: replication from an encrypted bucket into a
         // plaintext one is allowed, with a warning.
         let encrypts = |bucket: &str| {
-            self.encryption_for_bucket(bucket)
+            self.fixed_encryption(bucket)
                 .is_some_and(|e| e.config.mode_tag() != "none")
         };
         let plaintext = |bucket: &str| {
-            self.encryption_for_bucket(bucket)
+            self.fixed_encryption(bucket)
                 .is_some_and(|e| e.config.mode_tag() == "none")
         };
         for rule in &self.replication.rules {
@@ -771,10 +771,9 @@ impl Config {
             {
                 continue;
             }
-            let (Some(before), Some(after)) = (
-                old.encryption_for_bucket(name),
-                self.encryption_for_bucket(name),
-            ) else {
+            let (Some(before), Some(after)) =
+                (old.fixed_encryption(name), self.fixed_encryption(name))
+            else {
                 continue;
             };
             let id = |e: &BucketEncryption<'_>| {

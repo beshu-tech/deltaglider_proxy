@@ -123,8 +123,8 @@ pub struct SectionApplyResponse {
     pub conversion_preview: Vec<super::ConversionPreview>,
     /// Apply only: the conversions the apply started, with their
     /// re-encrypt jobs.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub conversions: Vec<super::ConversionStarted>,
+    #[serde(flatten)]
+    pub conversions: super::Conversions,
     /// A change refused for lack of atomic writes (N2): the backend, the
     /// probe result in plain words and the doc link.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -169,7 +169,7 @@ fn reject(status: StatusCode, error: impl Into<String>) -> Response {
             error: Some(error.into()),
             diff: None,
             conversion_preview: Vec::new(),
-            conversions: Vec::new(),
+            conversions: Default::default(),
         }),
     )
         .into_response()
@@ -384,7 +384,7 @@ fn shape_section(section: SectionName, result: WriteResult) -> Response {
                 error: Some(error),
                 diff,
                 conversion_preview: Vec::new(),
-                conversions: Vec::new(),
+                conversions: Default::default(),
             };
             write::respond(r.status, body, &refs, None)
         }
@@ -409,7 +409,7 @@ fn shape_section(section: SectionName, result: WriteResult) -> Response {
                 error: None,
                 diff,
                 conversion_preview: conversions,
-                conversions: Vec::new(),
+                conversions: Default::default(),
             };
             write::respond(StatusCode::OK, body, &refs, None)
         }
@@ -454,7 +454,7 @@ fn shape_section(section: SectionName, result: WriteResult) -> Response {
                 error: None,
                 diff,
                 conversion_preview: Vec::new(),
-                conversions,
+                conversions: conversions.into(),
             };
             let etag = super::version::etag(&version);
             write::respond(status, body, &refs, Some(etag))

@@ -984,6 +984,124 @@ impl RoutingBackend {
 }
 
 impl RoutingBackend {
+    /// The origin rows of the per-backend `results` (a failed backend keeps placeholder rows).
+    fn origins_of(&self, results: Vec<BackendListing>) -> Result<Vec<BucketListing>, StorageError> {
+        let mut candidates: Vec<(String, u8, String, BucketListing)> = Vec::new();
+        let mut any_ok = false;
+        for (backend_name, res) in &results {
+            match res {
+                Ok(buckets) => {
+                    any_ok = true;
+                    for (real_bucket, creation_date) in buckets {
+                        let priority = if !route_names_of(&self.routes, backend_name, real_bucket)
+                            .is_empty()
+                        {
+                            0
+                        } else if backend_name == &self.default_backend {
+                            1
+                        } else {
+                            2
+                        };
+                        for virtual_name in self.listed_names(backend_name, real_bucket) {
+                            let real_bucket_alias = (real_bucket.as_str() != virtual_name.as_str())
+                                .then(|| real_bucket.clone());
+                            candidates.push((
+                                virtual_name.clone(),
+                                priority,
+                                backend_name.clone(),
+                                BucketListing {
+                                    name: virtual_name,
+                                    creation_date: Some(*creation_date),
+                                    backend_name: Some(backend_name.clone()),
+                                    real_bucket: real_bucket_alias,
+                                    unavailable: None,
+                                },
+                            ));
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::error!(
+                        "Failed to list bucket origins from backend '{}': {} — results may be incomplete",
+                        backend_name,
+                        e
+                    );
+                    // Don't DROP this backend's buckets — synthesize placeholders
+                    // flagged unavailable (verbatim origin error), from the union
+                    // of CONFIG routes and the LAST-KNOWN-GOOD listing (routes
+                    // alone miss default-backend buckets). A route names the origin
+                    // of its bucket (priority 0, as a live routed listing); an
+                    // unrouted one has 3, so a live listing wins; no fabricated date.
+                    let origin = e.to_string();
+                    let mut push = |virtual_name: String, real_alias: Option<String>| {
+                        if Self::is_listing_plumbing(&virtual_name) {
+                            return;
+                        }
+                        let routed_here = self
+                            .routes
+                            .get(&virtual_name)
+                            .is_some_and(|route| route.backend_name == *backend_name);
+                        candidates.push((
+                            virtual_name.clone(),
+                            if routed_here { 0 } else { 3 },
+                            backend_name.clone(),
+                            BucketListing {
+                                name: virtual_name,
+                                creation_date: None,
+                                backend_name: Some(backend_name.clone()),
+                                real_bucket: real_alias,
+                                unavailable: Some(origin.clone()),
+                            },
+                        ));
+                    };
+                    for (virtual_name, route) in &self.routes {
+                        if route.backend_name != *backend_name {
+                            continue;
+                        }
+                        let real_alias = route
+                            .real_bucket
+                            .as_ref()
+                            .filter(|rb| rb.as_str() != virtual_name.as_str())
+                            .cloned();
+                        push(virtual_name.clone(), real_alias);
+                    }
+                    let snapshot = self
+                        .health
+                        .lock()
+                        .last_known
+                        .get(backend_name)
+                        .map(|(_, roster)| roster.clone());
+                    for (real_bucket, _) in snapshot.unwrap_or_default() {
+                        for virtual_name in self.listed_names(backend_name, &real_bucket) {
+                            let real_alias = (real_bucket.as_str() != virtual_name.as_str())
+                                .then(|| real_bucket.clone());
+                            push(virtual_name, real_alias);
+                        }
+                    }
+                }
+            }
+        }
+        if !any_ok && candidates.is_empty() {
+            // Nothing reachable AND nothing declared/remembered → surface the
+            // aggregate error rather than an empty list.
+            if let Some(e) = Self::total_failure_error(&results) {
+                return Err(e);
+            }
+        }
+
+        // Deduplicate by the same preference order used for request routing:
+        // explicit route, default backend, then stable backend-name order.
+        candidates.sort_by(|a, b| (&a.0, a.1, &a.2).cmp(&(&b.0, b.1, &b.2)));
+        let mut all_buckets: HashMap<String, BucketListing> = HashMap::new();
+        for (name, _, _, bucket) in candidates {
+            all_buckets.entry(name).or_insert(bucket);
+        }
+
+        let mut result: Vec<_> = all_buckets.into_values().collect();
+        result.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(result)
+    }
+
     /// Every backend's ListBuckets, asked now, past the rosters and the freshness window.
     async fn live_listings(&self) -> Vec<BackendListing> {
         let mut names: Vec<&String> = self.backends.keys().collect();
@@ -1138,120 +1256,35 @@ impl StorageBackend for RoutingBackend {
     /// compact provider badges without changing S3-compatible XML semantics.
     async fn list_bucket_origins(&self) -> Result<Vec<BucketListing>, StorageError> {
         let results = self.gather_listings().await;
-        let mut candidates: Vec<(String, u8, String, BucketListing)> = Vec::new();
-        let mut any_ok = false;
-        for (backend_name, res) in &results {
-            match res {
-                Ok(buckets) => {
-                    any_ok = true;
-                    for (real_bucket, creation_date) in buckets {
-                        let priority = if !route_names_of(&self.routes, backend_name, real_bucket)
-                            .is_empty()
-                        {
-                            0
-                        } else if backend_name == &self.default_backend {
-                            1
-                        } else {
-                            2
-                        };
-                        for virtual_name in self.listed_names(backend_name, real_bucket) {
-                            let real_bucket_alias = (real_bucket.as_str() != virtual_name.as_str())
-                                .then(|| real_bucket.clone());
-                            candidates.push((
-                                virtual_name.clone(),
-                                priority,
-                                backend_name.clone(),
-                                BucketListing {
-                                    name: virtual_name,
-                                    creation_date: Some(*creation_date),
-                                    backend_name: Some(backend_name.clone()),
-                                    real_bucket: real_bucket_alias,
-                                    unavailable: None,
-                                },
-                            ));
-                        }
-                    }
-                }
-                Err(e) => {
-                    tracing::error!(
-                        "Failed to list bucket origins from backend '{}': {} — results may be incomplete",
-                        backend_name,
-                        e
-                    );
-                    // Don't DROP this backend's buckets — synthesize placeholders
-                    // flagged unavailable (verbatim origin error), from the union
-                    // of CONFIG routes and the LAST-KNOWN-GOOD listing (routes
-                    // alone miss default-backend buckets). A route names the origin
-                    // of its bucket (priority 0, as a live routed listing); an
-                    // unrouted one has 3, so a live listing wins; no fabricated date.
-                    let origin = e.to_string();
-                    let mut push = |virtual_name: String, real_alias: Option<String>| {
-                        if Self::is_listing_plumbing(&virtual_name) {
-                            return;
-                        }
-                        let routed_here = self
-                            .routes
-                            .get(&virtual_name)
-                            .is_some_and(|route| route.backend_name == *backend_name);
-                        candidates.push((
-                            virtual_name.clone(),
-                            if routed_here { 0 } else { 3 },
-                            backend_name.clone(),
-                            BucketListing {
-                                name: virtual_name,
-                                creation_date: None,
-                                backend_name: Some(backend_name.clone()),
-                                real_bucket: real_alias,
-                                unavailable: Some(origin.clone()),
-                            },
-                        ));
-                    };
-                    for (virtual_name, route) in &self.routes {
-                        if route.backend_name != *backend_name {
-                            continue;
-                        }
-                        let real_alias = route
-                            .real_bucket
-                            .as_ref()
-                            .filter(|rb| rb.as_str() != virtual_name.as_str())
-                            .cloned();
-                        push(virtual_name.clone(), real_alias);
-                    }
-                    let snapshot = self
-                        .health
-                        .lock()
-                        .last_known
-                        .get(backend_name)
-                        .map(|(_, roster)| roster.clone());
-                    for (real_bucket, _) in snapshot.unwrap_or_default() {
-                        for virtual_name in self.listed_names(backend_name, &real_bucket) {
-                            let real_alias = (real_bucket.as_str() != virtual_name.as_str())
-                                .then(|| real_bucket.clone());
-                            push(virtual_name, real_alias);
-                        }
-                    }
-                }
-            }
-        }
-        if !any_ok && candidates.is_empty() {
-            // Nothing reachable AND nothing declared/remembered → surface the
-            // aggregate error rather than an empty list.
-            if let Some(e) = Self::total_failure_error(&results) {
-                return Err(e);
-            }
-        }
+        self.origins_of(results)
+    }
 
-        // Deduplicate by the same preference order used for request routing:
-        // explicit route, default backend, then stable backend-name order.
-        candidates.sort_by(|a, b| (&a.0, a.1, &a.2).cmp(&(&b.0, b.1, &b.2)));
-        let mut all_buckets: HashMap<String, BucketListing> = HashMap::new();
-        for (name, _, _, bucket) in candidates {
-            all_buckets.entry(name).or_insert(bucket);
+    async fn list_bucket_origins_complete(
+        &self,
+        must_answer: &std::collections::BTreeSet<String>,
+    ) -> Result<Vec<BucketListing>, StorageError> {
+        let listed = self.live_listings().await;
+        if let Some((name, Err(e))) = listed
+            .iter()
+            .find(|(name, r)| r.is_err() && must_answer.contains(name))
+        {
+            return Err(StorageError::Unavailable(format!(
+                "backend '{name}' did not list its buckets: {e}"
+            )));
         }
+        self.origins_of(listed)
+    }
 
-        let mut result: Vec<_> = all_buckets.into_values().collect();
-        result.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(result)
+    async fn bucket_holder(&self, bucket: &str) -> crate::storage::BucketHolder {
+        use crate::storage::BucketHolder;
+        if let Some(route) = self.routes.get(bucket) {
+            return BucketHolder::Backend(route.backend_name.clone());
+        }
+        match self.resolver.resolve(bucket, Lookup::Probe).await {
+            (name, Probed::Found | Probed::No) => BucketHolder::Backend(name),
+            (_, Probed::Absent) => BucketHolder::Absent,
+            (_, Probed::Failed(_)) => BucketHolder::Undetermined,
+        }
     }
 
     async fn head_bucket(&self, bucket: &str) -> Result<bool, StorageError> {

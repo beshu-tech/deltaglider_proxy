@@ -2909,6 +2909,13 @@ impl<B: StorageBackend + Send + Sync + 'static> StorageBackend for EncryptingBac
     ) -> Result<crate::storage::VersionPurgePage, crate::storage::StorageError> {
         // A delete: the witness gate of a write.
         self.check_write(bucket).await?;
+        // Only where this backend encrypts the bucket; here, plaintext versions are its own data.
+        if self.writes_plaintext(bucket) {
+            return Err(crate::storage::StorageError::Encryption(format!(
+                "bucket '{bucket}' is not encrypted with a proxy key on this backend, so its \
+                 plaintext versions are not deleted"
+            )));
+        }
         self.inner.purge_plaintext_versions(bucket, cursor).await
     }
     async fn bucket_versioning(&self, bucket: &str) -> Result<bool, crate::storage::StorageError> {

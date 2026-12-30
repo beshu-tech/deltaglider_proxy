@@ -584,20 +584,30 @@ async fn apply_async(
     }
     // Buckets that start to encrypt with objects in them: the server opened
     // their conversion windows and queued the re-encrypt jobs.
-    for c in body
-        .get("conversions")
-        .and_then(|v| v.as_array())
-        .into_iter()
-        .flatten()
-    {
-        let bucket = c.get("bucket").and_then(|v| v.as_str()).unwrap_or("?");
-        let run = c.get("run").and_then(|v| v.as_str()).unwrap_or("?");
-        match c.get("job_id").and_then(|v| v.as_i64()) {
-            Some(id) => eprintln!(
-                "conversion: bucket '{bucket}' (run {run}): re-encrypt job maintenance:{id} queued"
-            ),
-            None => eprintln!("conversion: bucket '{bucket}' (run {run}): no job queued"),
-        }
+    let listed = |field: &str| {
+        body.get(field)
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default()
+    };
+    let text = |c: &serde_json::Value, f: &str| {
+        c.get(f).and_then(|v| v.as_str()).unwrap_or("?").to_string()
+    };
+    for c in listed("conversions") {
+        let id = c.get("job_id").and_then(|v| v.as_i64()).unwrap_or_default();
+        eprintln!(
+            "conversion: bucket '{}' (run {}): re-encrypt job maintenance:{id} queued",
+            text(&c, "bucket"),
+            text(&c, "run")
+        );
+    }
+    for c in listed("conversions_without_job") {
+        eprintln!(
+            "conversion: bucket '{}' (run {}): no job queued: {}",
+            text(&c, "bucket"),
+            text(&c, "run"),
+            text(&c, "reason")
+        );
     }
 
     let applied = body

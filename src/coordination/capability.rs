@@ -285,6 +285,7 @@ pub fn client_writable_s3_backends(
         if policy.replication_target_only {
             continue;
         }
+        // Exempt from `BucketPlace`: a config-time gate; an unfixed bucket counts on the default.
         let Some((backend_name, backend)) = config.effective_backend_for_bucket(bucket) else {
             continue; // undefined backend: refused by Config::check_fatal()
         };
@@ -614,9 +615,8 @@ pub async fn migrate_target_capability_gate(
         .buckets
         .iter()
         .find(|(b, _)| {
-            config
-                .effective_backend_for_bucket(b)
-                .is_some_and(|(n, _)| n == target_backend)
+            crate::config::BucketPlace::fixed(config, b)
+                .is_some_and(|p| p.backend() == target_backend)
         })
         .map(|(b, _)| config.real_bucket_name(b))
         .unwrap_or_else(|| config.real_bucket_name(bucket));

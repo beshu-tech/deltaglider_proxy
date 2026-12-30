@@ -41,7 +41,7 @@ fn a_bucket_override_is_the_buckets_encryption() {
     )))
     .unwrap();
     assert!(cfg.check_fatal().is_empty(), "{:?}", cfg.check_fatal());
-    let e = cfg.encryption_for_bucket("db-archive").unwrap();
+    let e = cfg.fixed_encryption("db-archive").unwrap();
     assert!(e.from_bucket);
     assert_eq!(e.backend, "local-disk");
     assert_eq!(e.config.primary_key(), Some(KB));
@@ -54,7 +54,7 @@ fn a_bucket_override_is_the_buckets_encryption() {
             ..Default::default()
         },
     );
-    let e = cfg2.encryption_for_bucket("downloads").unwrap();
+    let e = cfg2.fixed_encryption("downloads").unwrap();
     assert!(!e.from_bucket);
     assert_eq!(e.config.primary_key(), Some(KA));
     // The override round-trips through the canonical (persist) YAML.
@@ -437,14 +437,15 @@ fn the_resolver_finds_the_override_by_real_bucket() {
         "{{ backend: local-disk, alias: real-archive, encryption: {{ mode: aes256-gcm-proxy, key: \"{KB}\", key_id: db-archive-b }} }}"
     )))
     .unwrap();
-    // `real-archive` has no policy; it routes to the default `local-disk`.
+    // `real-archive` has no policy; the router finds it on `local-disk`.
     cfg.default_backend = Some("local-disk".into());
-    let e = cfg.encryption_for_bucket("real-archive").unwrap();
+    let place = BucketPlace::recorded(&cfg, "real-archive", "local-disk").unwrap();
+    let e = cfg.encryption_of(&place).unwrap();
     assert!(e.from_bucket, "the real name resolves to the override");
     assert_eq!(e.owner.as_deref(), Some("db-archive"));
     assert_eq!(e.site_keys().primary_id(), Some("db-archive-b"));
     assert_eq!(
-        crate::maintenance::resolve_desired(&cfg, "real-archive").unwrap(),
+        crate::maintenance::resolve_desired(&cfg, &place).unwrap(),
         crate::maintenance::DesiredEncryption::Proxy {
             key_id: "db-archive-b".into()
         }
@@ -538,28 +539,25 @@ storage:
 #[test]
 fn a_listed_bucket_takes_the_encryption_of_the_backend_that_holds_it() {
     let cfg = Config::from_yaml_str(&named("{ backend: local-disk }")).unwrap();
-    // `stray` has no route: by config it is on the default (hetzner-fsn1).
-    let e = cfg.encryption_for_bucket("stray").unwrap();
-    assert_eq!(
-        (e.backend.as_str(), e.config.mode_tag()),
-        ("hetzner-fsn1", "none")
-    );
-    let e = cfg
-        .encryption_for_listed_bucket("stray", Some("local-disk"))
-        .unwrap();
+    let row = |name: &str, backend: &str| crate::storage::BucketListing {
+        name: name.into(),
+        creation_date: None,
+        backend_name: Some(backend.into()),
+        real_bucket: None,
+        unavailable: None,
+    };
+    // `stray` has no route: the config alone has no answer.
+    assert!(BucketPlace::fixed(&cfg, "stray").is_none());
+    let place = BucketPlace::listed(&cfg, &row("stray", "local-disk")).unwrap();
+    let e = cfg.encryption_of(&place).unwrap();
     assert_eq!(e.backend, "local-disk");
     assert_eq!(e.config.mode_tag(), "aes256-gcm-proxy");
     assert!(!e.from_bucket);
     // A routed bucket ignores the listing.
-    let e = cfg
-        .encryption_for_listed_bucket("releases", Some("local-disk"))
-        .unwrap();
-    assert_eq!(e.backend, "hetzner-fsn1");
-    // An unknown backend name changes nothing.
-    let e = cfg
-        .encryption_for_listed_bucket("stray", Some("gone"))
-        .unwrap();
-    assert_eq!(e.backend, "hetzner-fsn1");
+    let place = BucketPlace::listed(&cfg, &row("releases", "local-disk")).unwrap();
+    assert_eq!(cfg.encryption_of(&place).unwrap().backend, "hetzner-fsn1");
+    // An unknown backend name has no place.
+    assert!(BucketPlace::listed(&cfg, &row("stray", "gone")).is_none());
 }
 
 /// Review P2 (defects 1 and 2): a bucket that does not exist on its
@@ -875,7 +873,7 @@ fn previous_locations_accepts_old_bucket_names_and_round_trips() {
     let doc = restored("[db-archive-2025, old.bucket]");
     let cfg = Config::from_yaml_str(&doc).unwrap();
     assert!(cfg.check_fatal().is_empty(), "{:?}", cfg.check_fatal());
-    let e = cfg.encryption_for_bucket("db-archive").unwrap();
+    let e = cfg.fixed_encryption("db-archive").unwrap();
     assert_eq!(
         e.config.previous_locations(),
         ["db-archive-2025", "old.bucket"]
@@ -883,7 +881,7 @@ fn previous_locations_accepts_old_bucket_names_and_round_trips() {
     let again = Config::from_yaml_str(&cfg.to_canonical_yaml().unwrap()).unwrap();
     assert_eq!(
         again
-            .encryption_for_bucket("db-archive")
+            .fixed_encryption("db-archive")
             .unwrap()
             .config
             .previous_locations(),

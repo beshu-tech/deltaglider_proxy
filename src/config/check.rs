@@ -297,7 +297,7 @@ impl Config {
                     continue;
                 }
                 for (other, okey, omarked) in &resolved {
-                    if other != name && !omarked && okey == key {
+                    if other != name && !omarked && okey.may_share(key) {
                         warnings.push(format!(
                             "bucket '{other}' aliases the same storage as bucket '{name}' which is \
                              configured for replication targets only, but '{other}' is NOT marked — client \
@@ -319,8 +319,9 @@ impl Config {
                     crate::replication::normalize_prefix(&a.destination.prefix),
                     crate::replication::normalize_prefix(&b.destination.prefix),
                 );
-                let same_storage = self.storage_key_of(&a.destination.bucket)
-                    == self.storage_key_of(&b.destination.bucket);
+                let same_storage = self
+                    .storage_key_of(&a.destination.bucket)
+                    .may_share(&self.storage_key_of(&b.destination.bucket));
                 if same_storage && (ap.starts_with(&bp) || bp.starts_with(&ap)) {
                     warnings.push(format!(
                         "replication rules '{}' and '{}' both write into the storage {} \

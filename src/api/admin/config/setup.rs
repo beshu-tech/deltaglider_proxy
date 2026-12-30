@@ -406,7 +406,7 @@ async fn run_setup(
                 error: None,
                 current_version: None,
                 persist_error: None,
-                conversions: Vec::new(),
+                conversions: Default::default(),
                 atomic_writes: None,
                 encryption_downgrades: Vec::new(),
                 open_access: None,

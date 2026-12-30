@@ -64,6 +64,10 @@ pub struct TestSeams {
     /// a test can turn a backend's verdict to CAS without a restart (the
     /// next probe, e.g. "Check again", sees it).
     pub force_noncas_while_file: Option<std::path::PathBuf>,
+    /// `DGP_TEST_PLACE_FILE`: while this file exists, each of its lines
+    /// `<bucket>=<backend>` (or `<bucket>=?`: no answer) replaces that
+    /// bucket's answer in `BucketPlace::resolve`.
+    pub place_file: Option<std::path::PathBuf>,
     /// `DGP_TEST_CONVERSION_GRACE_SECS`: the grace after a conversion's
     /// cutoff (default 300 s), so a test can plant an object after it.
     pub conversion_grace_secs: Option<i64>,
@@ -240,6 +244,9 @@ impl TestSeams {
             force_noncas_while_file: env("DGP_TEST_FORCE_NONCAS_WHILE_FILE")
                 .filter(|v| !v.is_empty())
                 .map(std::path::PathBuf::from),
+            place_file: env("DGP_TEST_PLACE_FILE")
+                .filter(|v| !v.is_empty())
+                .map(std::path::PathBuf::from),
             conversion_grace_secs: lookup_parse::<i64>(env, "DGP_TEST_CONVERSION_GRACE_SECS")
                 .filter(|n| *n >= 0),
             conversion_window_secs: lookup_parse::<i64>(env, "DGP_TEST_CONVERSION_WINDOW_SECS")
@@ -303,6 +310,7 @@ pub const SEAM_ENV_VARS: &[&str] = &[
     "DGP_TEST_MAX_JOB_PAGES",
     "DGP_TEST_FORCE_NONCAS_BACKEND",
     "DGP_TEST_FORCE_NONCAS_WHILE_FILE",
+    "DGP_TEST_PLACE_FILE",
     "DGP_TEST_CONVERSION_GRACE_SECS",
     "DGP_TEST_CONVERSION_WINDOW_SECS",
     "DGP_TEST_UNFINISHED_IDLE_SECS",
@@ -431,6 +439,7 @@ mod tests {
             ("DGP_TEST_PUT_DROP_COMPLETE_ANSWER", "true"),
             ("DGP_TEST_DISK_MONITOR_FREE_PERCENT", "8"),
             ("DGP_TEST_DISK_MONITOR_FREE_FILE", "/tmp/free"),
+            ("DGP_TEST_PLACE_FILE", "/tmp/place"),
             ("DGP_TEST_MAINTENANCE_DEFER_SECS", "2"),
             ("DGP_TEST_RESTORE_IAM_BARRIER", "/tmp/barrier"),
         ]);
@@ -439,6 +448,7 @@ mod tests {
         assert!(t.put_drop_complete_answer);
         assert_eq!(t.disk_monitor_free_percent, Some(8));
         assert_eq!(t.disk_monitor_free_file, Some("/tmp/free".into()));
+        assert_eq!(t.place_file, Some("/tmp/place".into()));
         assert_eq!(t.maintenance_defer_secs, Some(2));
         assert_eq!(t.copy_object_max_bytes, Some(5 * 1024 * 1024));
         assert_eq!(t.copy_part_bytes, Some(6 * 1024 * 1024));

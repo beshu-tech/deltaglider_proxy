@@ -218,6 +218,7 @@ impl BackendShare {
             .load()
             .storage()
             .resolved_backend_name(&bucket)
+            // Exempt from `BucketPlace`: availability only, fails open (see config::bucket_place).
             .or_else(|| {
                 cfg.effective_backend_for_bucket(&bucket)
                     .map(|(name, _)| name)

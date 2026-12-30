@@ -145,11 +145,10 @@ fn probe_candidates(config: &Config, backend: &str, hint: Option<&str>) -> Vec<S
         if name.starts_with(crate::maintenance::migrate::TRANSIENT_PREFIX) {
             continue;
         }
-        if config
-            .effective_backend_for_bucket(name)
-            .is_some_and(|(b, _)| b == backend)
+        if let Some(place) =
+            crate::config::BucketPlace::fixed(config, name).filter(|p| p.backend() == backend)
         {
-            let real = config.real_bucket_name(name);
+            let real = place.real_bucket().to_string();
             if !out.contains(&real) {
                 out.push(real);
             }
@@ -277,102 +276,56 @@ pub async fn require_atomic_writes(
     }
 }
 
-/// The backend that the writes of `bucket` go to under `config`: the
-/// config's answer for a bucket it names, else the router's (a bucket that
-/// the config does not name can live on any backend; the router finds it,
-/// see [`crate::storage::StorageBackend::bucket_home`]). `Err`: the reason
-/// it could not be determined.
-pub async fn bucket_backend(
-    app: &crate::api::handlers::AppState,
-    config: &Config,
-    bucket: &str,
-) -> Result<String, String> {
-    use crate::storage::{BucketHome, StorageBackend};
-    let key = bucket.to_ascii_lowercase();
-    if config.buckets.contains_key(&key) {
-        return config
-            .effective_backend_for_bucket(&key)
-            .map(|(name, _)| name)
-            .ok_or_else(|| format!("bucket '{bucket}' routes to an unknown backend"));
-    }
-    match app.engine.load().storage().bucket_home(&key).await {
-        BucketHome::Backend(name) if config.backend_by_name(&name).is_some() => Ok(name),
-        BucketHome::Backend(name) => Err(format!(
-            "bucket '{bucket}' is on backend '{name}', which the config does not define"
-        )),
-        BucketHome::Default => Ok(config.default_backend_name()),
-        BucketHome::Undetermined => Err(format!(
-            "the backend of bucket '{bucket}' could not be determined (a backend did not answer)"
-        )),
-    }
-}
-
-/// The backend of `bucket` ([`bucket_backend`]), or the refusal of `what`
-/// when it cannot be determined.
-async fn backend_or_refusal(
-    app: &crate::api::handlers::AppState,
-    config: &Config,
-    bucket: &str,
-    what: &str,
-) -> Result<String, AtomicityRefusal> {
-    bucket_backend(app, config, bucket)
-        .await
-        .map_err(|reason| AtomicityRefusal {
-            backend: "(unknown)".to_string(),
-            verdict: CapabilityVerdict::Unknown { reason },
-            what: what.to_string(),
-        })
-}
-
-/// [`require_atomic_writes`] (a FRESH probe) for the backend that the
-/// writes of `bucket` really go to ([`bucket_backend`]), with the
-/// bucket's real name as the probe hint.
+/// [`require_atomic_writes`] (a FRESH probe) for the backend that holds
+/// the bucket, with the bucket's real name as the probe hint.
 pub async fn require_for_bucket(
     app: &crate::api::handlers::AppState,
     config: &Config,
-    bucket: &str,
+    place: &crate::config::BucketPlace,
     what: &str,
 ) -> Result<AtomicWrites, AtomicityRefusal> {
-    let backend = backend_or_refusal(app, config, bucket, what).await?;
-    let real = config.real_bucket_name(bucket);
     require_atomic_writes(
         config,
         &app.backend_capabilities,
-        &backend,
-        Some(&real),
+        place.backend(),
+        Some(place.real_bucket()),
         what,
     )
     .await
 }
 
-/// Atomic writes on the backend of `bucket`, proven by the cached CAS
-/// verdict of the backend's current definition, else by a fresh probe
-/// ([`require_for_bucket`]). For a job's run start: the action that queued
-/// it already probed fresh.
+/// Atomic writes on the backend that holds the bucket, proven by the
+/// cached CAS verdict of the backend's current definition, else by a fresh
+/// probe ([`require_for_bucket`]). For a job's run start: the action that
+/// queued it already probed fresh.
 pub async fn proven_for_bucket(
     app: &crate::api::handlers::AppState,
     config: &Config,
-    bucket: &str,
+    place: &crate::config::BucketPlace,
     what: &str,
 ) -> Result<AtomicWrites, AtomicityRefusal> {
-    let backend = backend_or_refusal(app, config, bucket, what).await?;
-    let forced = forced_noncas_backends().contains(&backend);
+    let backend = place.backend();
+    let forced = forced_noncas_backends().iter().any(|b| b == backend);
     let cached_cas = config
-        .backend_by_name(&backend)
-        .and_then(|def| app.backend_capabilities.get(&backend, def))
+        .backend_by_name(backend)
+        .and_then(|def| app.backend_capabilities.get(backend, def))
         .is_some_and(|v| matches!(v, CapabilityVerdict::CasVerified { .. }));
     if cached_cas && !forced {
-        return Ok(AtomicWrites { backend });
+        return Ok(AtomicWrites {
+            backend: backend.to_string(),
+        });
     }
-    let real = config.real_bucket_name(bucket);
-    require_atomic_writes(
-        config,
-        &app.backend_capabilities,
-        &backend,
-        Some(&real),
-        what,
-    )
-    .await
+    require_for_bucket(app, config, place, what).await
+}
+
+/// The refusal of `what` when the place of its bucket could not be
+/// resolved ([`crate::config::BucketPlace::resolve`]).
+pub fn unresolved_refusal(reason: String, what: &str) -> AtomicityRefusal {
+    AtomicityRefusal {
+        backend: "(unknown)".to_string(),
+        verdict: CapabilityVerdict::Unknown { reason },
+        what: what.to_string(),
+    }
 }
 
 /// The apply gate (config apply, validate, section and field writes, CLI

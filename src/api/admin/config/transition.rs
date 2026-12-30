@@ -510,7 +510,8 @@ async fn start_conversions(
     let planned = super::conversion_start::plan_all(engine, old_cfg, new_cfg, 1).await?;
     let buckets: Vec<&str> = planned.starting.iter().map(|p| p.bucket.as_str()).collect();
     super::conversion_start::refuse_active_jobs(app, &buckets, true).await?;
-    let started = super::conversion_start::open(engine, &planned.starting, headers).await?;
+    let started =
+        super::conversion_start::open(engine, new_cfg, &planned.starting, headers).await?;
     Ok((started, planned.stopping))
 }
 

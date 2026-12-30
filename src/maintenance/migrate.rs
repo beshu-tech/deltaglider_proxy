@@ -407,7 +407,7 @@ pub fn aliases_of(
     let bucket = bucket.to_ascii_lowercase();
     let real = real_bucket_name(&cfg.buckets, &bucket).to_ascii_lowercase();
     let on = |backend: &str| crate::config::StorageKey {
-        backend: backend.to_string(),
+        backend: Some(backend.to_string()),
         real_bucket: real.clone(),
     };
     let (source, target) = (on(from_backend), on(target_backend));
@@ -416,7 +416,7 @@ pub fn aliases_of(
         .filter(|name| **name != bucket && !name.starts_with(TRANSIENT_PREFIX))
         .filter(|name| {
             let key = cfg.storage_key_of(name);
-            key == source || key == target
+            key.may_share(&source) || key.may_share(&target)
         })
         .cloned()
         .collect()
@@ -1272,7 +1272,8 @@ impl MigrateRun<'_> {
     /// checked per object (native SSE).
     async fn desired_at_rest(&self) -> Option<super::DesiredEncryption> {
         let cfg = self.mutator.read().await;
-        super::resolve_desired(&cfg, &self.params.transient_key).ok()
+        let place = crate::config::BucketPlace::fixed(&cfg, &self.params.transient_key)?;
+        super::resolve_desired(&cfg, &place).ok()
     }
 
     /// [`alias_refusal`] of this job, under the live config.
@@ -1352,7 +1353,8 @@ impl MigrateRun<'_> {
         let marker = super::conversion::observe(&engine, &self.job.bucket).await;
         let writes_plaintext = {
             let cfg = self.mutator.read().await;
-            super::bucket_writes_plaintext(&cfg, &self.job.bucket)
+            crate::config::BucketPlace::recorded(&cfg, &self.job.bucket, &self.params.from_backend)
+                .is_some_and(|place| super::bucket_writes_plaintext(&cfg, &place))
         };
         c.begin_walk();
         let mut step = CopyStep {

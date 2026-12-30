@@ -342,11 +342,10 @@ pub fn stops_encryption(before: Option<&WriteEncryption>, after: Option<&WriteEn
 }
 
 impl Config {
-    /// The write encryption of a configured bucket name, or `None` when it
+    /// The write encryption of the bucket at `place`, or `None` when it
     /// routes to an undefined backend.
-    pub fn write_encryption_for_bucket(&self, bucket: &str) -> Option<WriteEncryption> {
-        self.encryption_for_bucket(bucket)
-            .map(|e| e.write_encryption())
+    pub fn write_encryption_at(&self, place: &super::BucketPlace) -> Option<WriteEncryption> {
+        self.encryption_of(place).map(|e| e.write_encryption())
     }
 
     /// The encryption of each backend's own site (what a bucket that the
@@ -414,8 +413,11 @@ impl Config {
             // The new side at the backend that will serve the bucket's objects (F6), not the default.
             let serving = self.serving_backend_after(old, name);
             let (Some(b), Some(a)) = (
-                old.encryption_for_bucket(name),
-                self.encryption_for_listed_bucket(name, serving.as_deref()),
+                old.fixed_encryption(name),
+                serving
+                    .as_deref()
+                    .and_then(|b| super::BucketPlace::recorded(self, name, b))
+                    .and_then(|p| self.encryption_of(&p)),
             ) else {
                 continue;
             };
@@ -440,25 +442,23 @@ impl Config {
     /// from `old` to `self` starts their conversion (marker + re-encrypt
     /// job, `docs/plan/encryption-conversion-marker.md` section 4). See
     /// [`starts_conversion`]. Migrate's transient routes are internal.
-    pub fn buckets_starting_conversion(
+    pub fn buckets_starting_conversion<'p>(
         &self,
         old: &Config,
-        listed: &[(String, Option<String>)],
-    ) -> Vec<String> {
-        let write = |c: &Config, name: &str, held: Option<&str>| {
-            c.encryption_for_listed_bucket(name, held)
-                .map(|e| e.write_encryption())
-        };
+        listed: &'p [super::BucketPlace],
+    ) -> Vec<&'p super::BucketPlace> {
         listed
             .iter()
-            .filter(|(name, _)| !name.starts_with(crate::maintenance::migrate::TRANSIENT_PREFIX))
-            .filter(|(name, held)| {
-                let Some(after) = write(self, name, held.as_deref()) else {
+            .filter(|p| {
+                !p.bucket()
+                    .starts_with(crate::maintenance::migrate::TRANSIENT_PREFIX)
+            })
+            .filter(|p| {
+                let Some(after) = self.write_encryption_at(p) else {
                     return false;
                 };
-                starts_conversion(write(old, name, held.as_deref()).as_ref(), &after)
+                starts_conversion(old.write_encryption_at(p).as_ref(), &after)
             })
-            .map(|(name, _)| name.to_ascii_lowercase())
             .collect()
     }
 
@@ -468,22 +468,52 @@ impl Config {
     pub fn buckets_stopping_encryption(
         &self,
         old: &Config,
-        listed: &[(String, Option<String>)],
+        listed: &[super::BucketPlace],
     ) -> Vec<String> {
-        let write = |c: &Config, name: &str, held: Option<&str>| {
-            c.encryption_for_listed_bucket(name, held)
-                .map(|e| e.write_encryption())
-        };
         listed
             .iter()
-            .filter(|(name, _)| !name.starts_with(crate::maintenance::migrate::TRANSIENT_PREFIX))
-            .filter(|(name, held)| {
+            .filter(|p| {
+                !p.bucket()
+                    .starts_with(crate::maintenance::migrate::TRANSIENT_PREFIX)
+            })
+            .filter(|p| {
                 stops_encryption(
-                    write(old, name, held.as_deref()).as_ref(),
-                    write(self, name, held.as_deref()).as_ref(),
+                    old.write_encryption_at(p).as_ref(),
+                    self.write_encryption_at(p).as_ref(),
                 )
             })
-            .map(|(name, _)| name.to_ascii_lowercase())
+            .map(|p| p.bucket().to_string())
+            .collect()
+    }
+
+    /// The backends that must list their buckets before an apply from `old`
+    /// plans its conversions: a bucket held there could start or stop one.
+    pub fn backends_that_must_list(&self, old: &Config) -> std::collections::BTreeSet<String> {
+        // "" stands for every bucket that neither config names.
+        let mut names = std::collections::BTreeSet::from([String::new()]);
+        for cfg in [self, old] {
+            for name in cfg.buckets.keys() {
+                names.insert(name.clone());
+                if let Some((_, real)) = cfg.bucket_storage(name) {
+                    names.insert(real);
+                }
+            }
+        }
+        let moves = |p: &super::BucketPlace| {
+            let (before, after) = (old.write_encryption_at(p), self.write_encryption_at(p));
+            after
+                .as_ref()
+                .is_some_and(|a| starts_conversion(before.as_ref(), a))
+                || stops_encryption(before.as_ref(), after.as_ref())
+        };
+        self.backends
+            .iter()
+            .map(|b| b.name.to_string())
+            .filter(|backend| {
+                names.iter().any(|n| {
+                    super::BucketPlace::recorded(self, n, backend).is_some_and(|p| moves(&p))
+                })
+            })
             .collect()
     }
 
@@ -556,7 +586,7 @@ impl Config {
             if name.starts_with(crate::maintenance::migrate::TRANSIENT_PREFIX) {
                 continue;
             }
-            let Some(a) = self.encryption_for_bucket(name) else {
+            let Some(a) = self.fixed_encryption(name) else {
                 continue;
             };
             let wa = a.write_encryption();
@@ -564,7 +594,7 @@ impl Config {
                 continue;
             }
             let unchanged = old
-                .encryption_for_bucket(name)
+                .fixed_encryption(name)
                 .is_some_and(|b| b.backend == a.backend && b.write_encryption() == wa);
             if !unchanged {
                 out.push(AtomicWriteTarget {
@@ -589,7 +619,7 @@ impl Config {
             if name.starts_with(crate::maintenance::migrate::TRANSIENT_PREFIX) {
                 continue;
             }
-            if let Some(e) = self.encryption_for_bucket(name) {
+            if let Some(e) = self.fixed_encryption(name) {
                 if proxy(&e.write_encryption()) {
                     buckets.insert(name.to_ascii_lowercase(), e.backend.clone());
                 }
@@ -602,9 +632,11 @@ impl Config {
             .map(|(n, _)| n)
             .collect();
         ProxyEncryptedStorage {
+            // A bucket that the router places counts as one the config does not name.
             configured: self
                 .buckets
                 .keys()
+                .filter(|b| super::BucketPlace::fixed(self, b).is_some())
                 .map(|b| b.to_ascii_lowercase())
                 .collect(),
             buckets,
@@ -856,8 +888,8 @@ mod tests {
             ),
         );
         let (wa, wb) = (
-            a.write_encryption_for_bucket("releases").unwrap(),
-            b.write_encryption_for_bucket("releases").unwrap(),
+            a.fixed_encryption("releases").unwrap().write_encryption(),
+            b.fixed_encryption("releases").unwrap().write_encryption(),
         );
         assert_eq!(wa.key_id, wb.key_id);
         assert_ne!(wa, wb);
@@ -916,26 +948,59 @@ mod tests {
         }
     }
 
+    /// Only a backend where a held bucket could start or stop a conversion
+    /// must list its buckets for the apply.
+    #[test]
+    fn only_a_backend_whose_buckets_may_convert_must_list() {
+        let set = |v: &[&str]| -> std::collections::BTreeSet<String> {
+            v.iter().map(|s| s.to_string()).collect()
+        };
+        let pinned = "    downloads: { backend: hetzner-fsn1 }\n";
+        let plain = cfg("", pinned);
+        assert!(plain.backends_that_must_list(&plain).is_empty());
+        let local = cfg(&local_aes(KA, "local-a"), pinned);
+        assert_eq!(local.backends_that_must_list(&plain), set(&["local-disk"]));
+        assert_eq!(plain.backends_that_must_list(&local), set(&["local-disk"]));
+        // A rotation of the backend key moves nothing.
+        let rotated = cfg(&local_aes(KB, "local-b"), pinned);
+        assert!(rotated.backends_that_must_list(&local).is_empty());
+        // An unpinned bucket's own block: any backend can hold that bucket.
+        let own = cfg(
+            "",
+            &format!(
+                "{pinned}    releases: {{ encryption: {} }}\n",
+                aes(KB, "rel")
+            ),
+        );
+        assert_eq!(
+            own.backends_that_must_list(&plain),
+            set(&["hetzner-fsn1", "local-disk"])
+        );
+    }
+
     /// The listed buckets that an apply converts: an own block, an
     /// inherited backend change, an unnamed bucket on the default backend;
     /// not a rotation.
     #[test]
     fn the_buckets_starting_conversion_follow_their_effective_encryption() {
-        let listed: Vec<(String, Option<String>)> = [
+        let names = "    releases: { backend: local-disk }\n    db-archive: { backend: local-disk }\n    downloads: { backend: hetzner-fsn1 }\n";
+        let plain = cfg("", names);
+        let listed: Vec<crate::config::BucketPlace> = [
             ("releases", "local-disk"),
             ("db-archive", "local-disk"),
             ("downloads", "hetzner-fsn1"),
             ("unnamed", "local-disk"),
         ]
         .iter()
-        .map(|(b, h)| (b.to_string(), Some(h.to_string())))
+        .map(|(b, h)| crate::config::BucketPlace::recorded(&plain, b, h).unwrap())
         .collect();
-        let names = "    releases: { backend: local-disk }\n    db-archive: { backend: local-disk }\n    downloads: { backend: hetzner-fsn1 }\n";
-        let plain = cfg("", names);
+        let names_of = |v: Vec<&crate::config::BucketPlace>| -> Vec<String> {
+            v.into_iter().map(|p| p.bucket().to_string()).collect()
+        };
         // The backend starts to encrypt: every bucket on it that inherits.
         let backend = cfg(&local_aes(KA, "local-a"), names);
         assert_eq!(
-            backend.buckets_starting_conversion(&plain, &listed),
+            names_of(backend.buckets_starting_conversion(&plain, &listed)),
             ["releases", "db-archive", "unnamed"]
         );
         // A rotation of the backend key: none.
@@ -952,7 +1017,7 @@ mod tests {
             ),
         );
         assert_eq!(
-            own.buckets_starting_conversion(&plain, &listed),
+            names_of(own.buckets_starting_conversion(&plain, &listed)),
             ["db-archive"]
         );
         // A bucket's `mode: none` block removed: it starts to inherit.
@@ -961,7 +1026,7 @@ mod tests {
             "    releases: { backend: local-disk, encryption: { mode: none } }\n    db-archive: { backend: local-disk }\n    downloads: { backend: hetzner-fsn1 }\n",
         );
         assert_eq!(
-            backend.buckets_starting_conversion(&off, &listed),
+            names_of(backend.buckets_starting_conversion(&off, &listed)),
             ["releases"]
         );
     }

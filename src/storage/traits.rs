@@ -27,6 +27,21 @@ pub enum BucketHome {
     Undetermined,
 }
 
+/// Where a bucket's objects are, by a HeadBucket round sent now
+/// ([`StorageBackend::bucket_holder`]): the answer of
+/// [`crate::config::BucketPlace::resolve`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BucketHolder {
+    /// An explicit route, or the backend that answered that it has the bucket.
+    Backend(String),
+    /// No router: the one backend.
+    Single,
+    /// Every backend answered that it does not have the bucket.
+    Absent,
+    /// A backend did not answer.
+    Undetermined,
+}
+
 #[derive(Debug, Clone)]
 pub struct BucketListing {
     pub name: String,
@@ -1262,6 +1277,16 @@ pub trait StorageBackend: Send + Sync {
         self.list_buckets()
     }
 
+    /// [`Self::list_bucket_origins`] asked of every backend now, that fails
+    /// when a backend named in `must_answer` does not answer.
+    fn list_bucket_origins_complete(
+        &self,
+        must_answer: &std::collections::BTreeSet<String>,
+    ) -> impl Future<Output = Result<Vec<BucketListing>, StorageError>> + Send {
+        let _ = must_answer;
+        self.list_bucket_origins()
+    }
+
     /// List all buckets with their creation dates.
     /// Default implementation falls back to `list_buckets()` with current time.
     fn list_buckets_with_dates(
@@ -1805,6 +1830,13 @@ pub trait StorageBackend: Send + Sync {
     /// backend is [`BucketHome::Default`].
     fn bucket_home(&self, _bucket: &str) -> impl Future<Output = BucketHome> + Send {
         async { BucketHome::Default }
+    }
+
+    /// Where `bucket`'s objects are, by a HeadBucket round sent now (no
+    /// cached answer). Only `RoutingBackend` routes; a single backend is
+    /// [`BucketHolder::Single`].
+    fn bucket_holder(&self, _bucket: &str) -> impl Future<Output = BucketHolder> + Send {
+        async { BucketHolder::Single }
     }
 
     /// [`Self::bucket_home`] from memory only: [`BucketHome::Undetermined`]

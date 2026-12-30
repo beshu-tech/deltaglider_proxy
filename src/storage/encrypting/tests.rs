@@ -3491,3 +3491,21 @@ mod opaque_etag_transition_tests {
         }
     }
 }
+
+/// The version purge deletes plaintext versions only where this backend
+/// encrypts the bucket: elsewhere they are the bucket's own data.
+#[tokio::test]
+async fn the_purge_refuses_a_bucket_that_this_backend_does_not_encrypt() {
+    let plain = fs(EncryptionConfig::default()).await;
+    let refused = plain.w.purge_plaintext_versions("b", None).await;
+    assert!(
+        matches!(&refused, Err(StorageError::Encryption(m)) if m.contains("not encrypted")),
+        "{refused:?}"
+    );
+    let encrypting = fs(keyed(key(7), "k7")).await;
+    encrypting
+        .w
+        .purge_plaintext_versions("b", None)
+        .await
+        .expect("a bucket that this backend encrypts");
+}

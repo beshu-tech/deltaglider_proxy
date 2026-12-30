@@ -115,8 +115,8 @@ pub struct ConfigApplyResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub persist_error: Option<String>,
     /// The conversions that the apply started, with their re-encrypt jobs.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub conversions: Vec<super::ConversionStarted>,
+    #[serde(flatten)]
+    pub conversions: super::Conversions,
     /// A change refused for lack of atomic writes (N2): the backend, the
     /// probe result in plain words and the doc link.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -487,7 +487,7 @@ fn shape_validate(result: WriteResult) -> Response {
                 warnings,
                 existing_warnings: Vec::new(),
                 error: Some(error),
-                conversions: Vec::new(),
+                conversions: Default::default(),
             };
             write::respond(status, body, &refs, None)
         };
@@ -616,7 +616,7 @@ pub(super) fn shape_apply(outcome: Outcome) -> (StatusCode, ConfigApplyResponse)
         error: Some(error),
         current_version: None,
         persist_error: None,
-        conversions: Vec::new(),
+        conversions: Default::default(),
     };
     match outcome {
         Outcome::Conflict { current } => {
@@ -682,7 +682,7 @@ pub(super) fn shape_apply(outcome: Outcome) -> (StatusCode, ConfigApplyResponse)
                 error: None,
                 current_version: None,
                 persist_error,
-                conversions,
+                conversions: conversions.into(),
             };
             (status, resp)
         }

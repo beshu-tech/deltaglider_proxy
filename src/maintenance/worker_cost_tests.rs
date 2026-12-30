@@ -25,6 +25,11 @@ struct Env {
     _dir: tempfile::TempDir,
 }
 
+/// The params of a test row: a re-encrypt job records the place of its bucket.
+fn placed(kind: &str) -> Option<&'static str> {
+    (kind == "reencrypt").then_some(r#"{"place":"default"}"#)
+}
+
 /// A re-encrypt job on bucket `b` holding `objects` plain objects (the
 /// job reads each one and rewrites none).
 async fn env(objects: usize) -> Env {
@@ -57,7 +62,14 @@ fn env_of(kind: &str, engine: crate::deltaglider::DynEngine, fake: Arc<FakeS3>) 
     };
     let db = JobsDb::in_memory("k").unwrap();
     db.jobs()
-        .oneoff_create(kind, "b", "counting", None, "admin", unique_created_at())
+        .oneoff_create(
+            kind,
+            "b",
+            "counting",
+            placed(kind),
+            "admin",
+            unique_created_at(),
+        )
         .unwrap()
         .unwrap();
     fake.clear();
@@ -285,7 +297,14 @@ async fn run_kind(engine: crate::deltaglider::DynEngine, fake: &FakeS3, kind: &s
     };
     let db = JobsDb::in_memory("k").unwrap();
     db.jobs()
-        .oneoff_create(kind, "b", "counting", None, "admin", unique_created_at())
+        .oneoff_create(
+            kind,
+            "b",
+            "counting",
+            placed(kind),
+            "admin",
+            unique_created_at(),
+        )
         .unwrap()
         .unwrap();
     let db = Arc::new(Mutex::new(db));
@@ -716,7 +735,7 @@ async fn a_resumed_walk_lists_the_references() {
             "reencrypt",
             "b",
             "counting",
-            None,
+            placed("reencrypt"),
             "admin",
             unique_created_at(),
         )
@@ -819,7 +838,7 @@ async fn the_worker_drains_at_start_and_wakes_when_a_row_comes_due() {
                 "reencrypt",
                 "c",
                 "counting",
-                None,
+                placed("reencrypt"),
                 "admin",
                 unique_created_at(),
             )
@@ -918,7 +937,7 @@ async fn env_own_spool_with(objects: usize, budget: u64) -> Env {
             "reencrypt",
             "b",
             "counting",
-            None,
+            placed("reencrypt"),
             "admin",
             unique_created_at(),
         )
@@ -1614,17 +1633,19 @@ async fn a_disk_wait_marks_the_gate_only_in_the_phases_where_it_is_safe() {
             .spool_dir()
             .gate()
             .set(crate::disk_watch::Level::Ok);
-        let params = (kind == "migrate").then(|| {
-            serde_json::to_string(&super::super::migrate::MigrateParams {
-                disk_wait: false,
-                target_backend: "default".into(),
-                delete_source: false,
-                transient_key: "__dgmigrate_b_0".into(),
-                from_backend: "default".into(),
-                target: super::super::migrate::MigrateTarget::Empty,
+        let params = (kind == "migrate")
+            .then(|| {
+                serde_json::to_string(&super::super::migrate::MigrateParams {
+                    disk_wait: false,
+                    target_backend: "default".into(),
+                    delete_source: false,
+                    transient_key: "__dgmigrate_b_0".into(),
+                    from_backend: "default".into(),
+                    target: super::super::migrate::MigrateTarget::Empty,
+                })
+                .unwrap()
             })
-            .unwrap()
-        });
+            .or_else(|| placed(kind).map(str::to_string));
         let db = JobsDb::in_memory("k").unwrap();
         db.jobs()
             .oneoff_create(
@@ -1693,6 +1714,7 @@ async fn a_large_reencrypt_visit_at_a_full_spool_disk_defers_and_leaves_the_obje
     let adoptions = crate::maintenance::conversion::Adoptions::default();
     let visitor = Reencrypt {
         config: &e.config,
+        place: PlaceCheck::Fixed,
         bucket: "b",
         desired: Some(DesiredEncryption::Proxy {
             key_id: "k1".into(),
@@ -1765,6 +1787,7 @@ async fn a_large_reencrypt_visit_at_a_spool_refusing_by_use_defers() {
     let adoptions = crate::maintenance::conversion::Adoptions::default();
     let visitor = Reencrypt {
         config: &e.config,
+        place: PlaceCheck::Fixed,
         bucket: "b",
         desired: Some(DesiredEncryption::Proxy {
             key_id: "k1".into(),
@@ -1827,6 +1850,7 @@ async fn a_reencrypt_visit_of_an_object_that_never_fits_beside_its_ciphertext_fa
     let config: SharedConfig = cfg.into_shared();
     let visitor = Reencrypt {
         config: &config,
+        place: PlaceCheck::Fixed,
         bucket: "b",
         desired: Some(DesiredEncryption::Proxy {
             key_id: "k1".into(),
@@ -1987,7 +2011,14 @@ async fn a_version_that_never_answers_fails_alone_after_five_runs() {
         .lock()
         .await
         .jobs()
-        .oneoff_create("reencrypt", "b", "purge-versions", None, "admin", 77_001)
+        .oneoff_create(
+            "reencrypt",
+            "b",
+            "purge-versions",
+            placed("reencrypt"),
+            "admin",
+            77_001,
+        )
         .unwrap()
         .unwrap();
     let first = Arc::new(std::sync::atomic::AtomicBool::new(true));

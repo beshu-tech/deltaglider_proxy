@@ -41,7 +41,7 @@ use serde::Serialize;
 
 use super::transition::TransitionError;
 use crate::api::handlers::AppState;
-use crate::config::Config;
+use crate::config::{BucketPlace, Config};
 use crate::config_db::job_store::RuleKind;
 use crate::deltaglider::DynEngine;
 use crate::maintenance::conversion::{NotQueued, QueuedReencrypt, ReencryptParams};
@@ -93,10 +93,15 @@ pub struct ConversionPreview {
     /// The backend did not say whether it keeps old versions (the error).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub versioning_error: Option<String>,
+    /// The backend that holds the bucket when the change was planned.
+    #[serde(skip)]
+    pub(crate) place: BucketPlace,
 }
 
-/// One conversion that an apply started.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// One conversion that an apply started. A response shows it in
+/// `conversions` (with its job) or `conversions_without_job`
+/// ([`Conversions`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConversionStarted {
     pub bucket: String,
     /// The run id of the marker (hex): shared by every instance.
@@ -105,18 +110,118 @@ pub struct ConversionStarted {
     /// apply, a leftover): its run id stays, its cutoff and deadline are
     /// this apply's.
     pub reused: bool,
-    /// The re-encrypt job on this node; `None` when it could not be
-    /// queued (the response's warnings say why).
-    pub job_id: Option<i64>,
+    /// The re-encrypt job on this node, or why none was queued.
+    pub job: Result<i64, NoJob>,
     /// The backend keeps old versions of the bucket.
     pub versioned: bool,
     /// The job deletes the noncurrent plaintext versions after it
     /// converted every object ([`PURGE_HEADER`]; a versioned bucket only).
     pub purge_plaintext_versions: bool,
-    #[serde(skip)]
     pub(crate) run_id: RunId,
-    #[serde(skip)]
     pub(crate) versioning_error: Option<String>,
+    pub(crate) place: BucketPlace,
+}
+
+/// Why an apply that opened a conversion window queued no re-encrypt job.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NoJob {
+    pub kind: NoJobKind,
+    pub reason: String,
+}
+
+/// The class of a [`NoJob`], for the UI's advice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoJobKind {
+    /// Not queued yet: the commit comes first.
+    Pending,
+    /// Another job became active on the bucket: Resume after it ends.
+    ActiveJob,
+    /// The bucket's backend has no proven atomic writes.
+    NotAtomic,
+    /// The jobs database refused the row.
+    Failed,
+    /// A later change stopped the bucket's encryption with a proxy key.
+    NotEncrypting,
+}
+
+/// The conversions of a write's response: two lists, one per outcome.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Conversions(pub Vec<ConversionStarted>);
+
+#[derive(Serialize)]
+struct WithJob<'a> {
+    bucket: &'a str,
+    run: &'a str,
+    reused: bool,
+    job_id: i64,
+    versioned: bool,
+    purge_plaintext_versions: bool,
+}
+
+#[derive(Serialize)]
+struct WithoutJob<'a> {
+    bucket: &'a str,
+    run: &'a str,
+    reused: bool,
+    versioned: bool,
+    #[serde(flatten)]
+    why: &'a NoJob,
+}
+
+impl Serialize for Conversions {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut with = Vec::new();
+        let mut without = Vec::new();
+        for c in &self.0 {
+            match &c.job {
+                Ok(job_id) => with.push(WithJob {
+                    bucket: &c.bucket,
+                    run: &c.run,
+                    reused: c.reused,
+                    job_id: *job_id,
+                    versioned: c.versioned,
+                    purge_plaintext_versions: c.purge_plaintext_versions,
+                }),
+                Err(why) => without.push(WithoutJob {
+                    bucket: &c.bucket,
+                    run: &c.run,
+                    reused: c.reused,
+                    versioned: c.versioned,
+                    why,
+                }),
+            }
+        }
+        // Each list is absent when empty.
+        let mut m = s.serialize_map(None)?;
+        if !with.is_empty() {
+            m.serialize_entry("conversions", &with)?;
+        }
+        if !without.is_empty() {
+            m.serialize_entry("conversions_without_job", &without)?;
+        }
+        m.end()
+    }
+}
+
+impl std::ops::Deref for Conversions {
+    type Target = Vec<ConversionStarted>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Conversions {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl From<Vec<ConversionStarted>> for Conversions {
+    fn from(v: Vec<ConversionStarted>) -> Self {
+        Self(v)
+    }
 }
 
 /// The request header of a config write that asks the re-encrypt jobs it
@@ -164,22 +269,27 @@ pub(crate) async fn plan_all(
     if !may_start(old, new) {
         return Ok(Planned::default());
     }
-    let listed = engine.list_bucket_origins().await.map_err(|e| {
-        format!(
-            "the change moves the encryption of buckets, and the proxy could not list the \
-             buckets to find the ones that hold objects: {e}"
-        )
-    })?;
+    // A backend where a bucket could start or stop a conversion must answer.
+    let listed = engine
+        .storage()
+        .list_bucket_origins_complete(&new.backends_that_must_list(old))
+        .await
+        .map_err(|e| {
+            format!(
+                "the change moves the encryption of buckets, and the proxy could not list the \
+                 buckets of every backend to find the ones that hold objects: {e}"
+            )
+        })?;
     let registry = engine.bucket_policy_registry();
-    let pairs: Vec<(String, Option<String>)> = listed
-        .into_iter()
-        .filter(|b| !registry.is_reserved(&b.name))
-        .map(|b| (b.name, b.backend_name))
+    let places: Vec<BucketPlace> = listed
+        .iter()
+        .filter(|b| !registry.is_reserved(&b.name) && b.unavailable.is_none())
+        .filter_map(|b| BucketPlace::listed(new, b))
         .collect();
-    let names = new.buckets_starting_conversion(old, &pairs);
-    let mut stopping = new.buckets_stopping_encryption(old, &pairs);
+    let starting = new.buckets_starting_conversion(old, &places);
+    let mut stopping = new.buckets_stopping_encryption(old, &places);
     stopping.sort();
-    let results = in_parallel(&names, |b| preview_one(engine, b, count_cap)).await;
+    let results = in_parallel(&starting, |p| preview_one(engine, p, count_cap)).await;
     let mut starting = Vec::new();
     let mut errors = Vec::new();
     for r in results {
@@ -210,9 +320,10 @@ pub(crate) async fn plan(
 /// One bucket of [`plan_all`].
 async fn preview_one(
     engine: &DynEngine,
-    bucket: &str,
+    place: &BucketPlace,
     count_cap: u64,
 ) -> Result<ConversionPreview, String> {
+    let bucket = place.bucket();
     let (objects, more) = count_objects(engine, bucket, count_cap).await?;
     let (versioned, versioning_error) = if objects == 0 {
         (false, None)
@@ -228,6 +339,7 @@ async fn preview_one(
         more,
         versioned,
         versioning_error,
+        place: place.clone(),
     })
 }
 
@@ -404,8 +516,16 @@ pub(crate) async fn refuse_active_jobs(
     buckets: &[&str],
     bounded: bool,
 ) -> Result<(), TransitionError> {
-    let Some(db) = app.jobs_db.as_ref().filter(|_| !buckets.is_empty()) else {
+    if buckets.is_empty() {
         return Ok(());
+    }
+    let Some(db) = app.jobs_db.as_ref() else {
+        return Err(TransitionError::conflict(format!(
+            "this change makes bucket(s) {} encrypt, and their conversion needs a re-encrypt \
+             job, but this instance has no jobs database. Apply the change on an instance \
+             with a jobs database",
+            buckets.join(", ")
+        )));
     };
     let db = lock_jobs_db(
         db,
@@ -463,11 +583,12 @@ fn opened_from(bucket: &str, reply: ConversionReply) -> Result<(RunId, bool), St
 /// created are removed, and the error names every bucket that failed.
 pub(crate) async fn open(
     engine: &DynEngine,
+    new: &Config,
     planned: &[ConversionPreview],
     headers: &HeaderMap,
 ) -> Result<Vec<ConversionStarted>, String> {
     let window_secs = marker::default_window_secs();
-    let results = in_parallel(planned, |p| open_one(engine, p, window_secs)).await;
+    let results = in_parallel(planned, |p| open_one(engine, new, p, window_secs)).await;
     let mut started = Vec::new();
     let mut errors = Vec::new();
     for r in results {
@@ -500,9 +621,31 @@ pub(crate) async fn open(
 /// One bucket of [`open`].
 async fn open_one(
     engine: &DynEngine,
+    new: &Config,
     p: &ConversionPreview,
     window_secs: i64,
 ) -> Result<ConversionStarted, String> {
+    // The job needs a proxy key at this place, and the place must still hold.
+    match crate::maintenance::resolve_desired(new, &p.place) {
+        Ok(crate::maintenance::DesiredEncryption::Proxy { .. }) => {}
+        Ok(crate::maintenance::DesiredEncryption::Plain) => {
+            return Err(format!(
+                "bucket '{}': its backend '{}' does not encrypt it with a proxy key",
+                p.bucket,
+                p.place.backend()
+            ))
+        }
+        Err(e) => return Err(format!("bucket '{}': {e}", p.bucket)),
+    }
+    let now = BucketPlace::resolve(engine.storage(), new, &p.bucket).await?;
+    if now.backend() != p.place.backend() {
+        return Err(format!(
+            "bucket '{}' moved from backend '{}' to backend '{}' during the apply",
+            p.bucket,
+            p.place.backend(),
+            now.backend()
+        ));
+    }
     let op = ConversionOp::Open {
         window_secs,
         mode: OpenMode::Refresh,
@@ -522,11 +665,15 @@ async fn open_one(
         bucket: p.bucket.clone(),
         run: marker::run_label(&run_id),
         reused,
-        job_id: None,
+        job: Err(NoJob {
+            kind: NoJobKind::Pending,
+            reason: "the job is queued after the commit".into(),
+        }),
         versioned: p.versioned,
         purge_plaintext_versions: false,
         run_id,
         versioning_error: p.versioning_error.clone(),
+        place: p.place.clone(),
     })
 }
 
@@ -619,10 +766,10 @@ async fn close_one(
 }
 
 /// Post-commit: queue one re-encrypt job per started conversion, with the
-/// marker's run, and fill its `job_id`. A bucket where another job became
-/// active (a lost race), or a node without a jobs DB, gets a warning: its
-/// window is open, and the admin view offers Resume. Runs after the
-/// config write lock is released.
+/// marker's run and the place the apply planned, and fill its `job`. A
+/// bucket that gets no job (a lost race, a later change) gets a warning:
+/// its window is open. Runs after the config write lock is released. The
+/// pre-commit step refused a node without a jobs DB.
 pub(crate) async fn enqueue(
     app: &AppState,
     config: &crate::config::Config,
@@ -633,31 +780,37 @@ pub(crate) async fn enqueue(
     if started.is_empty() {
         return;
     }
+    let no_job = |s: &mut ConversionStarted, warnings: &mut Vec<String>, kind, reason: String| {
+        warnings.push(no_job_warning(&s.bucket, kind, &reason));
+        s.job = Err(NoJob { kind, reason });
+    };
     let Some(db) = app.jobs_db.as_ref() else {
-        for s in started.iter() {
-            warnings.push(no_job_warning(
-                &s.bucket,
-                "this instance has no jobs database",
-            ));
+        for s in started.iter_mut() {
+            no_job(
+                s,
+                warnings,
+                NoJobKind::Failed,
+                "this instance has no jobs database".into(),
+            );
         }
         return;
     };
     // A bucket that the live config no longer encrypts (a later write stopped it) gets no job.
-    let encrypts = |bucket: &str| {
+    let encrypts = |s: &ConversionStarted| {
         matches!(
-            crate::maintenance::resolve_desired(config, bucket),
+            crate::maintenance::resolve_desired(config, &s.place),
             Ok(crate::maintenance::DesiredEncryption::Proxy { .. })
         )
     };
-    for s in started.iter().filter(|s| !encrypts(&s.bucket)) {
-        warnings.push(format!(
-            "no re-encrypt job was queued for bucket '{}': the live configuration no longer \
-             encrypts it with a proxy key",
-            s.bucket
-        ));
+    for s in started.iter_mut().filter(|s| !encrypts(s)) {
+        let why = format!(
+            "the live configuration no longer encrypts it with a proxy key on backend '{}'",
+            s.place.backend()
+        );
+        no_job(s, warnings, NoJobKind::NotEncrypting, why);
     }
     let mut started: Vec<&mut ConversionStarted> =
-        started.iter_mut().filter(|s| encrypts(&s.bucket)).collect();
+        started.iter_mut().filter(|s| encrypts(s)).collect();
     if started.is_empty() {
         return;
     }
@@ -665,7 +818,7 @@ pub(crate) async fn enqueue(
     let requests: Vec<QueuedReencrypt> = started
         .iter()
         .map(|s| QueuedReencrypt {
-            bucket: s.bucket.clone(),
+            place: s.place.clone(),
             params: ReencryptParams {
                 purge_plaintext_versions: purge && s.versioned,
                 run: Some(s.run_id),
@@ -690,27 +843,42 @@ pub(crate) async fn enqueue(
     for ((s, r), q) in started.iter_mut().zip(results).zip(&requests) {
         match r {
             Ok(id) => {
-                s.job_id = Some(id);
+                s.job = Ok(id);
                 s.purge_plaintext_versions = q.params.purge_plaintext_versions;
             }
-            Err(NotQueued::Active) => warnings.push(no_job_warning(
-                &s.bucket,
-                "another job became active on the bucket during the apply",
-            )),
-            Err(NotQueued::Failed(e)) => warnings.push(no_job_warning(
-                &s.bucket,
-                &format!("the job could not be created: {e}"),
-            )),
-            Err(NotQueued::NotAtomic(r)) => warnings.push(no_job_warning(&s.bucket, &r.message())),
+            Err(NotQueued::Active) => no_job(
+                s,
+                warnings,
+                NoJobKind::ActiveJob,
+                "another job became active on the bucket during the apply".into(),
+            ),
+            Err(NotQueued::Failed(e)) => no_job(
+                s,
+                warnings,
+                NoJobKind::Failed,
+                format!("the job could not be created: {e}"),
+            ),
+            Err(NotQueued::NotAtomic(r)) => no_job(s, warnings, NoJobKind::NotAtomic, r.message()),
         }
     }
 }
 
-fn no_job_warning(bucket: &str, why: &str) -> String {
+/// THE warning of an open window without a job; the advice follows `kind`.
+fn no_job_warning(bucket: &str, kind: NoJobKind, why: &str) -> String {
+    let advice = match kind {
+        NoJobKind::ActiveJob => {
+            "When the other job ends, start the re-encrypt with Resume on the bucket card"
+        }
+        NoJobKind::NotAtomic => {
+            "No re-encrypt can run on this backend: move the bucket to a backend with atomic \
+             writes"
+        }
+        NoJobKind::NotEncrypting => "The window closes at its deadline",
+        NoJobKind::Failed | NoJobKind::Pending => "Start the job with Resume on the bucket card",
+    };
     format!(
         "the conversion window of bucket '{bucket}' is open, but no re-encrypt job was queued \
-         ({why}). Its plaintext history stays readable until the window's deadline. Start the \
-         job with Resume on the bucket card"
+         ({why}). Its plaintext history stays readable until the window's deadline. {advice}"
     )
 }
 

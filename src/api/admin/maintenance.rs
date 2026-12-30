@@ -215,7 +215,7 @@ pub(crate) async fn start_reencrypt(
     let (db, real, buckets) = check_job_request(state, req.buckets).await?;
 
     let engine = state.s3_state.engine.load_full();
-    let cfg = state.config.read().await;
+    let cfg = state.config.read().await.clone();
     let mut errors = Vec::new();
     // The jobs to queue, with the bucket as the request named it and the
     // window that this request opened for it.
@@ -232,13 +232,20 @@ pub(crate) async fn start_reencrypt(
             errors.push(refuse("bucket not found".into()));
             continue;
         }
-        let atomic = match resolve_desired(&cfg, &key) {
+        let place = match crate::config::BucketPlace::resolve(engine.storage(), &cfg, &key).await {
+            Ok(p) => p,
+            Err(reason) => {
+                errors.push(refuse(reason));
+                continue;
+            }
+        };
+        let atomic = match resolve_desired(&cfg, &place) {
             Err(reason) => {
                 errors.push(refuse(reason));
                 continue;
             }
             Ok(crate::maintenance::DesiredEncryption::Proxy { .. }) => {
-                match require_reencrypt_atomic(&state.s3_state, &cfg, &key).await {
+                match require_reencrypt_atomic(&state.s3_state, &cfg, &place).await {
                     Ok(proof) => Some(proof),
                     Err(r) => {
                         errors.push(ReencryptError {
@@ -276,7 +283,7 @@ pub(crate) async fn start_reencrypt(
             }
         }
         requests.push(QueuedReencrypt {
-            bucket: key,
+            place,
             params: ReencryptParams {
                 purge_plaintext_versions: req.purge_plaintext_versions,
                 // Only a job with the marker's run extends and closes it.
@@ -303,7 +310,13 @@ pub(crate) async fn start_reencrypt(
         };
         // The window this request opened is for a job that does not exist.
         if let Some(w) = opened.filter(|w| w.created) {
-            close_opened(&engine, &q.bucket, w.run, "the job could not be queued").await;
+            close_opened(
+                &engine,
+                q.place.bucket(),
+                w.run,
+                "the job could not be queued",
+            )
+            .await;
         }
         errors.push(ReencryptError {
             bucket,
@@ -468,12 +481,23 @@ pub(crate) async fn start_migrate(
     let bucket_key = bucket.to_ascii_lowercase();
     let db = state.jobs_db.as_ref().ok_or_else(AdminError::no_jobs_db)?;
 
+    // The bucket must actually exist (the old handler skipped this check).
+    super::require_bucket(state, &bucket).await?;
+
+    // The source: the backend that holds the bucket, resolved once.
+    let place = {
+        let cfg = state.config.read().await.clone();
+        let engine = state.s3_state.engine.load_full();
+        crate::config::BucketPlace::resolve(engine.storage(), &cfg, &bucket_key)
+            .await
+            .map_err(AdminError::conflict)?
+    };
+    let from_backend = place.backend().to_string();
+
     // NEW-10: another name of the same storage is neither gated nor copied,
-    // and the cleanup or the prune would delete its objects. Config only,
-    // so it runs before the existence check.
+    // and the cleanup or the prune would delete its objects.
     {
         let cfg = state.config.read().await;
-        let from_backend = cfg.storage_key_of(&bucket_key).backend;
         let aliases = crate::maintenance::migrate::aliases_of(
             &cfg,
             &bucket_key,
@@ -484,9 +508,6 @@ pub(crate) async fn start_migrate(
             return Err(AdminError::conflict(reason));
         }
     }
-
-    // The bucket must actually exist (the old handler skipped this check).
-    super::require_bucket(state, &bucket).await?;
 
     // Resolve source backend + validate target + pick the transient key
     // under one config read.
@@ -500,10 +521,6 @@ pub(crate) async fn start_migrate(
         if cfg.backend_by_name(&target_backend).is_none() {
             return Err(AdminError::gone(crate::admin_entity::AdminEntity::Backend));
         }
-        let from_backend = cfg
-            .effective_backend_for_bucket(&bucket_key)
-            .map(|(name, _)| name)
-            .unwrap_or_else(|| cfg.default_backend_name());
         if from_backend == target_backend {
             return Err(AdminError::invalid(format!(
                 "Bucket '{bucket}' is already on backend '{target_backend}'"

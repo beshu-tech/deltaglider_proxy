@@ -4,7 +4,7 @@
 //! (`GET /_/api/admin/buckets`) reports it (issue #116, P2).
 //!
 //! The admin UI never decides a bucket's encryption itself: it shows this
-//! answer. The answer comes from [`Config::encryption_for_listed_bucket`],
+//! answer. The answer comes from [`Config::encryption_of`],
 //! the same resolver that the re-encrypt job, the legacy-key scan and the
 //! apply notes use, so the bucket card cannot disagree with the engine.
 
@@ -161,16 +161,14 @@ fn backend_own(cfg: &Config, backend: &str) -> Option<InheritedEncryption> {
     })
 }
 
-/// Pure: the effective encryption of `bucket`, which the storage listing
-/// found on `held_by`. `None` when the bucket routes to an undefined
-/// backend.
+/// Pure: the effective encryption of the bucket at `place`. `None` when
+/// the bucket routes to an undefined backend.
 pub fn effective_encryption(
     cfg: &Config,
-    bucket: &str,
-    held_by: Option<&str>,
+    place: &crate::config::BucketPlace,
 ) -> Option<EffectiveEncryption> {
-    let name = bucket.to_ascii_lowercase();
-    let e = cfg.encryption_for_listed_bucket(&name, held_by)?;
+    let e = cfg.encryption_of(place)?;
+    let name = place.bucket().to_string();
     // The mode and key id as the engine writes them (WriteEncryption: the
     // proxy key id, or the KMS key of SSE-KMS).
     let write = e.write_encryption();
@@ -363,6 +361,13 @@ async fn marker_state(
 mod tests {
     use super::*;
 
+    /// The place of `bucket`: fixed by `c`, else held by `held`.
+    fn eff(c: &Config, bucket: &str, held: Option<&str>) -> Option<EffectiveEncryption> {
+        let place = crate::config::BucketPlace::fixed(c, bucket)
+            .or_else(|| crate::config::BucketPlace::recorded(c, bucket, held?))?;
+        effective_encryption(c, &place)
+    }
+
     /// ARCH F-03: a failed versioning read is not "not versioned".
     #[test]
     fn a_failed_versioning_read_is_reported() {
@@ -417,7 +422,7 @@ storage:
         let c = cfg(&format!(
             "{{ backend: hetzner-fsn1, encryption: {{ mode: aes256-gcm-proxy, key: \"{KB}\", key_id: db-archive-2026-10 }} }}"
         ));
-        let e = effective_encryption(&c, "db-archive", Some("hetzner-fsn1")).unwrap();
+        let e = eff(&c, "db-archive", Some("hetzner-fsn1")).unwrap();
         assert_eq!(e.mode, "aes256-gcm-proxy");
         assert_eq!(e.source, "bucket");
         assert_eq!(e.backend, "hetzner-fsn1");
@@ -451,7 +456,7 @@ storage:
         // Inherit would give the backend's plaintext.
         assert_eq!(e.inherited.mode, "none");
         assert!(!e.inherited.encrypts);
-        let d = effective_encryption(&c, "downloads", Some("hetzner-fsn1")).unwrap();
+        let d = eff(&c, "downloads", Some("hetzner-fsn1")).unwrap();
         assert_eq!((d.mode.as_str(), d.source), ("none", "backend"));
         assert!(!d.encrypts && !d.reencrypt);
     }
@@ -460,7 +465,7 @@ storage:
     fn an_inherited_mode_names_the_backend_that_holds_the_bucket() {
         let c = cfg("{ backend: hetzner-fsn1 }");
         // `stray` has no route; the listing found it on local-disk.
-        let e = effective_encryption(&c, "stray", Some("local-disk")).unwrap();
+        let e = eff(&c, "stray", Some("local-disk")).unwrap();
         assert_eq!((e.source, e.backend.as_str()), ("backend", "local-disk"));
         assert_eq!(e.key_id.as_deref(), Some("local-2026"));
         assert!(e.encrypts && !e.pinned && e.pin_confirms_itself);
@@ -470,7 +475,7 @@ storage:
     #[test]
     fn an_alias_only_bucket_does_not_confirm_its_own_pin() {
         let c = cfg("{ alias: logs }");
-        let e = effective_encryption(&c, "db-archive", Some("local-disk")).unwrap();
+        let e = eff(&c, "db-archive", Some("local-disk")).unwrap();
         assert!(!e.pinned && !e.pin_confirms_itself);
     }
 
@@ -479,7 +484,7 @@ storage:
         let c = cfg(&format!(
             "{{ backend: hetzner-fsn1, encryption: {{ mode: none, legacy_key: \"{KB}\", legacy_key_id: db-archive-2026-10 }} }}"
         ));
-        let e = effective_encryption(&c, "db-archive", None).unwrap();
+        let e = eff(&c, "db-archive", None).unwrap();
         assert_eq!((e.mode.as_str(), e.source), ("none", "bucket"));
         assert_eq!(e.legacy_key_id.as_deref(), Some("db-archive-2026-10"));
         assert!(!e.encrypts && !e.has_key && e.reencrypt);
@@ -491,7 +496,7 @@ storage:
             "{{ backend: hetzner-fsn1, encryption: {{ mode: aes256-gcm-proxy, key: \"{KB}\", key_id: db-archive-2026-10 }} }}"
         ));
         c.env_refs.insert("DB_ARCHIVE_KEY".into(), KB.into());
-        let e = effective_encryption(&c, "db-archive", None).unwrap();
+        let e = eff(&c, "db-archive", None).unwrap();
         assert_eq!(e.key_env.as_deref(), Some("DB_ARCHIVE_KEY"));
         // The JSON never carries a key.
         let json = serde_json::to_string(&e).unwrap();
@@ -517,7 +522,7 @@ storage:
 "#
         ))
         .unwrap();
-        let e = effective_encryption(&c, "db-archive", None).unwrap();
+        let e = eff(&c, "db-archive", None).unwrap();
         assert_eq!((e.mode.as_str(), e.source), ("sse-kms", "bucket"));
         assert_eq!(e.kms_key_id.as_deref(), Some(arn));
         assert_eq!(e.key_id, None);
@@ -531,6 +536,6 @@ storage:
     #[test]
     fn a_route_to_an_undefined_backend_has_no_answer() {
         let c = cfg("{ backend: gone }");
-        assert!(effective_encryption(&c, "db-archive", None).is_none());
+        assert!(eff(&c, "db-archive", None).is_none());
     }
 }

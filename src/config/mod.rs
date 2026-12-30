@@ -4,7 +4,9 @@
 
 pub mod advisories;
 mod bucket_encryption;
+mod bucket_place;
 pub use bucket_encryption::{BucketOverride, EncryptionSite};
+pub use bucket_place::BucketPlace;
 mod encryption_state;
 pub(crate) use encryption_state::{confirmed_downgrades, confirmed_subjects};
 pub use encryption_state::{
@@ -800,19 +802,37 @@ pub(crate) fn apply_backend_encryption_env(
 pub(crate) use crate::names::backend_encryption_env_names;
 
 /// Which storage a virtual bucket hits: see [`Config::storage_key_of`].
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// No `==`: two keys compare with [`StorageKey::may_share`].
+#[derive(Debug, Clone)]
 pub struct StorageKey {
-    pub backend: String,
+    /// `None`: the config does not fix the bucket's backend (the router
+    /// finds it on any backend).
+    pub backend: Option<String>,
     pub real_bucket: String,
+}
+
+impl StorageKey {
+    /// Can the two keys name one storage? Same real bucket, and the same
+    /// backend or a backend that the config does not fix (it can be any).
+    pub fn may_share(&self, other: &StorageKey) -> bool {
+        self.real_bucket == other.real_bucket
+            && match (&self.backend, &other.backend) {
+                (Some(a), Some(b)) => a == b,
+                _ => true,
+            }
+    }
 }
 
 impl std::fmt::Display for StorageKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}/{}", self.backend, self.real_bucket)
+        match &self.backend {
+            Some(b) => write!(f, "{b}/{}", self.real_bucket),
+            None => write!(f, "{} (on the backend that holds it)", self.real_bucket),
+        }
     }
 }
 
-/// What [`Config::encryption_for_bucket`] resolves for one bucket.
+/// What [`Config::encryption_of`] resolves for one bucket.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BucketEncryption<'a> {
     /// The raw backend that stores the bucket: the key-id scope of an
@@ -2058,26 +2078,29 @@ impl Config {
             .map(|b| &b.encryption)
     }
 
-    /// THE encryption that applies to `bucket`'s objects: the one every
-    /// "how is this bucket encrypted" question (the re-encrypt target,
-    /// legacy-key usage, summaries) asks. The bucket's own `encryption`
-    /// override when it has one (issue #116), else the encryption of the
-    /// bucket's effective backend. `None` = the bucket routes to an
-    /// undefined backend. The source test
+    /// THE encryption that applies to the objects of the bucket at `place`:
+    /// the bucket's own `encryption` override when it has one (issue #116),
+    /// else the encryption of the backend that holds it. `None` = the
+    /// bucket routes to an undefined backend. The source test
     /// `bucket_encryption_rule_has_one_home` refuses
     /// [`Self::backend_encryption_by_name`] outside the allowed
     /// backend-level views.
-    pub fn encryption_for_bucket(&self, bucket: &str) -> Option<BucketEncryption<'_>> {
-        self.encryption_for_listed_bucket(bucket, None)
+    pub fn encryption_of(&self, place: &BucketPlace) -> Option<BucketEncryption<'_>> {
+        self.encryption_for_listed_bucket(place.bucket(), Some(place.backend()))
     }
 
-    /// [`Self::encryption_for_bucket`] for a bucket that the storage listing
-    /// found on backend `held_by`. A bucket without a fixed storage (named
+    /// [`Self::encryption_of`] of a bucket whose storage this config fixes;
+    /// `None` for one that the router places (unknown without I/O).
+    pub(crate) fn fixed_encryption(&self, bucket: &str) -> Option<BucketEncryption<'_>> {
+        BucketPlace::fixed(self, bucket).and_then(|p| self.encryption_of(&p))
+    }
+
+    /// [`Self::encryption_of`] with the backend `held_by` (a router answer). A bucket without a fixed storage (named
     /// backends, no `backend:`) can live on a backend other than the
     /// default; the router then sends its requests there, and that
     /// backend's encryption writes it. A bucket whose storage the config
     /// fixes ignores `held_by`. The admin bucket list uses this form.
-    pub fn encryption_for_listed_bucket(
+    fn encryption_for_listed_bucket(
         &self,
         bucket: &str,
         held_by: Option<&str>,
@@ -2162,9 +2185,9 @@ impl Config {
 
     /// `(name, definition)` of the backend a bucket routes to by config: its
     /// explicit route, else [`Self::default_backend_name`]. `None` = the route
-    /// names an undefined backend. Every "which backend is this bucket on"
-    /// question (gates, sync client, migrate) goes through here; the source
-    /// test `effective_backend_rule_has_one_home` refuses hand-rolled copies.
+    /// names an undefined backend. NOT where an unfixed bucket is: that is
+    /// [`BucketPlace`]. Only the exempt gates call it (guard
+    /// `config_routes_are_read_only_by_the_exempt_gates`).
     pub fn effective_backend_for_bucket(&self, bucket: &str) -> Option<(String, &BackendConfig)> {
         let name = self.effective_backend_name(bucket);
         self.backend_by_name(&name).map(|def| (name, def))
@@ -2180,7 +2203,8 @@ impl Config {
     }
 
     /// THE storage that the virtual bucket `bucket` hits by config: its
-    /// backend name and its real bucket name on that backend (lowercase).
+    /// backend name when the config fixes it ([`BucketPlace::fixed`]) and
+    /// its real bucket name on that backend (lowercase).
     /// Two virtual names with one key are one storage (an `alias`). Every
     /// "is this the same storage" question (replication scope overlap,
     /// migrate aliases, the replication-target marker) compares these keys.
@@ -2188,14 +2212,14 @@ impl Config {
         let lower = bucket.to_ascii_lowercase();
         let real = crate::maintenance::migrate::real_bucket_name(&self.buckets, &lower);
         StorageKey {
-            backend: self.effective_backend_name(&lower),
+            backend: BucketPlace::fixed(self, &lower).map(|p| p.backend().to_string()),
             real_bucket: real.to_ascii_lowercase(),
         }
     }
 
     /// Backend that hosts `config_sync_bucket` (IAM sync, leases, reference
-    /// locks): the backend that the bucket resolves to like any bucket (its
-    /// `backend:` route, else `default_backend`).
+    /// locks): its `backend:` route, else `default_backend` (the documented
+    /// rule; the sync client talks to that backend directly).
     pub fn coordination_backend(&self) -> Option<&BackendConfig> {
         match self.config_sync_bucket.as_deref() {
             Some(bucket) => self.effective_backend_for_bucket(bucket).map(|(_, d)| d),

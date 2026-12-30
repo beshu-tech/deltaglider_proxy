@@ -37,7 +37,7 @@ mod trace_parity_tests;
 mod transition;
 pub(super) mod version;
 mod write;
-pub use conversion_start::{ConversionPreview, ConversionStarted};
+pub use conversion_start::{ConversionPreview, ConversionStarted, Conversions};
 pub(crate) use storage_judge::StorageJudge;
 #[cfg(test)]
 use transition::engine_affecting_fields_changed;

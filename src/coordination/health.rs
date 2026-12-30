@@ -1359,9 +1359,7 @@ pub fn probe_targets(
             .buckets
             .iter()
             .find(|(b, _)| {
-                config
-                    .effective_backend_for_bucket(b)
-                    .is_some_and(|(n, _)| n == name)
+                crate::config::BucketPlace::fixed(config, b).is_some_and(|p| p.backend() == name)
             })
             .map(|(b, _)| config.real_bucket_name(b))
     };
@@ -1510,6 +1508,7 @@ pub fn gated_backend(
 ) -> Option<(String, BackendConfig)> {
     match routed {
         Some(name) => cfg.backend_by_name(&name).map(|def| (name, def.clone())),
+        // Exempt from `BucketPlace`: availability only, fails open (see config::bucket_place).
         None => cfg
             .effective_backend_for_bucket(bucket)
             .map(|(name, def)| (name, def.clone())),

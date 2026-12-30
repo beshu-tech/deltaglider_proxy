@@ -85,7 +85,7 @@ pub fn wake_workers(notify: &tokio::sync::Notify) {
 
 use std::collections::HashMap;
 
-use crate::config::{BackendEncryptionConfig, Config};
+use crate::config::{BackendEncryptionConfig, BucketPlace, Config};
 use crate::config_db::job_store::{JobRun, RunStatus};
 use crate::storage::encrypting::{
     ENCRYPTION_KEY_ID_KEY, ENCRYPTION_MARKER_KEY, PRESENTED_MARKER_VALUE, PREVIOUS_LOCATION_VALUE,
@@ -108,8 +108,8 @@ pub enum DesiredEncryption {
 /// with a proxy key. The conversion job adopts
 /// silently only there; in a bucket that encrypts it reports every
 /// unsealed object that a client could not read.
-pub fn bucket_writes_plaintext(config: &Config, bucket: &str) -> bool {
-    match config.encryption_for_bucket(bucket) {
+pub fn bucket_writes_plaintext(config: &Config, place: &BucketPlace) -> bool {
+    match config.encryption_of(place) {
         None => false,
         Some(resolved) => match &resolved.config {
             BackendEncryptionConfig::Aes256GcmProxy { .. } => {
@@ -122,18 +122,22 @@ pub fn bucket_writes_plaintext(config: &Config, bucket: &str) -> bool {
 
 /// Resolve the bucket's desired at-rest state from the config.
 ///
-/// Reads the bucket's encryption through `Config::encryption_for_bucket`
-/// (the routing the engine uses, so the derived key ids match what the
-/// wrapper stamps).
+/// Reads the encryption of the backend that holds the bucket
+/// (`Config::encryption_of`), so the derived key ids match what its
+/// wrapper stamps.
 ///
 /// Returns `Err(reason)` for configurations the v1 job cannot verify or
 /// normalize: SSE modes (encryption happens AWS-side, no per-object
 /// proxy marker to check) and proxy mode without a key (writes would be
 /// plaintext — a misconfiguration to fix before running a job).
-pub fn resolve_desired(config: &Config, bucket: &str) -> Result<DesiredEncryption, String> {
-    let resolved = config
-        .encryption_for_bucket(bucket)
-        .ok_or_else(|| format!("bucket '{bucket}' routes to an unknown backend"))?;
+pub fn resolve_desired(config: &Config, place: &BucketPlace) -> Result<DesiredEncryption, String> {
+    let resolved = config.encryption_of(place).ok_or_else(|| {
+        format!(
+            "bucket '{}' is on backend '{}', which the config does not define",
+            place.bucket(),
+            place.backend()
+        )
+    })?;
     let enc = resolved.config.clone();
     // Who owns the encryption, for the messages: a bucket override (issue
     // #116; its key id is always explicit) or the backend.
@@ -531,7 +535,7 @@ mod tests {
         let mut cfg = Config::default();
         // Singleton plaintext.
         assert_eq!(
-            resolve_desired(&cfg, "b").unwrap(),
+            resolve_desired(&cfg, &crate::config::BucketPlace::fixed(&cfg, "b").unwrap()).unwrap(),
             DesiredEncryption::Plain
         );
 
@@ -545,7 +549,7 @@ mod tests {
             legacy_key_id: None,
         };
         assert_eq!(
-            resolve_desired(&cfg, "b").unwrap(),
+            resolve_desired(&cfg, &crate::config::BucketPlace::fixed(&cfg, "b").unwrap()).unwrap(),
             DesiredEncryption::Proxy {
                 key_id: "explicit-id".into()
             }
@@ -560,10 +564,13 @@ mod tests {
             legacy_key: None,
             legacy_key_id: None,
         };
-        let derived = match resolve_desired(&cfg, "b").unwrap() {
-            DesiredEncryption::Proxy { key_id } => key_id,
-            other => panic!("expected proxy, got {other:?}"),
-        };
+        let derived =
+            match resolve_desired(&cfg, &crate::config::BucketPlace::fixed(&cfg, "b").unwrap())
+                .unwrap()
+            {
+                DesiredEncryption::Proxy { key_id } => key_id,
+                other => panic!("expected proxy, got {other:?}"),
+            };
         assert!(
             derived.starts_with("fp-") && derived.len() == 19,
             "{derived}"
@@ -578,13 +585,21 @@ mod tests {
             legacy_key: None,
             legacy_key_id: None,
         };
-        assert!(resolve_desired(&cfg, "b").unwrap_err().contains("no key"));
+        assert!(
+            resolve_desired(&cfg, &crate::config::BucketPlace::fixed(&cfg, "b").unwrap())
+                .unwrap_err()
+                .contains("no key")
+        );
 
         // SSE = unsupported.
         *cfg.default_encryption_mut() = BackendEncryptionConfig::SseS3 {
             legacy_key: None,
             legacy_key_id: None,
         };
-        assert!(resolve_desired(&cfg, "b").unwrap_err().contains("sse-s3"));
+        assert!(
+            resolve_desired(&cfg, &crate::config::BucketPlace::fixed(&cfg, "b").unwrap())
+                .unwrap_err()
+                .contains("sse-s3")
+        );
     }
 }

@@ -46,7 +46,7 @@ async fn env_with(phase: &str, objects: usize, in_target: bool) -> Env {
         target_backend: "dst".into(),
         delete_source: false,
         transient_key: "t".into(),
-        from_backend: "src".into(),
+        from_backend: "default".into(),
         target: MigrateTarget::Empty,
     };
     let db = JobsDb::in_memory("k").unwrap();

@@ -53,7 +53,7 @@ pub const PURGE_PHASE: &str = "purge-versions";
 
 /// The re-encrypt job's parameters, stored as JSON in its row (absent
 /// params: the defaults).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ReencryptParams {
     /// After a run that converted every object: delete the noncurrent
     /// plaintext versions of the converted keys. The deleted versions
@@ -74,6 +74,11 @@ pub struct ReencryptParams {
     /// release too) keeps the gate.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub conditional_writes: bool,
+    /// The backend that held the bucket when the job was queued
+    /// ([`crate::config::BucketPlace`]). Every phase checks that the bucket
+    /// is still there; a job without it stops before any write.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
 }
 
 /// A run id in the params JSON: hex text.
@@ -102,8 +107,8 @@ mod run_hex {
 
 impl ReencryptParams {
     /// The params JSON of a new job (`None`: the defaults).
-    pub fn to_json(self) -> Option<String> {
-        (self != Self::default()).then(|| serde_json::to_string(&self).expect("params serialize"))
+    pub fn to_json(&self) -> Option<String> {
+        (*self != Self::default()).then(|| serde_json::to_string(self).expect("params serialize"))
     }
 
     /// The params of a job row. A row without params, or with params of
@@ -558,10 +563,11 @@ pub enum BootConversion {
 pub async fn start_at_boot(
     app: &crate::api::handlers::AppState,
     config: &crate::config::Config,
-    bucket: &str,
+    place: &crate::config::BucketPlace,
     sample: u64,
 ) -> Result<BootConversion, String> {
     use crate::deltaglider::ScanScope;
+    let bucket = place.bucket();
     let engine = app.engine.load_full();
     if window_open(&engine, bucket).await {
         return Ok(BootConversion::WindowOpen);
@@ -679,7 +685,7 @@ pub async fn start_at_boot(
     // Encryption needs atomic writes (N2): a fresh probe before the window
     // (the marker is a write) and the job. Refused: the bucket stays
     // read-only, its plaintext history unread, until the operator moves it.
-    let atomic = match require_reencrypt_atomic(app, config, bucket).await {
+    let atomic = match require_reencrypt_atomic(app, config, place).await {
         Ok(a) => a,
         Err(r) => {
             audit("encryption_conversion_refused", "boot", &r.backend, bucket);
@@ -694,7 +700,7 @@ pub async fn start_at_boot(
         Err(e) => return refused(&format!("the window could not be opened: {e}")),
     };
     let request = QueuedReencrypt {
-        bucket: bucket.to_string(),
+        place: place.clone(),
         params: ReencryptParams {
             purge_plaintext_versions: false,
             run: Some(opened.run),
@@ -740,7 +746,8 @@ pub const CONFIG_ORIGIN: &str = "config";
 /// One re-encrypt job to queue ([`queue_reencrypt`]).
 #[derive(Debug, Clone)]
 pub struct QueuedReencrypt {
-    pub bucket: String,
+    /// The bucket and the backend that holds it; the job keeps the backend.
+    pub place: crate::config::BucketPlace,
     pub params: ReencryptParams,
     /// The fresh atomicity probe that the caller ran for this action
     /// (before it opened a window). `None`: [`queue_reencrypt`] runs one
@@ -772,29 +779,26 @@ async fn encrypts_on_atomic_backend(
     r: &QueuedReencrypt,
 ) -> Result<(), crate::coordination::atomicity::AtomicityRefusal> {
     if !matches!(
-        super::resolve_desired(config, &r.bucket),
+        super::resolve_desired(config, &r.place),
         Ok(super::DesiredEncryption::Proxy { .. })
     ) {
         return Ok(());
     }
-    let backend = crate::coordination::atomicity::bucket_backend(app, config, &r.bucket)
-        .await
-        .ok();
-    if r.atomic.as_ref().map(|a| a.backend()) == backend.as_deref() && backend.is_some() {
+    if r.atomic.as_ref().map(|a| a.backend()) == Some(r.place.backend()) {
         return Ok(());
     }
-    require_reencrypt_atomic(app, config, &r.bucket)
+    require_reencrypt_atomic(app, config, &r.place)
         .await
         .map(|_| ())
 }
 
-/// THE fresh atomicity probe before a re-encrypt of `bucket` that
-/// encrypts with a proxy key (the admin start and Resume before they open
-/// a window, the boot conversion, [`queue_reencrypt`]).
+/// THE fresh atomicity probe before a re-encrypt that encrypts with a
+/// proxy key (the admin start and Resume before they open a window, the
+/// boot conversion, [`queue_reencrypt`]).
 pub async fn require_reencrypt_atomic(
     app: &crate::api::handlers::AppState,
     config: &crate::config::Config,
-    bucket: &str,
+    place: &crate::config::BucketPlace,
 ) -> Result<
     crate::coordination::atomicity::AtomicWrites,
     crate::coordination::atomicity::AtomicityRefusal,
@@ -802,8 +806,8 @@ pub async fn require_reencrypt_atomic(
     crate::coordination::atomicity::require_for_bucket(
         app,
         config,
-        bucket,
-        &format!("the re-encrypt job of bucket '{bucket}'"),
+        place,
+        &format!("the re-encrypt job of bucket '{}'", place.bucket()),
     )
     .await
 }
@@ -822,13 +826,14 @@ pub async fn require_reencrypt_atomic(
 pub async fn rewrites_are_conditional(
     app: &crate::api::handlers::AppState,
     config: &crate::config::Config,
-    bucket: &str,
+    place: &crate::config::BucketPlace,
 ) -> bool {
     if crate::config::test_seams::test_seams().keep_write_gate {
         return false;
     }
+    let bucket = place.bucket();
     let what = format!("the conditional rewrites of bucket '{bucket}'");
-    match crate::coordination::atomicity::proven_for_bucket(app, config, bucket, &what).await {
+    match crate::coordination::atomicity::proven_for_bucket(app, config, place, &what).await {
         Ok(_) => true,
         Err(r) => {
             if matches!(
@@ -863,7 +868,8 @@ pub async fn queue_reencrypt(
     let now = crate::config_db::job_store::current_unix_seconds();
     let mut params = Vec::with_capacity(requests.len());
     for r in requests {
-        let mut p = r.params;
+        let mut p = r.params.clone();
+        p.place = Some(r.place.backend().to_string());
         // Encryption needs atomic writes (N2): a job that encrypts with
         // a proxy key is queued only on a backend with them, proven by
         // the caller's fresh probe for this action or by one now.
@@ -871,7 +877,7 @@ pub async fn queue_reencrypt(
             params.push(Err(NotQueued::NotAtomic(Box::new(refusal))));
             continue;
         }
-        p.conditional_writes = rewrites_are_conditional(app, config, &r.bucket).await;
+        p.conditional_writes = rewrites_are_conditional(app, config, &r.place).await;
         params.push(Ok(p));
     }
     let results: Vec<Result<i64, NotQueued>> = {
@@ -883,7 +889,7 @@ pub async fn queue_reencrypt(
                 let params = params.as_ref().map_err(Clone::clone)?;
                 match db.jobs().oneoff_create(
                     "reencrypt",
-                    &r.bucket,
+                    r.place.bucket(),
                     "counting",
                     params.to_json().as_deref(),
                     by,
@@ -906,7 +912,7 @@ pub async fn queue_reencrypt(
         .collect();
     if !queued.is_empty() {
         super::wake_workers(&app.maintenance_notify);
-        let names: Vec<&str> = queued.iter().map(|q| q.bucket.as_str()).collect();
+        let names: Vec<&str> = queued.iter().map(|q| q.place.bucket()).collect();
         tracing::info!("maintenance: re-encrypt requested for {names:?} by {by}");
         let mut what = names.join(",");
         if queued.iter().any(|q| q.params.purge_plaintext_versions) {

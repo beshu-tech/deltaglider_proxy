@@ -113,28 +113,48 @@ storage:
 "#,
     )
     .unwrap();
-    let key = |b: &str, r: &str| StorageKey {
-        backend: b.into(),
+    let key = |b: Option<&str>, r: &str| StorageKey {
+        backend: b.map(str::to_string),
         real_bucket: r.into(),
     };
-    // Default backend, own name (with or without a policy).
+    let shown = |k: StorageKey| k.to_string();
+    // No `backend:` with two backends: the config does not fix it.
     assert_eq!(
-        cfg.storage_key_of("releases"),
-        key("hetzner-fsn1", "releases")
+        shown(cfg.storage_key_of("releases")),
+        shown(key(None, "releases"))
     );
-    assert_eq!(cfg.storage_key_of("absent"), key("hetzner-fsn1", "absent"));
+    assert_eq!(
+        shown(cfg.storage_key_of("absent")),
+        shown(key(None, "absent"))
+    );
     // Explicit backend; names are lowercase.
     assert_eq!(
-        cfg.storage_key_of("DB-Archive"),
-        key("local-disk", "db-archive")
+        shown(cfg.storage_key_of("DB-Archive")),
+        shown(key(Some("local-disk"), "db-archive"))
     );
-    // An alias with a backend is the aliased storage.
-    assert_eq!(
-        cfg.storage_key_of("downloads"),
-        cfg.storage_key_of("releases")
-    );
+    // An alias with a backend is the aliased storage when the aliased
+    // bucket can be on that backend.
+    assert!(cfg
+        .storage_key_of("downloads")
+        .may_share(&cfg.storage_key_of("releases")));
+    assert!(!cfg
+        .storage_key_of("downloads")
+        .may_share(&cfg.storage_key_of("db-archive")));
     // An alias without a backend does nothing (the routing rule).
-    assert_eq!(cfg.storage_key_of("inert"), key("hetzner-fsn1", "inert"));
+    assert_eq!(
+        shown(cfg.storage_key_of("inert")),
+        shown(key(None, "inert"))
+    );
+}
+
+/// A single backend fixes every bucket.
+#[test]
+fn storage_key_of_one_backend_is_fixed() {
+    let cfg = Config::from_yaml_str(ONE_BACKEND).unwrap();
+    assert_eq!(
+        cfg.storage_key_of("anything").backend.as_deref(),
+        Some("default")
+    );
 }
 
 /// Source guard: the "which backend is this bucket on" rule lives only
@@ -177,8 +197,41 @@ fn effective_backend_rule_has_one_home() {
     );
 }
 
+/// "Which backend holds bucket X" is `BucketPlace`. The config's default
+/// route answers only the exempt gates named in `config::bucket_place`.
+#[test]
+fn config_routes_are_read_only_by_the_exempt_gates() {
+    crate::source_scan::subject::require_defined(
+        "config_routes_are_read_only_by_the_exempt_gates",
+        &["effective_backend_for_bucket", "BucketPlace"],
+    );
+    let needle = concat!("effective_backend_", "for_bucket(");
+    let allowed: &[(&str, usize)] = &[
+        // The definition, the listed-bucket encryption, the sync backend.
+        ("src/config/mod.rs", 3),
+        ("src/coordination/health.rs", 1),
+        ("src/api/s3_router.rs", 1),
+        ("src/coordination/capability.rs", 1),
+    ];
+    let mut offenders = Vec::new();
+    for (rel, text) in crate::source_scan::prod_sources("src") {
+        let n = crate::source_scan::prod_text(&text).matches(needle).count();
+        let limit = allowed
+            .iter()
+            .find(|(f, _)| *f == rel)
+            .map_or(0, |(_, n)| *n);
+        if n > limit {
+            offenders.push(format!("{rel}: {n} (allowed {limit})"));
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "resolve the bucket with BucketPlace: {offenders:?}"
+    );
+}
+
 /// Issue #116 P0.4: the encryption of a BUCKET has one home,
-/// `Config::encryption_for_bucket`. A call site that reads a backend's
+/// `Config::encryption_of`. A call site that reads a backend's
 /// encryption by name to decide a bucket's would miss a per-bucket
 /// override later. Only the backend-level views listed here may ask
 /// about a backend by name, each the given number of times.
@@ -186,7 +239,7 @@ fn effective_backend_rule_has_one_home() {
 fn bucket_encryption_rule_has_one_home() {
     crate::source_scan::subject::require_defined(
         "bucket_encryption_rule_has_one_home",
-        &["encryption_for_bucket"],
+        &["encryption_of"],
     );
     let needle = concat!("backend_", "encryption_by_name(");
     let allowed: &[(&str, usize, &str)] = &[
@@ -212,15 +265,14 @@ fn bucket_encryption_rule_has_one_home() {
     }
     assert!(
         offenders.is_empty(),
-        "decide a bucket's encryption with Config::encryption_for_bucket: {offenders:?}"
+        "decide a bucket's encryption with Config::encryption_of: {offenders:?}"
     );
 }
 
-/// `encryption_for_bucket` answers with the effective backend's
-/// encryption (no bucket override exists yet), and `None` for a route to
-/// an undefined backend.
+/// `encryption_of` answers with the encryption of the place's backend,
+/// and a route to an undefined backend has no place.
 #[test]
-fn encryption_for_bucket_follows_the_effective_backend() {
+fn encryption_of_follows_the_place() {
     let mut cfg = Config::from_yaml_str(NAMED).unwrap();
     cfg.backends[1].encryption = BackendEncryptionConfig::Aes256GcmProxy {
         previous_locations: Vec::new(),
@@ -230,14 +282,19 @@ fn encryption_for_bucket_follows_the_effective_backend() {
         legacy_key: None,
         legacy_key_id: None,
     };
-    let e = cfg.encryption_for_bucket("db-archive").unwrap();
+    let fixed = BucketPlace::fixed(&cfg, "db-archive").unwrap();
+    let e = cfg.encryption_of(&fixed).unwrap();
     assert_eq!(e.backend, "local-disk");
     assert_eq!(e.config, &cfg.backends[1].encryption);
-    let e = cfg.encryption_for_bucket("releases").unwrap();
-    assert_eq!(e.backend, "hetzner-fsn1");
-    assert_eq!(e.config.mode_tag(), "none");
+    // No `backend:`: no fixed place; the router's answer decides.
+    assert!(BucketPlace::fixed(&cfg, "releases").is_none());
+    let held = BucketPlace::recorded(&cfg, "releases", "local-disk").unwrap();
+    assert_eq!(cfg.encryption_of(&held).unwrap().backend, "local-disk");
+    let held = BucketPlace::recorded(&cfg, "releases", "hetzner-fsn1").unwrap();
+    assert_eq!(cfg.encryption_of(&held).unwrap().config.mode_tag(), "none");
     cfg.buckets.get_mut("releases").unwrap().backend = Some("gone".into());
-    assert!(cfg.encryption_for_bucket("releases").is_none());
+    assert!(BucketPlace::fixed(&cfg, "releases").is_none());
+    assert!(BucketPlace::recorded(&cfg, "releases", "gone").is_none());
 }
 
 fn fs_named(name: &str, path: &str) -> NamedBackendConfig {
@@ -269,7 +326,10 @@ fn a_second_backend_keeps_the_first_as_default() {
     let mut cfg = Config::from_yaml_str(ONE_BACKEND).unwrap();
     let resolve = |cfg: &Config, b: &str| {
         let (name, def) = cfg.effective_backend_for_bucket(b).unwrap();
-        let enc = cfg.encryption_for_bucket(b).unwrap().config.clone();
+        let place = BucketPlace::fixed(cfg, b)
+            .or_else(|| BucketPlace::recorded(cfg, b, &name))
+            .unwrap();
+        let enc = cfg.encryption_of(&place).unwrap().config.clone();
         (name, def.clone(), enc)
     };
     let buckets = ["releases", "db-archive", "downloads"];

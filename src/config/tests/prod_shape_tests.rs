@@ -88,7 +88,7 @@ fn storage_shape_is_intact() {
     assert_eq!(routed_local, 6, "six buckets routed to local-disk");
     // Prod keeps an encrypted bucket on an S3 backend without atomic
     // writes (Backblaze B2): the site of `aws-dr` encrypts with the proxy.
-    let dr = cfg.encryption_for_bucket("ml-models").unwrap();
+    let dr = cfg.fixed_encryption("ml-models").unwrap();
     assert_eq!(dr.backend, "aws-dr");
     assert!(
         !dr.from_bucket,
@@ -105,7 +105,7 @@ fn storage_shape_is_intact() {
     );
 
     // Issue #116: one bucket on the encrypted backend has its own key.
-    let enc = cfg.encryption_for_bucket("reenc-demo").unwrap();
+    let enc = cfg.fixed_encryption("reenc-demo").unwrap();
     assert!(enc.from_bucket, "reenc-demo carries its own encryption");
     assert_eq!(enc.backend, "local-disk");
     match enc.config {
@@ -115,7 +115,7 @@ fn storage_shape_is_intact() {
         }
         other => panic!("expected a proxy-AES override, got {other:?}"),
     }
-    assert!(!cfg.encryption_for_bucket("db-archive").unwrap().from_bucket);
+    assert!(!cfg.fixed_encryption("db-archive").unwrap().from_bucket);
     assert!(cfg.check_fatal().is_empty(), "{:?}", cfg.check_fatal());
 
     assert!(cfg.replication.enabled);

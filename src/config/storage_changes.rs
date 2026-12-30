@@ -424,9 +424,10 @@ impl Config {
     }
 
     /// The storage a configured bucket hits by config: backend identity and real bucket.
-    fn static_home(&self, bucket: &str) -> (String, Option<StorageLocation>, String) {
+    /// `None` backend: the config does not fix it (the router places the bucket).
+    fn static_home(&self, bucket: &str) -> (Option<String>, Option<StorageLocation>, String) {
         let key = self.storage_key_of(bucket);
-        let loc = self.location_of(&key.backend);
+        let loc = key.backend.as_deref().and_then(|b| self.location_of(b));
         (key.backend, loc, key.real_bucket)
     }
 
@@ -548,7 +549,7 @@ impl Config {
         self.buckets
             .keys()
             .filter(|b| !b.starts_with(crate::maintenance::migrate::TRANSIENT_PREFIX))
-            .filter(|b| self.storage_key_of(b).backend == name)
+            .filter(|b| self.storage_key_of(b).backend.as_deref() == Some(name))
             .cloned()
             .collect()
     }
@@ -619,6 +620,9 @@ impl Config {
             }
             let (ob, oloc, oreal) = old.static_home(name);
             let (nb, nloc, nreal) = self.static_home(name);
+            // Unpinned: the router probes the default backend first, so a bucket there stays served.
+            let first_probe = || self.location_of(&self.default_backend_name());
+            let nloc = if nb.is_none() { first_probe() } else { nloc };
             let same_home = oloc.is_some() && oloc == nloc && oreal == nreal;
             // B1: an unrouted bucket may live on any backend of the old config.
             let gains_route = !routed(op) && routed(np) && old_has_other;
@@ -633,17 +637,16 @@ impl Config {
             if same_home && !gains_route && lost.is_empty() {
                 continue;
             }
-            let describe = |backend: &str, real: &str| {
-                if real == name.as_str() {
-                    format!("backend '{backend}'")
-                } else {
-                    format!("bucket '{real}' on backend '{backend}'")
-                }
+            let describe = |backend: &Option<String>, real: &str| match backend {
+                None => "unrouted, served by the backend that holds it".to_string(),
+                Some(b) if real == name.as_str() => format!("backend '{b}'"),
+                Some(b) => format!("bucket '{real}' on backend '{b}'"),
             };
-            let before = if routed(op) {
-                describe(&ob, &oreal)
-            } else {
-                format!("unrouted, served by the backend that holds it (default '{ob}')")
+            let before = match (routed(op), &ob) {
+                (false, Some(b)) => {
+                    format!("unrouted, served by the backend that holds it (default '{b}')")
+                }
+                _ => describe(&ob, &oreal),
             };
             let mut row = StorageRow::new(
                 StorageRowClass::Bucket,
@@ -658,18 +661,20 @@ impl Config {
             row.aliased = nreal != name.as_str() || oreal != name.as_str();
             // n1: a new route + alias hides an unrouted bucket of the real name.
             if nreal != name.as_str() && routed(np) && !self.buckets.contains_key(&nreal) {
+                let on = nb.as_deref().unwrap_or_default();
                 row.covers
-                    .push(format!("the unrouted bucket '{nreal}' on '{nb}'"));
+                    .push(format!("the unrouted bucket '{nreal}' on '{on}'"));
             }
             // n1, the other way: a dropped alias route shows that bucket again.
             if oreal != name.as_str()
-                && (oreal.as_str(), ob.as_str()) != (nreal.as_str(), nb.as_str())
+                && (oreal.as_str(), ob.as_deref()) != (nreal.as_str(), nb.as_deref())
                 && routed(op)
                 && !old.buckets.contains_key(&oreal)
                 && !self.buckets.contains_key(&oreal)
             {
+                let on = ob.as_deref().unwrap_or_default();
                 row.covers
-                    .push(format!("the unrouted bucket '{oreal}' on '{ob}'"));
+                    .push(format!("the unrouted bucket '{oreal}' on '{on}'"));
             }
             rows.push(row);
         }

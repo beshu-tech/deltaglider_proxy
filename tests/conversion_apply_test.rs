@@ -1151,3 +1151,322 @@ async fn a_failed_restore_after_another_write_keeps_that_write() {
     assert_eq!(env.cache_size().await, 77, "{v}");
     assert_eq!(env.reencrypt_runs().await, 0);
 }
+
+// ── A bucket that the config does not place: the router's answer decides ──
+
+/// Two filesystem backends, `local-disk` (the default) and `aws-dr`, and
+/// buckets with no `backend:` that exist only on `aws-dr`.
+struct Sites {
+    env: Env,
+    dr: std::path::PathBuf,
+    aux: std::path::PathBuf,
+    place: std::path::PathBuf,
+}
+
+const SITES_AUTH: (&str, &str) = ("SITESKEY", "SITESSECRET");
+
+impl Sites {
+    async fn new(buckets: &[&str], extra: &[(&str, &str)]) -> Self {
+        let data = common::data_dir();
+        let local = data.path().join("local");
+        let dr = data.path().join("dr");
+        let aux = data.path().join("aux");
+        let place = data.path().join("place");
+        let doc = format!(
+            "access:\n  access_key_id: {}\n  secret_access_key: {}\n\
+             storage:\n  backends:\n    - name: local-disk\n      type: filesystem\n      path: {}\n\
+             \x20   - name: aws-dr\n      type: filesystem\n      path: {}\n\
+             \x20   - name: aux\n      type: filesystem\n      path: {}\n  default_backend: local-disk\n\
+             advanced:\n  listen_addr: {}\n  bootstrap_password_hash: \"{}\"\n",
+            SITES_AUTH.0,
+            SITES_AUTH.1,
+            local.display(),
+            dr.display(),
+            aux.display(),
+            common::LISTEN_ADDR_PLACEHOLDER,
+            common::TEST_BOOTSTRAP_PASSWORD_HASH
+        );
+        let mut env: Vec<(String, String)> =
+            vec![("DGP_TEST_PLACE_FILE".into(), place.display().to_string())];
+        env.extend(extra.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+        let server = TestServer::from_config_document(&doc, data, SITES_AUTH, "home", env).await;
+        let admin = common::admin_http_client(&server.endpoint()).await;
+        let sites = Self {
+            env: Env { server, admin },
+            dr,
+            aux,
+            place,
+        };
+        // The proxy made and marked each backend root; a bucket only aws-dr holds.
+        for b in buckets {
+            std::fs::create_dir_all(sites.dr.join(b)).unwrap();
+            sites.env.put(b, "a.txt").await;
+            sites.env.put(b, "b.txt").await;
+        }
+        sites
+    }
+
+    /// The storage section that makes `aws-dr` encrypt with a proxy key.
+    async fn encrypt_dr(&self) -> Value {
+        self.encrypt(&["aws-dr"]).await
+    }
+
+    /// The storage section with a proxy key on each backend of `names`.
+    async fn encrypt(&self, names: &[&str]) -> Value {
+        let ep = self.env.server.endpoint();
+        let mut section: Value = self
+            .env
+            .admin
+            .get(format!("{ep}/_/api/admin/config/section/storage"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let mut backends = section["backends"].take();
+        for b in backends.as_array_mut().unwrap() {
+            if names.iter().any(|n| b["name"] == *n) {
+                b["encryption"] = aes();
+            }
+        }
+        json!({ "backends": backends })
+    }
+
+    /// The stored files of `bucket` on `aws-dr` that hold the plaintext body.
+    fn plaintext_on_dr(&self, bucket: &str) -> usize {
+        fn walk(d: &std::path::Path, n: &mut usize) {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, n)
+                } else if std::fs::read(&p)
+                    .unwrap()
+                    .windows(BODY.len())
+                    .any(|w| w == BODY)
+                {
+                    *n += 1
+                }
+            }
+        }
+        let mut n = 0;
+        walk(&self.dr.join(bucket), &mut n);
+        n
+    }
+
+    fn marker_on_dr(&self, bucket: &str) -> bool {
+        self.dr.join(bucket).join(".dg-conversion").exists()
+    }
+
+    async fn reencrypt_jobs(&self) -> Vec<Value> {
+        let v: Value = self
+            .env
+            .admin
+            .get(format!("{}/_/api/admin/jobs", self.env.server.endpoint()))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        v["jobs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|j| j["kind"] == "reencrypt")
+            .cloned()
+            .collect()
+    }
+}
+
+/// A bucket with no `backend:` that lives on a backend other than the
+/// default converts with the encryption of the backend that holds it: the
+/// apply queues its job, the job encrypts every object, and clients read it.
+#[tokio::test]
+async fn an_unrouted_bucket_converts_on_the_backend_that_holds_it() {
+    let s = Sites::new(&["stray"], &[]).await;
+    assert_eq!(s.plaintext_on_dr("stray"), 2);
+    let body = s.encrypt_dr().await;
+    let (code, v) = s.env.storage(body, false).await;
+    assert_eq!(code, 200, "{v}");
+    let started = &v["conversions"][0];
+    assert_eq!(started["bucket"], "stray", "{v}");
+    let id = started["job_id"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("the apply queued the job of the bucket: {v}"));
+    assert!(v.get("conversions_without_job").is_none(), "{v}");
+    s.env.wait_done("stray").await;
+    let job = s.env.job(id).await;
+    assert_eq!(job["status"], "completed", "{job}");
+    assert_eq!(job["progress"]["processed"], 2, "{job}");
+    assert_eq!(s.plaintext_on_dr("stray"), 0, "every object is encrypted");
+    assert!(!s.marker_on_dr("stray"), "the job closed the window");
+    let (code, got) = s.env.get("stray", "a.txt").await;
+    assert_eq!((code, got.as_slice()), (200, BODY));
+}
+
+/// The apply checks where each bucket is when it opens the window: a
+/// bucket that moved, or whose backend could not be determined, refuses
+/// the apply, and no bucket keeps a marker or gets a job.
+#[tokio::test]
+async fn a_moved_or_undetermined_bucket_refuses_the_apply_and_leaves_no_marker() {
+    let s = Sites::new(&["stray", "other"], &[]).await;
+    let body = s.encrypt_dr().await;
+    for (answer, needle) in [
+        (
+            "local-disk",
+            "moved from backend 'aws-dr' to backend 'local-disk'",
+        ),
+        ("?", "could not be determined"),
+    ] {
+        std::fs::write(&s.place, format!("stray={answer}\n")).unwrap();
+        let (code, v) = s.env.storage(body.clone(), false).await;
+        assert_eq!(code, 422, "{answer}: {v}");
+        assert!(
+            v["error"].as_str().unwrap().contains(needle),
+            "{answer}: {v}"
+        );
+        assert!(
+            !s.marker_on_dr("stray") && !s.marker_on_dr("other"),
+            "{answer}"
+        );
+        assert!(s.reencrypt_jobs().await.is_empty(), "{answer}");
+    }
+    std::fs::remove_file(&s.place).unwrap();
+    let (code, v) = s.env.storage(body, false).await;
+    assert_eq!(code, 200, "{v}");
+    assert_eq!(v["conversions"].as_array().unwrap().len(), 2, "{v}");
+    s.env.wait_done("stray").await;
+    s.env.wait_done("other").await;
+}
+
+/// A backend that does not list its buckets refuses an apply that moves
+/// its encryption: a bucket there could start a conversion that the apply
+/// does not see.
+#[tokio::test]
+async fn a_backend_that_does_not_list_refuses_an_apply_that_moves_its_encryption() {
+    let s = Sites::new(&["stray"], &[]).await;
+    let both = s.encrypt(&["aws-dr", "aux"]).await;
+    // The root of `aux` becomes a file: its bucket listing fails.
+    std::fs::remove_dir_all(&s.aux).unwrap();
+    std::fs::write(&s.aux, b"not a directory").unwrap();
+    let (code, v) = s.env.storage(both, false).await;
+    assert_eq!(code, 422, "{v}");
+    let error = v["error"].as_str().unwrap();
+    assert!(
+        error.contains("backend 'aux' did not list its buckets"),
+        "{v}"
+    );
+    assert!(!s.marker_on_dr("stray"));
+    assert!(s.reencrypt_jobs().await.is_empty());
+}
+
+/// A queued job checks the place of its bucket before each step: while
+/// the router answers another backend, the job writes nothing and does not
+/// close the window; when the answer is right again, it converts the bucket.
+#[tokio::test]
+async fn a_job_stops_while_its_bucket_is_elsewhere_and_never_closes_the_window() {
+    let s = Sites::new(&["stray"], &[STALL]).await;
+    let body = s.encrypt_dr().await;
+    let (code, v) = s.env.storage(body, false).await;
+    assert_eq!(code, 200, "{v}");
+    let id = v["conversions"][0]["job_id"].as_i64().expect("queued");
+    // The job is in its first object (300 ms each): the answer changes now.
+    std::fs::write(&s.place, "stray=local-disk\n").unwrap();
+    for _ in 0..30 {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(s.marker_on_dr("stray"), "the window stays open");
+    }
+    assert_ne!(s.env.job(id).await["status"], "completed");
+    let (code, got) = s.env.get("stray", "b.txt").await;
+    assert_eq!(
+        (code, got.as_slice()),
+        (200, BODY),
+        "the history stays readable"
+    );
+    std::fs::remove_file(&s.place).unwrap();
+    s.env.wait_done("stray").await;
+    assert_eq!(s.env.job(id).await["status"], "completed");
+    assert!(!s.marker_on_dr("stray"));
+    assert_eq!(s.plaintext_on_dr("stray"), 0);
+}
+
+/// A migrate of a bucket with no `backend:` moves it from the backend that
+/// holds it, not from the default.
+#[tokio::test]
+async fn a_migrate_moves_an_unrouted_bucket_from_the_backend_that_holds_it() {
+    let s = Sites::new(&["stray"], &[]).await;
+    let r = s
+        .env
+        .admin
+        .post(format!("{}/_/api/admin/jobs", s.env.server.endpoint()))
+        .json(&json!({ "kind": "migrate", "params": { "bucket": "stray", "target_backend": "local-disk" } }))
+        .send()
+        .await
+        .unwrap();
+    let code = r.status().as_u16();
+    let v: Value = r.json().await.unwrap_or_default();
+    assert_eq!(code, 202, "{v}");
+    assert_eq!(v["from_backend"], "aws-dr", "{v}");
+    s.env.wait_done("stray").await;
+    let (code, got) = s.env.get("stray", "a.txt").await;
+    assert_eq!((code, got.as_slice()), (200, BODY));
+}
+
+/// The legacy-key check of a backend counts every bucket that the backend
+/// holds, also one with no `backend:`.
+#[tokio::test]
+async fn the_legacy_key_check_counts_an_unrouted_bucket_on_its_backend() {
+    let s = Sites::new(&["stray"], &[]).await;
+    let v: Value = s
+        .env
+        .admin
+        .get(format!(
+            "{}/_/api/admin/backends/aws-dr/legacy-key-usage",
+            s.env.server.endpoint()
+        ))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(v["buckets"], json!(["stray"]), "{v}");
+}
+
+/// A restart that makes the backend of an unrouted bucket encrypt starts
+/// the boot conversion of that bucket.
+#[tokio::test]
+async fn a_restart_converts_an_unrouted_bucket_on_the_backend_that_encrypts() {
+    let mut s = Sites::new(&["stray"], &[]).await;
+    let path = s.env.server.config_path().to_path_buf();
+    let doc = std::fs::read_to_string(&path).unwrap();
+    let dr_line = format!("      path: {}\n", s.dr.display());
+    let encrypted = doc.replacen(
+        &dr_line,
+        &format!(
+            "{dr_line}      encryption:\n        mode: aes256-gcm-proxy\n        key: \"{KEY}\"\n        key_id: {KEY_ID}\n"
+        ),
+        1,
+    );
+    assert_ne!(doc, encrypted, "the config names aws-dr's path: {doc}");
+    std::fs::write(&path, encrypted).unwrap();
+    s.env
+        .server
+        .respawn_with_env(&[("DGP_BOOT_PLAINTEXT_CHECK", "true")])
+        .await;
+    s.env.admin = common::admin_http_client(&s.env.server.endpoint()).await;
+    let mut jobs = Vec::new();
+    for _ in 0..200 {
+        jobs = s.reencrypt_jobs().await;
+        if !jobs.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(jobs.len(), 1, "the boot queued the job of stray: {jobs:?}");
+    s.env.wait_done("stray").await;
+    assert_eq!(s.plaintext_on_dr("stray"), 0);
+    let (code, got) = s.env.get("stray", "a.txt").await;
+    assert_eq!((code, got.as_slice()), (200, BODY));
+}
