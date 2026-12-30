@@ -2027,6 +2027,29 @@ mod tests {
     }
 
     #[test]
+    fn a_member_add_of_a_deleted_user_names_the_user() {
+        let db = ConfigDb::in_memory("test-pass").unwrap();
+        let group = db.create_group("devs", "", &[]).unwrap();
+        let err = db
+            .update_group_with_members(
+                &CheckedRow::for_tests(group.id),
+                None,
+                None,
+                None,
+                Some((&[999_999], &[])),
+            )
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                ConfigDbError::NotFound(crate::admin_entity::AdminEntity::User)
+            ),
+            "{err:?}"
+        );
+        assert!(db.get_group_members(group.id).unwrap().is_empty());
+    }
+
+    #[test]
     fn test_update_group() {
         let db = ConfigDb::in_memory("test-pass").unwrap();
 

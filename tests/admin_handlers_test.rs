@@ -1684,6 +1684,7 @@ async fn group_edit_with_members_is_one_atomic_request() {
     )
     .await;
     assert_eq!(code, StatusCode::NOT_FOUND, "{v}");
+    assert_eq!(v["entity"], "user", "{v}");
     let (code, v) = json_of(put(json!({})).await.unwrap()).await;
     assert_eq!(code, StatusCode::OK, "{v}");
     assert_eq!(v["name"], "gm-team2", "the refused edit changed nothing");
@@ -1697,6 +1698,7 @@ async fn group_edit_with_members_is_one_atomic_request() {
     )
     .await;
     assert_eq!(code, StatusCode::NOT_FOUND, "{v}");
+    assert_eq!(v["entity"], "user", "{v}");
     let (_, v) = json_of(put(json!({})).await.unwrap()).await;
     assert_eq!(v["member_ids"], json!([u2]), "a refusal adds none");
     let (code, v) = json_of(put(json!({ "add_member_ids": [u1, u2] })).await.unwrap()).await;

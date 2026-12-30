@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { isGone } from '../adminFailure';
+import { useQueryClient } from '@tanstack/react-query';
+import { isGone, isGoneEntity, type AdminEntity } from '../adminFailure';
 import { isSessionExpired } from '../errorHandling';
 import { StatusText } from '../kit/Status';
 import { useToast } from '../kit/toastContext';
@@ -41,14 +42,18 @@ export interface PageWrites {
   list: <V, K>(target: ListTarget<V, K>, base: Versioned<V, K>, edit: (current: V) => V | null, opts: ListWriteOptions) => Promise<boolean>;
 }
 
-/** `onGone`: the page shows one entity (a user, a group) and a write found it deleted: the page leaves it. */
-export function usePageWrites(onSessionExpired: () => void, onGone?: () => void): PageWrites {
+/**
+ * `onGone`: the page shows one entity (a user, a group) and a write found it deleted: the page leaves it.
+ * `own`: the entity of the page; another item that is gone (a member) only reads the lists again, and a toast says so.
+ */
+export function usePageWrites(onSessionExpired: () => void, onGone?: () => void, own?: AdminEntity): PageWrites {
   const toast = useToast();
+  const qc = useQueryClient();
   const [notes, setNotes] = useState<string[]>([]);
   const [conflict, setConflict] = useState<WriteConflict | null>(null);
-  const latest = useRef({ toast, onSessionExpired, onGone });
+  const latest = useRef({ toast, onSessionExpired, onGone, own, qc });
   useEffect(() => {
-    latest.current = { toast, onSessionExpired, onGone };
+    latest.current = { toast, onSessionExpired, onGone, own, qc };
   });
 
   const report = useCallback((answer: WriteAnswer | void | null) => {
@@ -61,7 +66,8 @@ export function usePageWrites(onSessionExpired: () => void, onGone?: () => void)
     else if (isGone(e) && latest.current.onGone) {
       // Nothing to retry: the page goes back to its list, and the toast says why.
       latest.current.toast(failureToast(failureSentence(e, failText)));
-      latest.current.onGone();
+      if (!latest.current.own || isGoneEntity(e, latest.current.own)) latest.current.onGone();
+      else void latest.current.qc.invalidateQueries();
     // A refusal, and a stale version, would come back the same: no Retry.
     } else latest.current.toast(failureToast(failureSentence(e, failText), retry && mayRetry(e) ? { label: 'Retry', onAction: retry } : undefined));
   }, []);

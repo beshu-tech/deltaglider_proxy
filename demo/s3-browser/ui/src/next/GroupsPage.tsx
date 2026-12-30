@@ -329,7 +329,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   const page = usePageWrites(onSessionExpired, () => {
     void refetchIam(qc);
     navigate(LIST_HREF, { replace: true });
-  });
+  }, 'group');
   const ruleDialog = useRowDialog<NonNullable<RuleEdit>>();
   const ruleEdit = ruleDialog.state;
   const [adding, setAdding] = useState(false);

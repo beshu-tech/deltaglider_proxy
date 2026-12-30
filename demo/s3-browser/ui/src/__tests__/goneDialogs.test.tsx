@@ -102,6 +102,26 @@ test('R20-1 next Group page: Rename and Add Members of a deleted group close the
   expect(navigate).toHaveBeenCalledWith(expect.stringContaining('/groups'), { replace: true });
 });
 
+test('R53-2 next Group page: Add Members of a user that another admin deleted closes the dialog, stays on the group and reads the users again', async () => {
+  let users = [CI, DANA];
+  http.on('GET', '/_/api/admin/users', () => json(users));
+  http.on('PUT', '/_/api/admin/groups/1', () => {
+    users = [CI];
+    return gone('user');
+  });
+  const user = userEvent.setup();
+  screenOf(<GroupDetail name="engineering" navigate={navigate} onSessionExpired={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: 'Add Members…' }));
+  const add = await screen.findByRole('dialog', { name: 'Add Members to engineering' });
+  await user.click(within(add).getByRole('checkbox', { name: /dana/ }));
+  await user.click(within(add).getByRole('button', { name: 'Add Member' }));
+  expect(await screen.findByText('This user no longer exists.')).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(navigate).not.toHaveBeenCalled();
+  // The users are read again: no user is left to add.
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Add Members…' })).toBeDisabled());
+});
+
 test('R20-1 next Jobs: Remove From List of a job that is gone closes the dialog and goes back to the list', async () => {
   const job = { id: 'maintenance:7', job_id: 'maintenance:7', kind: 'delete', name: 'releases', scope: { bucket: 'releases' }, trigger: 'oneoff', status: 'completed', progress: { processed: 3, bytes: 0, failed: 0, skipped: 0 }, origin: 'file-browser', started_at: 1_700_000_000, finished_at: 1_700_000_050, detail: {} };
   http.on('GET', '/_/api/admin/jobs/runs', json({ runs: [job] }));

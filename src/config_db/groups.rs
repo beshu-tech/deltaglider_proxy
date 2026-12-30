@@ -208,7 +208,16 @@ impl ConfigDb {
                 tx.execute(
                     "INSERT OR IGNORE INTO group_members (group_id, user_id) VALUES (?1, ?2)",
                     params![group_id, user_id],
-                )?;
+                )
+                // The group row was checked, so a failed key names a deleted user.
+                .map_err(|e| match e {
+                    rusqlite::Error::SqliteFailure(f, _)
+                        if f.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY =>
+                    {
+                        ConfigDbError::NotFound(AdminEntity::User)
+                    }
+                    other => other.into(),
+                })?;
             }
         }
         if let Some(n) = name {
