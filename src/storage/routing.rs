@@ -341,7 +341,7 @@ impl Resolver {
     /// stale one (and a background refresh), else one shared probe.
     /// `Lookup::Probe`: a probe of its own, no cached answer at all.
     async fn resolve(self: &Arc<Self>, virtual_bucket: &str, lookup: Lookup) -> (String, Probed) {
-        if let Some(answer) = self.seam_answer(virtual_bucket) {
+        if let Some(answer) = self.seam_answer(virtual_bucket, lookup) {
             return answer;
         }
         if lookup == Lookup::Probe {
@@ -360,8 +360,10 @@ impl Resolver {
     }
 
     /// The `DGP_TEST_PLACE_FILE` answer for `bucket` (debug builds): lines
-    /// `bucket=backend`, `bucket=?` (no answer) or `bucket=-` (absent).
-    fn seam_answer(&self, bucket: &str) -> Option<(String, Probed)> {
+    /// `bucket=backend`, `bucket=-` (absent), and two that change only a
+    /// fresh probe (a cached lookup resolves as usual): `bucket=?` (no
+    /// answer) and `bucket=@backend`.
+    fn seam_answer(&self, bucket: &str, lookup: Lookup) -> Option<(String, Probed)> {
         let path = crate::config::test_seams::test_seams()
             .place_file
             .as_ref()?;
@@ -373,6 +375,10 @@ impl Resolver {
         })?;
         let fallback = self.default_backend.clone();
         Some(match answer.as_str() {
+            a if (a == "?" || a.starts_with('@')) && lookup == Lookup::Cached => return None,
+            a if a.starts_with('@') && self.backends.contains_key(&a[1..]) => {
+                (a[1..].to_string(), Probed::Found)
+            }
             "?" => (
                 fallback,
                 Probed::Failed(Arc::new(StorageError::Unavailable("test seam".into()))),
@@ -752,6 +758,16 @@ impl RoutingBackend {
         Some((self.default_backend.clone(), PIN_MISSING_BUCKET.to_string()))
     }
 
+    /// The backend of `bucket`'s pin in this task: `Some(None)` when this
+    /// engine lacks it (never the default in its place).
+    fn pinned_backend(&self, bucket: &str) -> Option<Option<String>> {
+        let backend = PINNED
+            .try_with(|p| (p.bucket == bucket).then(|| p.backend.clone()))
+            .ok()
+            .flatten()?;
+        Some(self.backends.contains_key(&backend).then_some(backend))
+    }
+
     /// Resolve existing bucket operations.
     ///
     /// Explicit bucket policies always win. Otherwise, if the default backend
@@ -1052,8 +1068,11 @@ impl RoutingBackend {
     /// yet stays an error.
     /// The home of `bucket` with no I/O: its route, or the only backend.
     fn known_home(&self, bucket: &str) -> Option<crate::storage::BucketHome> {
-        if let Some((name, _)) = self.pinned(bucket) {
-            return Some(crate::storage::BucketHome::Backend(name));
+        if let Some(pinned) = self.pinned_backend(bucket) {
+            return Some(match pinned {
+                Some(name) => crate::storage::BucketHome::Backend(name),
+                None => crate::storage::BucketHome::Undetermined,
+            });
         }
         let name = match self.routes.get(bucket) {
             Some(route) => route.backend_name.clone(),
@@ -1877,8 +1896,8 @@ impl StorageBackend for RoutingBackend {
     }
 
     fn resolved_backend_name(&self, bucket: &str) -> Option<String> {
-        if let Some((name, _)) = self.pinned(bucket) {
-            return Some(name);
+        if let Some(pinned) = self.pinned_backend(bucket) {
+            return pinned;
         }
         if let Some(route) = self.routes.get(bucket) {
             return Some(route.backend_name.clone());
@@ -2615,6 +2634,46 @@ mod tests {
             assert!(routing.reserved_name("aliased").await.is_some(), "{label}");
             assert!(routing.reserved_name("other").await.is_none(), "{label}");
         }
+    }
+
+    /// A pin answers the home of its bucket; a pin whose backend the engine
+    /// lacks names no backend (never the default) and its requests fail.
+    #[tokio::test]
+    async fn a_pin_names_its_backend_and_a_gone_one_names_none() {
+        let primary_probe = TestBackend::with_buckets(&["x"]);
+        let archive_probe = TestBackend::with_buckets(&["x"]);
+        let mut backends = HashMap::new();
+        backends.insert(
+            "primary".to_string(),
+            Arc::new(DynStorageBackend::new_box(primary_probe)),
+        );
+        backends.insert(
+            "archive".to_string(),
+            Arc::new(DynStorageBackend::new_box(archive_probe)),
+        );
+        let routing = RoutingBackend::new(backends, HashMap::new(), "primary".to_string())
+            .expect("routing backend");
+        use crate::storage::BucketHome;
+        let at = |backend: &str| Some(PlacePin::new("x", backend, "x"));
+        pinned_to(at("archive"), async {
+            assert_eq!(
+                routing.bucket_home("x").await,
+                BucketHome::Backend("archive".into())
+            );
+            assert_eq!(
+                routing.resolved_backend_name("x").as_deref(),
+                Some("archive")
+            );
+            assert_eq!(routing.resolve_existing_named("x").await.0, "archive");
+        })
+        .await;
+        pinned_to(at("gone"), async {
+            assert_eq!(routing.bucket_home("x").await, BucketHome::Undetermined);
+            assert_eq!(routing.bucket_home_now("x"), BucketHome::Undetermined);
+            assert_eq!(routing.resolved_backend_name("x"), None);
+            assert!(!routing.head_bucket("x").await.unwrap(), "no default twin");
+        })
+        .await;
     }
 
     #[tokio::test]

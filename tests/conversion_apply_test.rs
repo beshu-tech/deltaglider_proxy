@@ -1314,7 +1314,11 @@ async fn an_unrouted_bucket_converts_on_the_backend_that_holds_it() {
 async fn a_moved_or_undetermined_bucket_refuses_the_apply_and_leaves_no_marker() {
     let s = Sites::new(&["stray", "other"], &[]).await;
     let body = s.encrypt_dr().await;
-    for (answer, needle) in [("local-disk", "bucket 'stray'"), ("?", "bucket 'stray'")] {
+    // Only a fresh probe changes (`@`, `?`): the plan and its object count still see aws-dr.
+    for (answer, needle) in [
+        ("@aux", "moved from backend 'aws-dr' to backend 'aux'"),
+        ("?", "could not be determined"),
+    ] {
         std::fs::write(&s.place, format!("stray={answer}\n")).unwrap();
         let (code, v) = s.env.storage(body.clone(), false).await;
         assert_eq!(code, 422, "{answer}: {v}");
@@ -1418,7 +1422,8 @@ async fn a_job_keeps_to_its_place_while_the_router_answers_another_backend() {
     let signal = tmp.path().join("rewrites");
     let stall = format!("before-lock:1500:{}", signal.display());
     let s = Sites::new(&["stray"], &[("DGP_TEST_REWRITE_STALL", stall.as_str())]).await;
-    let body = s.encrypt_dr().await;
+    // local-disk encrypts too (it holds no bucket yet): a rewrite there would seal the twin.
+    let body = s.encrypt(&["aws-dr", "local-disk"]).await;
     let (code, v) = s.env.storage(body, false).await;
     assert_eq!(code, 200, "{v}");
     let id = v["conversions"][0]["job_id"].as_i64().expect("queued");
@@ -1429,11 +1434,18 @@ async fn a_job_keeps_to_its_place_while_the_router_answers_another_backend() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
-    // Both rewrites wait: a twin of `stray` on local-disk, and the router answers local-disk.
-    std::fs::create_dir_all(s.local.join("stray")).unwrap();
+    // Both rewrites wait. The twin on local-disk hard-links aws-dr's files (same inode, so
+    // the same stored version), so a rewrite's condition would pass there: only the pin
+    // keeps the job off it. Then the router answers local-disk.
+    let copied = std::process::Command::new("cp")
+        .arg("-al")
+        .arg(s.dr.join("stray"))
+        .arg(s.local.join("stray"))
+        .status()
+        .unwrap();
+    assert!(copied.success());
+    std::fs::remove_file(s.local.join("stray").join(".dg-conversion")).unwrap();
     std::fs::write(&s.place, "stray=local-disk\n").unwrap();
-    s.env.put("stray", "a.txt").await;
-    s.env.put("stray", "b.txt").await;
     let before = files_of(&s.local.join("stray"));
     assert!(!before.is_empty());
     let mut stopped = false;

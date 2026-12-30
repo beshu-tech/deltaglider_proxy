@@ -68,7 +68,9 @@ impl BackgroundCount {
     ) -> Self {
         let counted = Arc::new(std::sync::atomic::AtomicI64::new(-1));
         let out = counted.clone();
-        let task = tokio::spawn(async move {
+        // The count lists where the job's requests go (its bucket pin).
+        let pin = crate::storage::routing::current_pin();
+        let task = tokio::spawn(crate::storage::routing::pinned_to(pin, async move {
             let mut n = 0i64;
             let mut token: Option<String> = None;
             for _ in 0..crate::job_loop::MAX_JOB_PAGES {
@@ -96,7 +98,7 @@ impl BackgroundCount {
                     }
                 }
             }
-        });
+        }));
         Self { counted, task, job }
     }
 
