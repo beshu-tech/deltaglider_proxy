@@ -4835,6 +4835,44 @@ async fn open_access_admission_block_needs_its_token() {
     assert_eq!(anonymous_list_status(&server).await, StatusCode::OK);
 }
 
+/// Admission path: a deny block added in front of a granting block cannot open access, so it asks for no tick; removing it asks.
+#[tokio::test]
+async fn open_access_admission_added_deny_block_needs_no_token() {
+    let server = TestServer::builder().auth(OPEN_AK, OPEN_SK).build().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let allow = json!({ "name": "anonymous-list", "match": { "bucket": server.bucket() }, "action": "allow-anonymous" });
+    let deny =
+        json!({ "name": "stop", "match": { "source_ip_list": ["192.0.2.1"] }, "action": "deny" });
+    let put = |blocks: serde_json::Value, confirm: Option<String>| {
+        let req = admin
+            .put(format!("{ep}/_/api/admin/config/section/admission"))
+            .json(&json!({ "blocks": blocks }));
+        match confirm {
+            Some(t) => req.header(OPEN_ACCESS_HEADER, t),
+            None => req,
+        }
+        .send()
+    };
+    let first = put(json!([allow]), None).await.unwrap();
+    let v: serde_json::Value = first.json().await.unwrap();
+    let token = v["open_access"]["token"].as_str().unwrap().to_string();
+    let ok = put(json!([allow]), Some(token)).await.unwrap();
+    assert!(ok.status().is_success(), "{}", ok.text().await.unwrap());
+    // The deny block in front can only refuse more requests.
+    let added = put(json!([deny, allow]), None).await.unwrap();
+    assert!(
+        added.status().is_success(),
+        "{}",
+        added.text().await.unwrap()
+    );
+    // Taking it away can let a refused request through again.
+    let removed = put(json!([allow]), None).await.unwrap();
+    assert_eq!(removed.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let v: serde_json::Value = removed.json().await.unwrap();
+    assert_eq!(v["open_access"]["admission"], true, "{v}");
+}
+
 // ============================================================================
 // Review A14: an admin change never leaves the proxy with no credential (no
 // IAM user, no bootstrap pair, no `authentication: none`).

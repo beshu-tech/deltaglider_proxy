@@ -186,6 +186,30 @@ fn decisions(window: &[AdmissionBlockSpec]) -> Option<Vec<(String, Vec<String>)>
     Some(runs)
 }
 
+/// `new` is `old` with refusing blocks added, in any place: such a change cannot let a request through that was refused.
+/// Names do not count. A block that does not serialize is not equal (the judge asks).
+fn only_adds_refusals(old: &[AdmissionBlockSpec], new: &[AdmissionBlockSpec]) -> bool {
+    let key = |b: &AdmissionBlockSpec| {
+        Some((
+            serde_json::to_string(&b.action).ok()?,
+            serde_json::to_string(&b.match_).ok()?,
+        ))
+    };
+    let mut kept = 0;
+    for block in new {
+        let same = match (old.get(kept), key(block)) {
+            (Some(o), Some(k)) => key(o).is_some_and(|ok| ok == k),
+            _ => false,
+        };
+        if same {
+            kept += 1;
+        } else if !refuses(block) {
+            return false;
+        }
+    }
+    kept == old.len()
+}
+
 /// The first 16 hex digits of the SHA-256 of `text`.
 fn digest(text: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -288,7 +312,7 @@ impl Config {
                 !all_open_before && (every_block || !a.is_empty()) && a != b
             }
             _ => true,
-        };
+        } && !only_adds_refusals(&old.admission_blocks, &self.admission_blocks);
 
         let mut parts: Vec<String> = level.iter().map(|l| l.to_string()).collect();
         if !public.is_empty() {
@@ -539,6 +563,21 @@ mod tests {
         // With a public prefix every block counts: a removed deny block can open it.
         let pubbed = public(&[("releases", "")]);
         assert!(asks(vec![deny.clone()], vec![], &pubbed).is_some());
+        // A deny or reject block that is only added cannot open anything, at the end or in front.
+        let reject = block("nope", "{type: reject, status: 429}");
+        for new in [
+            vec![allow.clone(), deny.clone()],
+            vec![deny.clone(), allow.clone()],
+            vec![allow.clone(), reject.clone()],
+        ] {
+            assert!(asks(vec![allow.clone()], new, &pubbed).is_none());
+        }
+        assert!(asks(vec![], vec![deny.clone()], &pubbed).is_none());
+        // A deny block that is changed (its match narrowed), and an allow block that comes with an added deny block, still ask.
+        let mut moved = deny.clone();
+        moved.match_.bucket = Some("other".into());
+        assert!(asks(vec![deny.clone()], vec![moved], &pubbed).is_some());
+        assert!(asks(vec![], vec![deny.clone(), allow.clone()], &pubbed).is_some());
         // With open access the same holds.
         let open = cfg(false, true);
         let open_live = IamState::Disabled;
