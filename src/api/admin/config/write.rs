@@ -142,6 +142,8 @@ pub(super) struct ConfigWrite<'a> {
     judge: super::StorageJudge,
     /// A backup restore that writes iam.json after this config (the open-access gate asks then).
     iam_restored: bool,
+    /// Whether IAM users exist now: the advisories read it. Set by [`run`].
+    iam_users: Option<bool>,
 }
 
 impl<'a> ConfigWrite<'a> {
@@ -160,6 +162,7 @@ impl<'a> ConfigWrite<'a> {
             extra_env,
             judge,
             iam_restored: false,
+            iam_users: None,
         }
     }
 
@@ -297,6 +300,8 @@ pub(super) async fn run(
     write: ConfigWrite<'_>,
     build: impl FnOnce(&Config) -> Result<Built, Rejection>,
 ) -> WriteResult {
+    let mut write = write;
+    write.iam_users = Some(state.iam_state.load().has_iam_users());
     let mut refs = write.extra_env.clone();
     if write.mode == Mode::DryRun {
         let old = state.config.read().await.clone();
@@ -874,9 +879,12 @@ pub(super) fn prepare_with_refs(
         // own warnings are "existing"; only the rest are this change's
         // (issue #92). A running config that fails its own gate has no
         // baseline: all new.
-        match incoming.check_all() {
+        match incoming.check_all_with(write.iam_users) {
             Ok(after) => {
-                let before = old.clone().check_all().unwrap_or_default();
+                let before = old
+                    .clone()
+                    .check_all_with(write.iam_users)
+                    .unwrap_or_default();
                 let (new, existing) = super::split_new_warnings(&before, after);
                 w.check_new = new;
                 w.existing = existing;

@@ -74,6 +74,8 @@ pub struct EnvView {
     /// Whether per-IP auth rate limiting is active. It's on unless explicitly
     /// disabled — mirror `RateLimiter::from_tuning()`'s enablement.
     pub rate_limit_enabled: bool,
+    /// Whether IAM users exist (`None`: not known, as in an offline lint). With users, a request with no key is refused.
+    pub iam_users: Option<bool>,
 }
 
 impl EnvView {
@@ -82,7 +84,14 @@ impl EnvView {
             trust_proxy_headers: cfg.tuning.trust_proxy_headers,
             // Rate limiting is on by default; only an explicit 0-attempts disables it.
             rate_limit_enabled: cfg.tuning.rate_limit_max_attempts > 0,
+            iam_users: None,
         }
+    }
+
+    /// The same view, with what the running proxy knows about its IAM users.
+    pub fn with_iam_users(mut self, iam_users: Option<bool>) -> Self {
+        self.iam_users = iam_users;
+        self
     }
 }
 
@@ -135,10 +144,14 @@ fn rule_frozen_bucket_quota(cfg: &Config, _env: &EnvView) -> Option<Advisory> {
     )))
 }
 
-/// Public prefixes / `public: true` while `authentication=none` is redundant —
-/// the whole proxy is already unauthenticated, so every object is world-readable
-/// regardless. Info, not Warn (it's harmless, just confusing).
-fn rule_public_prefix_redundant_with_open_auth(cfg: &Config, _env: &EnvView) -> Option<Advisory> {
+/// Public prefixes / `public: true` while `authentication=none` and no IAM user exists are
+/// redundant: every object is world-readable regardless. With IAM users a request with no key is
+/// refused, so the public prefixes are what make those objects readable: no advisory then.
+/// Info, not Warn (it's harmless, just confusing).
+fn rule_public_prefix_redundant_with_open_auth(cfg: &Config, env: &EnvView) -> Option<Advisory> {
+    if env.iam_users == Some(true) || !cfg.iam_users.is_empty() {
+        return None;
+    }
     let auth_none = cfg
         .authentication
         .as_deref()
@@ -154,8 +167,8 @@ fn rule_public_prefix_redundant_with_open_auth(cfg: &Config, _env: &EnvView) -> 
     any_public.then(|| {
         Advisory::info(
             "authentication is 'none' (open access) and some buckets declare public \
-             prefixes or public:true. With authentication off, every object is already \
-             readable by anyone, so the public-prefix config is redundant.",
+             prefixes or public:true. With authentication off and no IAM user, every object \
+             is already readable by anyone, so the public-prefix config is redundant.",
         )
     })
 }
@@ -171,6 +184,7 @@ mod tests {
         EnvView {
             trust_proxy_headers: trust,
             rate_limit_enabled: rl,
+            iam_users: None,
         }
     }
     // ── shared-rate-limit-bucket truth table ──────────────────────────
@@ -254,6 +268,43 @@ mod tests {
             rule_public_prefix_redundant_with_open_auth(&c, &env(true, true)).is_none(),
             "auth on → public prefixes are meaningful, no advisory"
         );
+    }
+
+    #[test]
+    fn public_is_not_redundant_while_iam_users_exist() {
+        let mut c = base_cfg();
+        c.authentication = Some("none".into());
+        c.buckets.insert(
+            "pub".into(),
+            crate::bucket_policy::BucketPolicyConfig {
+                public: Some(true),
+                ..Default::default()
+            },
+        );
+        let known = |users| env(true, true).with_iam_users(Some(users));
+        assert!(rule_public_prefix_redundant_with_open_auth(&c, &known(false)).is_some());
+        assert!(
+            rule_public_prefix_redundant_with_open_auth(&c, &known(true)).is_none(),
+            "IAM users sign: a request with no key is refused, so a public prefix is not redundant"
+        );
+        // Not known (offline lint): the text says "no IAM user".
+        let unknown = rule_public_prefix_redundant_with_open_auth(&c, &env(true, true)).unwrap();
+        assert!(
+            unknown.message.contains("no IAM user"),
+            "{}",
+            unknown.message
+        );
+        // Declarative users are in the document itself.
+        c.iam_users.push(crate::iam::DeclarativeUser {
+            name: "u".into(),
+            access_key_id: "AK".into(),
+            secret_access_key: String::new(),
+            enabled: true,
+            groups: Vec::new(),
+            permissions: Vec::new(),
+            auth_source: None,
+        });
+        assert!(rule_public_prefix_redundant_with_open_auth(&c, &env(true, true)).is_none());
     }
 
     #[test]

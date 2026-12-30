@@ -169,6 +169,11 @@ impl Config {
     /// stderr; the admin API calls `check` directly to return warnings as
     /// structured data.
     pub(super) fn check(&mut self) -> Vec<String> {
+        self.check_with(None)
+    }
+
+    /// [`Self::check`] with what the running proxy knows about its IAM users (`None`: not known).
+    fn check_with(&mut self, iam_users: Option<bool>) -> Vec<String> {
         let mut warnings = Vec::new();
         // NaN and infinity are valid YAML float literals (`.nan` / `.inf`) but
         // break the downstream ratio test: NaN comparisons are always false, so
@@ -453,7 +458,7 @@ impl Config {
         // Cross-field advisories — "this combination is suspicious" checks that a
         // single field can't reveal (rate-limit/trust-proxy collapse, stale IAM
         // templates, etc). Non-fatal; rendered alongside the warnings above.
-        let env = advisories::EnvView::of(self);
+        let env = advisories::EnvView::of(self).with_iam_users(iam_users);
         warnings.extend(
             advisories::advisories(self, &env)
                 .iter()
@@ -477,11 +482,16 @@ impl Config {
     /// refuse; `Ok` carries the warnings. Running both here keeps lint and
     /// validate from passing a config the server rejects.
     pub fn check_all(&mut self) -> Result<Vec<String>, Vec<String>> {
+        self.check_all_with(None)
+    }
+
+    /// [`Self::check_all`] for the admin API, which knows if IAM users exist.
+    pub fn check_all_with(&mut self, iam_users: Option<bool>) -> Result<Vec<String>, Vec<String>> {
         let fatal = self.check_fatal();
         if !fatal.is_empty() {
             return Err(fatal);
         }
-        Ok(self.check())
+        Ok(self.check_with(iam_users))
     }
 
     /// FATAL config errors — graph states the proxy must never run with,
