@@ -76,10 +76,11 @@
   },
   "bucket_create_unknown_backend": {
     "body": {
-      "error": "invalid_request",
-      "message": "Unknown backend 'ghost'."
+      "entity": "backend",
+      "error": "not_found",
+      "message": "This backend no longer exists."
     },
-    "status": 400
+    "status": 404
   },
   "rule_delete_lifecycle_ok": {
     "body": "",

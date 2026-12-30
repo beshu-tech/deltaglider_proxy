@@ -498,9 +498,7 @@ pub(crate) async fn start_migrate(
             return Err(AdminError::conflict(reason));
         }
         if cfg.backend_by_name(&target_backend).is_none() {
-            return Err(AdminError::invalid(format!(
-                "Unknown target backend '{target_backend}'"
-            )));
+            return Err(AdminError::gone(crate::admin_entity::AdminEntity::Backend));
         }
         let from_backend = cfg
             .effective_backend_for_bucket(&bucket_key)

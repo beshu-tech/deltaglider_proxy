@@ -307,7 +307,9 @@ async fn test_migrate_validations() {
 
     // Unknown target backend.
     let r = start_migrate(&admin, &endpoint, bucket, "nope", false).await;
-    assert_eq!(r.status(), 400);
+    assert_eq!(r.status(), 404);
+    let v: serde_json::Value = r.json().await.unwrap();
+    assert_eq!(v["entity"], "backend", "{v}");
     // Ghost bucket (the old synchronous handler skipped this check).
     let r = start_migrate(&admin, &endpoint, "ghostbucket", "dst", false).await;
     assert_eq!(r.status(), 404);

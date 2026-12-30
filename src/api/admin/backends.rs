@@ -670,10 +670,7 @@ pub async fn bucket_encryption_preview(
     route_bucket(&mut cfg, &key, q.backend.trim(), None)?;
     let mut e =
         super::bucket_encryption_view::effective_encryption(&cfg, &key, Some(q.backend.trim()))
-            .ok_or(AdminError::invalid(format!(
-                "Unknown backend '{}'",
-                q.backend.trim()
-            )))?;
+            .ok_or(AdminError::gone(crate::admin_entity::AdminEntity::Backend))?;
     let verdict = crate::coordination::atomicity::backend_verdict(
         &cfg,
         &state.s3_state.backend_capabilities,
@@ -693,10 +690,7 @@ fn route_bucket(
     encryption: Option<&crate::config::BackendEncryptionConfig>,
 ) -> Result<(), AdminError> {
     if !cfg.backends.iter().any(|b| b.name == backend_name) {
-        return Err(AdminError::invalid(format!(
-            "Unknown backend '{}'",
-            backend_name
-        )));
+        return Err(AdminError::gone(crate::admin_entity::AdminEntity::Backend));
     }
     let policy = cfg.buckets.entry(bucket_key.to_string()).or_default();
     policy.backend = Some(backend_name.to_string());
