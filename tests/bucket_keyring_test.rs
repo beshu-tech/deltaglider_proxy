@@ -3121,8 +3121,9 @@ async fn the_encryption_preview_of_a_new_bucket() {
         (&json!("none"), &json!("bucket")),
         "{v}"
     );
-    let (code, _) = preview("db-archive", "gone").await;
-    assert_eq!(code, 400);
+    let (code, v) = preview("db-archive", "gone").await;
+    assert_eq!(code, 404, "{v}");
+    assert_eq!(v["entity"], "backend", "{v}");
 }
 
 // ── The witness at the library level, against MinIO (final review) ──────

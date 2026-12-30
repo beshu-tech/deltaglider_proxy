@@ -517,8 +517,17 @@ async fn backends_create_probe_route_and_delete() {
             .status(),
         StatusCode::BAD_REQUEST
     );
+    // A valid name on a backend that does not exist: the 404 of a missing backend.
+    let (code, v) = json_of(
+        mk(json!({ "name": "bucket-b1", "backend_name": "ghost" }))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::NOT_FOUND, "{v}");
+    assert_eq!(v["entity"], "backend", "{v}");
     assert_eq!(
-        mk(json!({ "name": "b1", "backend_name": "ghost" }))
+        mk(json!({ "name": "b1", "backend_name": "dst" }))
             .await
             .unwrap()
             .status(),
