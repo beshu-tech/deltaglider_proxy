@@ -380,7 +380,7 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
   useDirtyFlag(IAM_DIRTY_KEYS.groups, isDirty && !readOnly);
 
   const handleSave = async () => {
-    if (!form.submit()) return;
+    if (deleting || !form.submit()) return;
     setSaving(true);
     setError(null);
     setServerNameError(null);
@@ -444,7 +444,7 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
   };
 
   const handleDelete = async () => {
-    if (!group || deleting) return;
+    if (!group || deleting || saving) return;
     setDeleting(true);
     try {
       await deleteGroupMutation.mutateAsync({ id: group.id, version });
@@ -546,14 +546,14 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
             {isEdit && (
-              <Button danger loading={deleting} disabled={deleting} onClick={async () => {
+              <Button danger loading={deleting} disabled={deleting || saving} onClick={async () => {
                 if (!(await confirmDialog({ title: `Delete group "${group?.name}"?`, content: `${deleteGroupText(group ?? { member_ids: [] })}.`, okText: 'Delete', danger: true }))) return;
                 await handleDelete();
               }}>Delete group</Button>
             )}
             {!isEdit && onCancel && <Button onClick={onCancel}>Cancel</Button>}
           </div>
-          <Button data-testid="group-save" aria-label={isEdit ? 'Save group' : 'Create group'} type="primary" onClick={handleSave} loading={saving}>{isEdit ? 'Save' : 'Create group'}</Button>
+          <Button data-testid="group-save" aria-label={isEdit ? 'Save group' : 'Create group'} type="primary" onClick={handleSave} loading={saving} disabled={deleting}>{isEdit ? 'Save' : 'Create group'}</Button>
         </div>
       )}
     </div>

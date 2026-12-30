@@ -200,7 +200,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
 
   const remove = async (h: Held<IamUser>) => {
     await removeRow(qc, 'user', h);
-    invalidate();
+    await invalidate();
     toast({ title: `User ${h.row.name} deleted` });
   };
   const gone = (message: string) => {
@@ -708,7 +708,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
 
   const remove = async (h: Held<IamUser>) => {
     await removeRow(qc, 'user', h);
-    invalidate();
+    await invalidate();
     // Back must not land on the page of a deleted user.
     navigate(LIST_HREF, { replace: true });
     toast({ title: `User ${h.row.name} deleted` });

@@ -62,7 +62,7 @@ export function useDeleteAuthProvider() {
   const qc = useQueryClient();
   const invalidate = useInvalidateAuthProviders();
   return useMutation<void, Error, RowRef>({
-    mutationFn: (row: RowRef) => deleteRowRef('provider', row),
+    mutationFn: (row: RowRef) => deleteRowRef(qc, 'provider', row),
     // Also after a refusal (the provider may be gone): its mapping rules and linked identities go with it.
     onSettled: () => {
       invalidate();

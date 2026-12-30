@@ -66,9 +66,10 @@ export function useUpdateGroup() {
 }
 
 export function useDeleteGroup() {
+  const qc = useQueryClient();
   const invalidate = useInvalidateIamLists();
   return useMutation<void, Error, RowRef>({
-    mutationFn: (row: RowRef) => deleteRowRef('group', row),
+    mutationFn: (row: RowRef) => deleteRowRef(qc, 'group', row),
     onSettled: invalidate,
   });
 }

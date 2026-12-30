@@ -59,9 +59,10 @@ export function useUpdateMappingRule() {
 }
 
 export function useDeleteMappingRule() {
+  const qc = useQueryClient();
   const invalidate = useInvalidateMappingRules();
   return useMutation<void, Error, RowRef>({
-    mutationFn: (row: RowRef) => deleteRowRef('rule', row),
+    mutationFn: (row: RowRef) => deleteRowRef(qc, 'rule', row),
     onSettled: invalidate,
   });
 }

@@ -41,14 +41,12 @@ function useInvalidateUsers() {
  * THE invalidation of an IAM write that reaches both lists (F63): the groups
  * list shows each group's member ids, a user delete removes the user from its
  * groups, a clone can copy memberships, and a group write changes the users'
- * inherited permissions. Users and groups mutations both use it.
+ * inherited permissions. Users and groups mutations both use it. It ends when both lists are read again:
+ * a press that waits for it never sends a version that its own change moved.
  */
 export function useInvalidateIamLists() {
   const qc = useQueryClient();
-  return () => {
-    qc.invalidateQueries({ queryKey: qk.users.list() });
-    qc.invalidateQueries({ queryKey: qk.groups.list() });
-  };
+  return () => Promise.all([qc.invalidateQueries({ queryKey: qk.users.list() }), qc.invalidateQueries({ queryKey: qk.groups.list() })]).then(() => undefined);
 }
 
 /** A result that can hold a secret key leaves the MutationCache as soon as its screen unmounts. */
@@ -81,9 +79,10 @@ export function useUpdateUser() {
 }
 
 export function useDeleteUser() {
+  const qc = useQueryClient();
   const invalidate = useInvalidateIamLists();
   return useMutation<void, Error, RowRef>({
-    mutationFn: (row: RowRef) => deleteRowRef('user', row),
+    mutationFn: (row: RowRef) => deleteRowRef(qc, 'user', row),
     onSettled: invalidate,
   });
 }
