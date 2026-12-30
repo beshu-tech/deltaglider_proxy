@@ -677,7 +677,7 @@ pub async fn trace_config(
         iam,
         outcome,
     } = traced;
-    let per_resource_rules = admission.rules.is_some();
+    let per_resource_rules = chain.has_resource_rules();
     let listing_filtered = info.key.is_empty()
         && !info.bucket.is_empty()
         && matches!(info.method.as_str(), "GET" | "HEAD")

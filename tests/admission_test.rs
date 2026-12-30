@@ -2874,6 +2874,23 @@ admission:
         json!(["db/a.sql"]),
         "admin listing: {browse}"
     );
+    let search: serde_json::Value = dana
+        .get(format!("{endpoint}/_/api/admin/objects/search"))
+        .query(&[("bucket", bucket.as_str()), ("prefix", "db/"), ("q", ".")])
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let found: Vec<&str> = search["matches"]
+        .as_array()
+        .expect("matches")
+        .iter()
+        .filter_map(|m| m["key"].as_str())
+        .collect();
+    assert_eq!(found, vec!["db/a.sql"], "object search: {search}");
+    assert_eq!(search["complete"], true, "{search}");
 }
 
 /// An anonymous listing that an operator `allow-anonymous` rule admits hides the keys that a `continue` rule
@@ -2960,4 +2977,46 @@ admission:
         .await
         .unwrap();
     assert_eq!(refused.status().as_u16(), 503);
+}
+
+/// A `continue` rule that names only `HEAD` does not decide what an anonymous listing shows: the listing shows what
+/// a GET of each key gets, so a public bucket keeps its listing.
+#[tokio::test]
+async fn a_head_only_continue_rule_keeps_a_public_bucket_listing() {
+    let server = TestServer::builder().auth("RHK1", "RHS1").build().await;
+    let endpoint = server.endpoint();
+    let bucket = server.bucket().to_string();
+    let s3 = server.s3_client().await;
+    put_keys(&s3, &bucket, &["a.txt", "d/b.txt"]).await;
+    let admin = admin_http_client(&endpoint).await;
+    apply_admission_yaml(
+        &admin,
+        &endpoint,
+        &format!(
+            r#"
+admission:
+  blocks:
+    - name: head-only
+      match: {{ method: [HEAD] }}
+      action: continue
+    - name: pub
+      match: {{ method: [GET, HEAD], bucket: {bucket} }}
+      action: allow-anonymous
+"#
+        ),
+    )
+    .await;
+    let body = anonymous_body(format!("{endpoint}/{bucket}?list-type=2")).await;
+    assert!(body.contains("a.txt") && body.contains("d/b.txt"), "{body}");
+    let body = anonymous_body(format!("{endpoint}/{bucket}?list-type=2&delimiter=%2F")).await;
+    assert!(
+        body.contains("a.txt") && body.contains("<Prefix>d/</Prefix>"),
+        "{body}"
+    );
+    let get = reqwest::Client::new()
+        .get(format!("{endpoint}/{bucket}/a.txt"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(get.status().as_u16(), 200);
 }

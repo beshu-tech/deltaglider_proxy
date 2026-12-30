@@ -351,8 +351,9 @@ impl AdmissionChain {
     /// `reject` that names a `bucket`, a `path_glob` or a `method` (a copy source, a
     /// batch-delete key or a listed key can lie where the request line does
     /// not), or an `allow-anonymous` with a `path_glob` (an anonymous LIST
-    /// shows only the keys that glob matches). Only then does a request
-    /// carry [`resource::ResourceRules`].
+    /// shows only the keys that glob matches). A request carries
+    /// [`resource::ResourceRules`] when this is `true`, or when an operator
+    /// `allow-anonymous` block admitted it ([`resource::ResourceRules::of_request`]).
     pub fn has_resource_rules(&self) -> bool {
         self.resource_rules
     }

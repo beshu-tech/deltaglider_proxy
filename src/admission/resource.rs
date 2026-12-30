@@ -140,8 +140,9 @@ pub enum PrefixVerdict {
 }
 
 /// The chain and the request-wide facts of one request. Built by the
-/// admission middleware (only when [`AdmissionChain::has_resource_rules`]),
-/// carried in the request extensions, consulted at every point that
+/// admission middleware ([`ResourceRules::of_request`]: when
+/// [`AdmissionChain::has_resource_rules`], or for a request that an operator
+/// `allow-anonymous` block admitted), carried in the request extensions, consulted at every point that
 /// authorizes a resource next to IAM.
 #[derive(Debug, Clone)]
 pub struct ResourceRules {
@@ -1097,6 +1098,36 @@ mod tests {
             assert!(lists(&r, "a.txt"), "{blocks}");
             assert_eq!(verdict(&r, "db/"), PrefixVerdict::Hidden, "{blocks}");
         }
+    }
+
+    /// A `continue` or `allow-anonymous` block decides a listed key or a copy source as it decides a GET of the
+    /// key: one with only `method: [HEAD]` and no bucket or glob does not match it. A `deny` that names HEAD does.
+    #[test]
+    fn a_read_meets_a_non_refusing_block_as_a_get_does() {
+        let public = r#"
+- {name: head-only, match: {method: [HEAD]}, action: continue}
+- {name: pub, match: {bucket: b}, action: allow-anonymous}
+"#;
+        let r = admitted_list(&specs(public), false, None);
+        assert!(lists(&r, "a.txt") && lists(&r, "db/x"));
+        assert_eq!(verdict(&r, "db/"), PrefixVerdict::Shown);
+        let keyed = r#"
+- {name: head-only, match: {method: [HEAD]}, action: continue}
+- {name: no-secret, match: {bucket: b, path_glob: "secret/**"}, action: deny}
+"#;
+        let r = admitted_list(&specs(keyed), true, None);
+        assert!(!lists(&r, "secret/x"));
+        assert!(lists(&r, "team/x"));
+        let rules = r.expect("rules");
+        assert!(rules.refusal(Effect::Read, "b", "secret/x").is_some());
+        assert!(rules.refusal(Effect::Read, "b", "team/x").is_none());
+        let deny_head = "- {name: no-head, match: {method: [HEAD]}, action: deny}";
+        let r = admitted_list(&specs(deny_head), true, None);
+        assert!(!lists(&r, "a.txt"));
+        assert!(r
+            .expect("rules")
+            .refusal(Effect::Read, "b", "a.txt")
+            .is_some());
     }
 
     /// A LIST is filtered only when a block can hide one of its entries: a `deny` that decides keys of the

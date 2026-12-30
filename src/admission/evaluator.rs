@@ -68,8 +68,9 @@ pub(super) enum MethodView<'a> {
     /// The request line: `req.method` is the method of the request.
     Line,
     /// A resource that the request READS beyond its request line (a copy
-    /// source, a listed key, a ZIP entry): only the effect counts, so a list
-    /// that names `GET` or `HEAD` matches.
+    /// source, a listed key, a ZIP entry): only the effect counts. A `deny` or
+    /// `reject` whose list names `GET` or `HEAD` matches; any other block
+    /// matches as it matches a `GET` of the key.
     Read,
     /// A key that the request WRITES or DELETES (a form POST key, a
     /// DeleteObjects key): the effect (`req.method`, `PUT` or `DELETE`) or the
@@ -224,7 +225,12 @@ pub(super) fn request_facts_match(
         };
         let ok = match view {
             MethodView::Line => names(req.method),
-            MethodView::Read => named("GET") || named("HEAD"),
+            MethodView::Read => match action {
+                // A refusing block meets every read (fail closed).
+                Action::Deny | Action::Reject { .. } => named("GET") || named("HEAD"),
+                // Any other block decides a read as it decides a GET of the key.
+                Action::AllowAnonymous | Action::Continue => names("GET"),
+            },
             MethodView::Mutation { line } => names(req.method) || names(line),
         };
         if !ok {
