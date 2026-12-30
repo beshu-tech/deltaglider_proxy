@@ -495,6 +495,7 @@ impl ConfigDb {
         &self,
         req: &CreateMappingRuleRequest,
     ) -> Result<GroupMappingRule, ConfigDbError> {
+        self.require_rule_refs(req.provider_id, Some(req.group_id))?;
         self.conn.execute(
             "INSERT INTO group_mapping_rules (provider_id, priority, match_type, match_field, \
              match_value, group_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -509,6 +510,21 @@ impl ConfigDb {
         )?;
         let id = self.conn.last_insert_rowid();
         self.get_group_mapping_rule(id)
+    }
+
+    /// A rule names its provider and its group: a missing one is that entity's 404, not a generic one.
+    fn require_rule_refs(
+        &self,
+        provider_id: Option<i64>,
+        group_id: Option<i64>,
+    ) -> Result<(), ConfigDbError> {
+        if let Some(id) = provider_id {
+            self.get_auth_provider(id)?;
+        }
+        if let Some(id) = group_id {
+            self.get_group_by_id(id)?;
+        }
+        Ok(())
     }
 
     /// Get a single group mapping rule by ID.
@@ -539,6 +555,7 @@ impl ConfigDb {
         req: &UpdateMappingRuleRequest,
     ) -> Result<GroupMappingRule, ConfigDbError> {
         let id = row.id();
+        self.require_rule_refs(req.provider_id.flatten(), req.group_id)?;
         let tx = self.savepoint()?;
         if let Some(ref provider_id) = req.provider_id {
             tx.execute(
@@ -1078,6 +1095,54 @@ mod tests {
             .unwrap();
         let rules = db.load_group_mapping_rules().unwrap();
         assert!(rules.is_empty());
+    }
+
+    #[test]
+    fn a_rule_that_names_a_missing_group_or_provider_gets_that_entity_404() {
+        let db = ConfigDb::in_memory("test-pass").unwrap();
+        let group = db.create_group("g", "", &[]).unwrap();
+        let make = |provider_id, group_id| CreateMappingRuleRequest {
+            provider_id,
+            priority: 0,
+            match_type: "email_domain".into(),
+            match_field: "email".into(),
+            match_value: "x.io".into(),
+            group_id,
+        };
+        let err = db.create_group_mapping_rule(&make(None, group.id + 99));
+        assert!(
+            matches!(err, Err(ConfigDbError::NotFound(AdminEntity::Group))),
+            "{err:?}"
+        );
+        let err = db.create_group_mapping_rule(&make(Some(77), group.id));
+        assert!(
+            matches!(err, Err(ConfigDbError::NotFound(AdminEntity::Provider))),
+            "{err:?}"
+        );
+        let rule = db.create_group_mapping_rule(&make(None, group.id)).unwrap();
+        let to_group = UpdateMappingRuleRequest {
+            provider_id: None,
+            priority: None,
+            match_type: None,
+            match_field: None,
+            match_value: None,
+            group_id: Some(group.id + 99),
+        };
+        let err = db.update_group_mapping_rule(&CheckedRow::for_tests(rule.id), &to_group);
+        assert!(
+            matches!(err, Err(ConfigDbError::NotFound(AdminEntity::Group))),
+            "{err:?}"
+        );
+        let to_provider = UpdateMappingRuleRequest {
+            provider_id: Some(Some(77)),
+            group_id: None,
+            ..to_group
+        };
+        let err = db.update_group_mapping_rule(&CheckedRow::for_tests(rule.id), &to_provider);
+        assert!(
+            matches!(err, Err(ConfigDbError::NotFound(AdminEntity::Provider))),
+            "{err:?}"
+        );
     }
 
     #[test]
