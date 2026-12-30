@@ -577,8 +577,8 @@ fn range_is_past(prefix: &str, cursor: Option<&str>) -> bool {
 /// show it.
 struct Visibility<'a> {
     iam: Option<(&'a crate::iam::AuthenticatedUser, &'a iam_rs::Context)>,
-    /// The rules of the bucket (its name lowered and its blocks picked once).
-    rules: Option<crate::admission::BucketRules<'a>>,
+    /// The listing rules of the bucket (its name lowered and its blocks picked once).
+    rules: Option<crate::admission::ListingRules<'a>>,
 }
 
 impl<'a> Visibility<'a> {
@@ -592,9 +592,7 @@ impl<'a> Visibility<'a> {
             Some(ListScope::Filtered { user, context }) => Some((&**user, &**context)),
             _ => None,
         };
-        let rules = rules
-            .filter(|r| r.affects_bucket(bucket))
-            .map(|r| r.in_bucket(bucket));
+        let rules = rules.and_then(|r| r.listing(bucket));
         (iam.is_some() || rules.is_some()).then_some(Self { iam, rules })
     }
 

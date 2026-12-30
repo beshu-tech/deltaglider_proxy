@@ -226,16 +226,13 @@ pub(crate) struct Admission {
 pub(crate) fn admit(chain: &std::sync::Arc<AdmissionChain>, owned: &OwnedRequestInfo) -> Admission {
     let decision = super::evaluator::evaluate(chain, &owned.as_ref());
     let grant = super::anonymous_grant(&decision, &owned.as_ref());
-    let rules = super::ResourceRules::new(
+    let rules = super::ResourceRules::of_request(
         chain.clone(),
         &owned.method,
         owned.source_ip,
         owned.authenticated,
-    )
-    .map(|rules| match &decision {
-        Decision::AllowAnonymous { matched } => rules.admitted_anonymously_by(matched),
-        _ => rules,
-    });
+        &decision,
+    );
     Admission {
         decision,
         grant,

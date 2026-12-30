@@ -2689,48 +2689,275 @@ async fn trace_outcome_of_the_probe_and_the_input_limits() {
     }
 }
 
-/// A listing shows a key that a `reject` rule matches, so an added `reject` rule in front of a globbed
-/// `allow-anonymous` rule asks the open-access tick, and the anonymous listing stays as it was until the tick.
+/// The body of an anonymous request.
+async fn anonymous_body(url: String) -> String {
+    reqwest::Client::new()
+        .get(url)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap()
+}
+
+/// A listing ignores `reject` rules: a `reject` rule in front of a globbed `allow-anonymous` rule shows no more keys
+/// to an anonymous listing (ListObjects v1 and v2, with and without a delimiter).
 #[tokio::test]
-async fn an_added_reject_rule_that_widens_an_anonymous_list_asks_the_tick() {
+async fn an_added_reject_rule_shows_no_more_keys_to_an_anonymous_listing() {
     let server = TestServer::builder().auth("RVK1", "RVS1").build().await;
     let endpoint = server.endpoint();
     let bucket = server.bucket().to_string();
     let s3 = server.s3_client().await;
-    put_keys(&s3, &bucket, &["app.zip", "notes/secret-plan.txt"]).await;
+    put_keys(&s3, &bucket, &["app.zip", "notes/plan.txt"]).await;
+    let admin = admin_http_client(&endpoint).await;
+    apply_admission_yaml(
+        &admin,
+        &endpoint,
+        &format!(
+            r#"
+admission:
+  blocks:
+    - name: maint
+      match: {{ bucket: {bucket}, path_glob: "notes/**" }}
+      action: {{ type: reject, status: 503 }}
+    - name: public-zips
+      match: {{ method: [GET, HEAD], bucket: {bucket}, path_glob: "*.zip" }}
+      action: allow-anonymous
+"#
+        ),
+    )
+    .await;
+    for query in [
+        "list-type=2",
+        "list-type=2&delimiter=%2F",
+        "",
+        "delimiter=%2F",
+    ] {
+        let body = anonymous_body(format!("{endpoint}/{bucket}?{query}")).await;
+        assert!(body.contains("app.zip"), "{query}: {body}");
+        assert!(!body.contains("notes/"), "{query}: {body}");
+    }
+}
+
+/// An added `reject` rule, also in front of a globbed `allow-anonymous` rule, asks no open-access confirmation.
+#[tokio::test]
+async fn an_added_reject_rule_asks_no_open_access_confirmation() {
+    let server = TestServer::builder().auth("RWK1", "RWS1").build().await;
+    let endpoint = server.endpoint();
+    let bucket = server.bucket().to_string();
     let admin = admin_http_client(&endpoint).await;
     let allow = json!({ "name": "public-zips", "match": { "method": ["GET", "HEAD"], "bucket": bucket, "path_glob": "*.zip" }, "action": "allow-anonymous" });
     let reject = json!({ "name": "maint", "match": { "bucket": bucket, "path_glob": "notes/**" }, "action": { "type": "reject", "status": 503 } });
-    let put = |blocks: serde_json::Value, token: Option<String>| {
-        let req = admin
-            .put(format!("{endpoint}/_/api/admin/config/section/admission"))
-            .json(&json!({ "blocks": blocks }));
-        match token {
-            Some(t) => req.header("x-dgp-confirm-open-access", t),
-            None => req,
+    let put = |blocks: serde_json::Value| {
+        let admin = admin.clone();
+        let url = format!("{endpoint}/_/api/admin/config/section/admission");
+        move || {
+            admin
+                .put(url.clone())
+                .json(&json!({ "blocks": blocks.clone() }))
         }
-        .send()
     };
-    let first = put(json!([allow]), None).await.unwrap();
-    let v: serde_json::Value = first.json().await.unwrap();
-    let token = v["open_access"]["token"].as_str().unwrap().to_string();
-    assert!(put(json!([allow]), Some(token))
+    assert!(common::open_access_confirmed(put(json!([allow])))
         .await
-        .unwrap()
         .status()
         .is_success());
-    let anon = reqwest::Client::new();
-    let list = |query: &str| {
-        let url = format!("{endpoint}/{bucket}?list-type=2&{query}");
-        let anon = anon.clone();
-        async move { anon.get(url).send().await.unwrap().text().await.unwrap() }
-    };
-    assert!(!list("").await.contains("secret-plan"));
-    // No confirmation: the reject rule in front is refused with the tick, and the list is unchanged.
-    let refused = put(json!([reject, allow]), None).await.unwrap();
-    assert_eq!(refused.status(), reqwest::StatusCode::UNPROCESSABLE_ENTITY);
-    let v: serde_json::Value = refused.json().await.unwrap();
-    assert_eq!(v["open_access"]["admission"], true, "{v}");
-    assert!(!list("").await.contains("secret-plan"));
-    assert!(!list("delimiter=%2F").await.contains("notes/"));
+    let added = put(json!([reject, allow]))().send().await.unwrap();
+    let status = added.status();
+    assert!(
+        status.is_success(),
+        "{status}: {}",
+        added.text().await.unwrap()
+    );
+}
+
+/// A `reject` rule in front of a `deny` rule shows none of the keys that the `deny` rule hides: ListObjects v1 and
+/// v2, a folder name, ListMultipartUploads and the admin object listing of a user.
+#[tokio::test]
+async fn a_reject_rule_in_front_of_a_deny_rule_hides_what_the_deny_rule_hides() {
+    common::expect_server_errors("the reject rule answers 503 by design");
+    let server = TestServer::builder().auth("RDK1", "RDS1").build().await;
+    let endpoint = server.endpoint();
+    let bucket = server.bucket().to_string();
+    let s3 = server.s3_client().await;
+    put_keys(&s3, &bucket, &["db/a.sql", "db/secret/k.txt"]).await;
+    for key in ["db/mp.bin", "db/secret/mp.bin"] {
+        s3.create_multipart_upload()
+            .bucket(&bucket)
+            .key(key)
+            .send()
+            .await
+            .unwrap();
+    }
+    let admin = admin_http_client(&endpoint).await;
+    apply_admission_yaml(
+        &admin,
+        &endpoint,
+        &format!(
+            r#"
+admission:
+  blocks:
+    - name: maint
+      match: {{ bucket: {bucket}, path_glob: "db/secret/**" }}
+      action: {{ type: reject, status: 503 }}
+    - name: no-secret
+      match: {{ bucket: {bucket}, path_glob: "db/secret/**" }}
+      action: deny
+"#
+        ),
+    )
+    .await;
+    let (keys, _) = listed(&s3, &bucket, "", None).await;
+    assert_eq!(keys, vec!["db/a.sql".to_string()], "ListObjectsV2");
+    let (keys, folders) = listed(&s3, &bucket, "db/", Some("/")).await;
+    assert_eq!(keys, vec!["db/a.sql".to_string()]);
+    assert!(folders.is_empty(), "folder name: {folders:?}");
+    let v1 = s3.list_objects().bucket(&bucket).send().await.unwrap();
+    let v1: Vec<&str> = v1.contents().iter().filter_map(|o| o.key()).collect();
+    assert_eq!(v1, vec!["db/a.sql"], "ListObjects");
+    let uploads = s3
+        .list_multipart_uploads()
+        .bucket(&bucket)
+        .send()
+        .await
+        .unwrap();
+    let uploads: Vec<&str> = uploads.uploads().iter().filter_map(|u| u.key()).collect();
+    assert_eq!(uploads, vec!["db/mp.bin"], "ListMultipartUploads");
+    // The reject decides the key itself: it comes first.
+    let get = s3
+        .get_object()
+        .bucket(&bucket)
+        .key("db/secret/k.txt")
+        .send()
+        .await;
+    assert_eq!(status_of(get), 503);
+    // The admin object listing of a user (an admin session is not held to the rules).
+    let user: serde_json::Value = admin
+        .post(format!("{endpoint}/_/api/admin/users"))
+        .json(&json!({ "name": "dana", "permissions": [{ "actions": ["read", "list"], "resources": ["*"] }] }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let dana = reqwest::Client::builder()
+        .cookie_store(true)
+        .no_proxy()
+        .build()
+        .unwrap();
+    let login = dana
+        .post(format!("{endpoint}/_/api/admin/session/browser-connect"))
+        .json(&json!({
+            "access_key_id": user["access_key_id"],
+            "secret_access_key": user["secret_access_key"],
+            "endpoint": endpoint,
+            "bucket": "",
+            "region": "us-east-1",
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert!(login.status().is_success(), "{}", login.status());
+    let browse: serde_json::Value = dana
+        .get(format!(
+            "{endpoint}/_/api/admin/objects/list?bucket={bucket}&prefix=db/"
+        ))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        browse["keys"],
+        json!(["db/a.sql"]),
+        "admin listing: {browse}"
+    );
+}
+
+/// An anonymous listing that an operator `allow-anonymous` rule admits hides the keys that a `continue` rule
+/// matches, with or without a refusing rule for another bucket.
+#[tokio::test]
+async fn an_anonymous_listing_hides_continue_keys_without_any_refusing_rule() {
+    let server = TestServer::builder().auth("RCK1", "RCS1").build().await;
+    let endpoint = server.endpoint();
+    let bucket = server.bucket().to_string();
+    let s3 = server.s3_client().await;
+    put_keys(&s3, &bucket, &["a.txt", "db/x.txt"]).await;
+    let admin = admin_http_client(&endpoint).await;
+    let base = format!(
+        r#"
+admission:
+  blocks:
+    - name: hide-db
+      match: {{ bucket: {bucket}, path_glob: "db/**" }}
+      action: continue
+    - name: pub
+      match: {{ method: [GET, HEAD], bucket: {bucket} }}
+      action: allow-anonymous
+"#
+    );
+    let elsewhere = r#"    - name: elsewhere
+      match: { bucket: other-bucket, path_glob: "x/**" }
+      action: { type: reject, status: 503 }
+"#;
+    for yaml in [format!("{base}{elsewhere}"), base.clone()] {
+        apply_admission_yaml(&admin, &endpoint, &yaml).await;
+        for query in ["list-type=2", "list-type=2&delimiter=%2F"] {
+            let body = anonymous_body(format!("{endpoint}/{bucket}?{query}")).await;
+            assert!(body.contains("a.txt"), "{query}: {body}");
+            assert!(!body.contains("db/"), "{yaml}\n{query}: {body}");
+        }
+    }
+}
+
+/// The anonymous listing of a public prefix: a `reject` rule in front of a `deny` rule shows none of the keys that
+/// the `deny` rule hides.
+#[tokio::test]
+async fn a_public_prefix_listing_ignores_a_reject_rule_in_front_of_a_deny_rule() {
+    common::expect_server_errors("the reject rule answers 503 by design");
+    let server = TestServer::builder()
+        .bucket("releases")
+        .auth("RPK1", "RPS1")
+        .bucket_policy("releases", "public_prefixes: [\"pub/\"]")
+        .build()
+        .await;
+    let endpoint = server.endpoint();
+    let s3 = server.s3_client().await;
+    put_keys(
+        &s3,
+        "releases",
+        &["pub/a.txt", "pub/x/b.txt", "pub/x/secret/k.txt"],
+    )
+    .await;
+    let admin = admin_http_client(&endpoint).await;
+    apply_admission_yaml(
+        &admin,
+        &endpoint,
+        r#"
+admission:
+  blocks:
+    - name: maint
+      match: { bucket: releases, path_glob: "pub/x/**" }
+      action: { type: reject, status: 503 }
+    - name: no-secret
+      match: { bucket: releases, path_glob: "pub/x/secret/**" }
+      action: deny
+"#,
+    )
+    .await;
+    let body = anonymous_body(format!("{endpoint}/releases?list-type=2&prefix=pub/")).await;
+    assert!(
+        body.contains("pub/a.txt") && body.contains("pub/x/b.txt"),
+        "{body}"
+    );
+    assert!(!body.contains("secret"), "{body}");
+    // A LIST wholly inside the reject rule answers its status.
+    let refused = reqwest::Client::new()
+        .get(format!("{endpoint}/releases?list-type=2&prefix=pub/x/"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status().as_u16(), 503);
 }

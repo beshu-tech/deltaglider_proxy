@@ -186,14 +186,10 @@ fn decisions(window: &[AdmissionBlockSpec]) -> Option<Vec<(String, Vec<String>)>
     Some(runs)
 }
 
-/// The action is `deny`, the one answer that also hides a key from a listing (`reject` shows it).
-fn denies(block: &AdmissionBlockSpec) -> bool {
-    matches!(block.action, ActionSpec::Simple(SimpleAction::Deny))
-}
-
-/// `new` is `old` with `deny` blocks added, in any place: such a change cannot let a request through or show a key.
+/// `new` is `old` with refusing blocks added, in any place: such a change cannot let a request through or show a
+/// key (a listing ignores `reject` blocks and a `deny` only hides).
 /// Names do not count. A block that does not serialize is not equal (the judge asks).
-fn only_adds_denies(old: &[AdmissionBlockSpec], new: &[AdmissionBlockSpec]) -> bool {
+fn only_adds_refusals(old: &[AdmissionBlockSpec], new: &[AdmissionBlockSpec]) -> bool {
     let key = |b: &AdmissionBlockSpec| {
         Some((
             serde_json::to_string(&b.action).ok()?,
@@ -208,7 +204,7 @@ fn only_adds_denies(old: &[AdmissionBlockSpec], new: &[AdmissionBlockSpec]) -> b
         };
         if same {
             kept += 1;
-        } else if !denies(block) {
+        } else if !refuses(block) {
             return false;
         }
     }
@@ -317,7 +313,7 @@ impl Config {
                 !all_open_before && (every_block || !a.is_empty()) && a != b
             }
             _ => true,
-        } && !only_adds_denies(&old.admission_blocks, &self.admission_blocks);
+        } && !only_adds_refusals(&old.admission_blocks, &self.admission_blocks);
 
         let mut parts: Vec<String> = level.iter().map(|l| l.to_string()).collect();
         if !public.is_empty() {
@@ -575,28 +571,48 @@ mod tests {
         ] {
             assert!(asks(vec![allow.clone()], new, &pubbed).is_none());
         }
-        // A reject block still asks: a listing shows a rejected key, so a reject in front of a globbed allow-anonymous block widens it.
+        // An added reject block asks nothing either: a listing ignores it, also in front of a globbed allow-anonymous block.
         let reject = block("nope", "{type: reject, status: 429}");
         let globbed: AdmissionBlockSpec = serde_yaml::from_str(
             "name: zips\nmatch:\n  bucket: releases\n  path_glob: \"*.zip\"\naction: allow-anonymous\n",
         )
         .unwrap();
+        for (old, new, scope) in [
+            (
+                vec![globbed.clone()],
+                vec![reject.clone(), globbed.clone()],
+                &base,
+            ),
+            (
+                vec![globbed.clone()],
+                vec![reject.clone(), globbed.clone()],
+                &pubbed,
+            ),
+            (
+                vec![allow.clone()],
+                vec![allow.clone(), reject.clone()],
+                &pubbed,
+            ),
+            (
+                vec![allow.clone()],
+                vec![reject.clone(), deny.clone(), allow.clone()],
+                &pubbed,
+            ),
+        ] {
+            assert!(asks(old.clone(), new.clone(), scope).is_none(), "{new:?}");
+        }
+        // An added continue or allow-anonymous block in front still asks.
+        let cont = block("go-on", "continue");
         assert!(asks(
             vec![globbed.clone()],
-            vec![reject.clone(), globbed.clone()],
+            vec![cont.clone(), globbed.clone()],
             &base
         )
         .is_some());
         assert!(asks(
             vec![globbed.clone()],
-            vec![reject.clone(), globbed.clone()],
-            &pubbed
-        )
-        .is_some());
-        assert!(asks(
-            vec![allow.clone()],
-            vec![allow.clone(), reject.clone()],
-            &pubbed
+            vec![allow.clone(), globbed.clone()],
+            &base
         )
         .is_some());
         assert!(asks(vec![], vec![deny.clone()], &pubbed).is_none());

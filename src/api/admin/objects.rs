@@ -2042,7 +2042,8 @@ mod tests {
         // The listing the bulk endpoints walk drops the key too.
         assert!(actor
             .rules()
-            .is_some_and(|r| !r.lists_key("releases", "secret/a.txt")));
+            .and_then(|r| r.listing("releases"))
+            .is_some_and(|l| !l.lists_key("secret/a.txt")));
         // A prefix that the rule covers entirely is refused for a LIST too.
         assert!(!actor.may_list("releases", "secret/"));
         assert!(actor.may_list("releases", "team/"));

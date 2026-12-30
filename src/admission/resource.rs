@@ -9,8 +9,8 @@
 //! [`ResourceRules`] carries the request-wide facts (source IP, signed or
 //! not) and walks the chain again for each such resource, with the chain's
 //! own first-match-wins order. A resource-level `deny` / `reject` refuses the
-//! resource; an anonymous LIST shows only what an `allow-anonymous` block
-//! admits.
+//! resource. A LIST filters with [`ListingRules`]: it ignores `reject` blocks,
+//! and an anonymous LIST shows only what an `allow-anonymous` block admits.
 //!
 //! The `method` of a block names the EFFECT on the resource ([`Effect`]): a
 //! copy source is read (GET), whatever the method of the request line.
@@ -157,28 +157,47 @@ pub struct ResourceRules {
 }
 
 impl ResourceRules {
-    /// `None` when no block decides per resource.
+    /// The rules of a request that no operator `allow-anonymous` block
+    /// admitted. `None` when no block decides per resource.
     pub fn new(
         chain: Arc<AdmissionChain>,
         line_method: &str,
         source_ip: Option<IpAddr>,
         authenticated: bool,
     ) -> Option<Self> {
-        chain.has_resource_rules().then(|| Self {
+        Self::of_request(
+            chain,
+            line_method,
+            source_ip,
+            authenticated,
+            &Decision::Continue { matched: None },
+        )
+    }
+
+    /// The rules of a request whose request line got `decision`. A request
+    /// that an operator `allow-anonymous` block admitted always gets rules:
+    /// its LIST shows only what such a block admits, whatever the other
+    /// blocks are. A synthesised `public-prefix:` block keeps its own rule
+    /// (the bucket's public prefixes). Otherwise `None` when no block
+    /// decides per resource.
+    pub fn of_request(
+        chain: Arc<AdmissionChain>,
+        line_method: &str,
+        source_ip: Option<IpAddr>,
+        authenticated: bool,
+        decision: &Decision,
+    ) -> Option<Self> {
+        let anonymous_block = matches!(
+            decision,
+            Decision::AllowAnonymous { matched } if !matched.starts_with(PUBLIC_PREFIX_BLOCK_PREFIX)
+        );
+        (anonymous_block || chain.has_resource_rules()).then(|| Self {
             chain,
             line_method: line_method.to_ascii_uppercase(),
             source_ip,
             authenticated,
-            anonymous_block: false,
+            anonymous_block,
         })
-    }
-
-    /// The request was admitted as anonymous by block `matched`. A
-    /// synthesised `public-prefix:` block keeps its own rule (the bucket's
-    /// public prefixes), so only an operator block narrows the listing.
-    pub fn admitted_anonymously_by(mut self, matched: &str) -> Self {
-        self.anonymous_block = !matched.starts_with(PUBLIC_PREFIX_BLOCK_PREFIX);
-        self
     }
 
     /// The bucket name, lower case (S3 bucket names are case-insensitive):
@@ -231,26 +250,30 @@ impl ResourceRules {
         self.in_bucket(bucket).list_refusal(prefix)
     }
 
-    /// May a LIST show `bucket/key`? See [`BucketRules::lists_key`].
-    pub fn lists_key(&self, bucket: &str, key: &str) -> bool {
-        self.in_bucket(bucket).lists_key(key)
-    }
-
-    /// Can a block change what a LIST of `bucket` shows?
-    pub fn affects_bucket(&self, bucket: &str) -> bool {
-        if self.anonymous_block {
-            return true;
-        }
+    /// THE filter of a LIST of `bucket`: the bucket's blocks in chain order,
+    /// without the `reject` blocks, so a `reject` never changes which entries
+    /// a listing shows. `None` when no block can hide an entry from this
+    /// request: it is not an anonymous request that an operator block
+    /// admitted, and no `deny` block decides keys of the bucket (`continue`
+    /// and `allow-anonymous` show).
+    pub fn listing<'a>(&'a self, bucket: &'a str) -> Option<ListingRules<'a>> {
         let bucket = Self::lowered(bucket);
-        self.chain.blocks().iter().any(|b| {
-            b.decides_per_resource()
-                && matches!(&b.match_, Match::Predicates(p) if p.bucket.as_ref().is_none_or(|x| *x == *bucket))
+        let blocks: Vec<&AdmissionBlock> = self
+            .chain
+            .blocks()
+            .iter()
+            .filter(|b| !matches!(b.action, Action::Reject { .. }))
+            .filter(|b| block_concerns_bucket(b, &bucket))
+            .collect();
+        let hides = self.anonymous_block
+            || blocks
+                .iter()
+                .any(|b| matches!(b.action, Action::Deny) && b.decides_per_resource());
+        hides.then_some(ListingRules {
+            rules: self,
+            bucket,
+            blocks,
         })
-    }
-
-    /// The folder verdict of a LIST. See [`BucketRules::prefix_verdict`].
-    pub fn prefix_verdict(&self, bucket: &str, prefix: &str) -> PrefixVerdict {
-        self.in_bucket(bucket).prefix_verdict(prefix)
     }
 }
 
@@ -313,19 +336,6 @@ impl BucketRules<'_> {
         refusal_of(self.decide(Effect::Read, None, Some(prefix)))
     }
 
-    /// May a LIST of this request show `key`? Never a key that a `deny`
-    /// covers. A `reject` hides nothing: a maintenance rule must not make a
-    /// sync client delete its copies; the key's GET still gets the rule's
-    /// status. For an anonymous request admitted by an operator block, only
-    /// a key that an `allow-anonymous` block admits.
-    pub fn lists_key(&self, key: &str) -> bool {
-        match self.decide(Effect::Read, Some(key), None) {
-            Decision::Deny { .. } => false,
-            Decision::Reject { .. } | Decision::AllowAnonymous { .. } => true,
-            Decision::Continue { .. } => !self.rules.anonymous_block,
-        }
-    }
-
     /// May a key directly in `folder` be refused by a `deny` or `reject`
     /// block for a read? The delta facts of an object depend on the other
     /// objects of its folder (a compression oracle on them), so a writer or
@@ -345,16 +355,95 @@ impl BucketRules<'_> {
                     .is_none_or(|g| g.can_match_in_folder(folder))
         })
     }
+}
+
+/// The listing view of one bucket ([`ResourceRules::listing`]): its blocks
+/// without the `reject` blocks. The only way to ask what a LIST shows.
+pub struct ListingRules<'a> {
+    rules: &'a ResourceRules,
+    /// Lower case.
+    bucket: Cow<'a, str>,
+    /// The blocks that can concern the bucket, in chain order, without `reject`.
+    blocks: Vec<&'a AdmissionBlock>,
+}
+
+/// What a block (or a decision) does to a listed entry.
+#[derive(Clone, Copy)]
+enum Listed {
+    AllowAnonymous,
+    Deny,
+    Reject,
+    Continue,
+}
+
+impl Listed {
+    fn of_action(action: &Action) -> Self {
+        match action {
+            Action::AllowAnonymous => Self::AllowAnonymous,
+            Action::Deny => Self::Deny,
+            Action::Reject { .. } => Self::Reject,
+            Action::Continue => Self::Continue,
+        }
+    }
+
+    fn of_decision(decision: &Decision) -> Self {
+        match decision {
+            Decision::AllowAnonymous { .. } => Self::AllowAnonymous,
+            Decision::Deny { .. } => Self::Deny,
+            Decision::Reject { .. } => Self::Reject,
+            Decision::Continue { .. } => Self::Continue,
+        }
+    }
+
+    /// THE listing rule: does the answer hide the entry from the request?
+    fn hides(self, anonymous_block: bool) -> bool {
+        match self {
+            Self::Deny => true,
+            Self::AllowAnonymous => false,
+            Self::Continue => anonymous_block,
+            Self::Reject => {
+                debug_assert!(false, "a listing never walks a reject block");
+                true
+            }
+        }
+    }
+}
+
+impl ListingRules<'_> {
+    fn info(&self) -> RequestInfo<'_> {
+        RequestInfo {
+            method: Effect::Read.method(),
+            bucket: &self.bucket,
+            key: None,
+            list_prefix: None,
+            authenticated: self.rules.authenticated,
+            source_ip: self.rules.source_ip,
+        }
+    }
+
+    /// May the LIST show `key`? Never a key that a `deny` covers. For an
+    /// anonymous request that an operator block admitted, only a key that an
+    /// `allow-anonymous` block admits.
+    pub fn lists_key(&self, key: &str) -> bool {
+        let mut info = self.info();
+        info.key = Some(key);
+        let decision = evaluate_blocks(
+            &self.rules.chain,
+            self.blocks.iter().copied(),
+            &info,
+            MethodView::Read,
+        );
+        !Listed::of_decision(&decision).hides(self.rules.anonymous_block)
+    }
 
     /// THE rule for a folder name of a LIST: hidden only when every key
-    /// below it is necessarily refused (or, for an anonymous request, not
-    /// admitted), shown when none can be, and otherwise shown only when a
-    /// visible key exists below it (the caller proves that by reading keys).
-    /// The chain is walked in order for the whole set of keys that start
-    /// with `prefix`: a block either decides all of them (its glob matches
-    /// every key below) or some.
+    /// below it is necessarily hidden, shown when none can be, and otherwise
+    /// shown only when a visible key exists below it (the caller proves that
+    /// by reading keys). The blocks are walked in order for the whole set of
+    /// keys that start with `prefix`: a block either decides all of them (its
+    /// glob matches every key below) or some.
     pub fn prefix_verdict(&self, prefix: &str) -> PrefixVerdict {
-        let req = self.info(Effect::Read, None);
+        let req = self.info();
         let (mut some_hidden, mut some_shown) = (false, false);
         let anonymous_block = self.rules.anonymous_block;
         let verdict = |hides: bool, some_hidden: bool, some_shown: bool| match (
@@ -387,12 +476,7 @@ impl BucketRules<'_> {
                 Some(g) if !g.can_match_below(prefix) => continue,
                 Some(g) => g.matches_all_below(prefix),
             };
-            // A `reject` hides nothing from a listing (see `lists_key`).
-            let hides = match block.action {
-                Action::Deny => true,
-                Action::Reject { .. } | Action::AllowAnonymous => false,
-                Action::Continue => anonymous_block,
-            };
+            let hides = Listed::of_action(&block.action).hides(anonymous_block);
             if all {
                 return verdict(hides, some_hidden, some_shown);
             }
@@ -469,6 +553,27 @@ mod tests {
     ) -> ResourceRules {
         let chain = Arc::new(AdmissionChain::from_config_parts(&BTreeMap::new(), &blocks));
         ResourceRules::new(chain, line_method, None, authenticated).expect("a resource rule")
+    }
+
+    /// The listing answers by bucket, and an anonymous admission (tests only).
+    trait ListingOf {
+        fn lists_key(&self, bucket: &str, key: &str) -> bool;
+        fn prefix_verdict(&self, bucket: &str, prefix: &str) -> PrefixVerdict;
+        fn admitted_anonymously_by(self, matched: &str) -> Self;
+    }
+
+    impl ListingOf for ResourceRules {
+        fn lists_key(&self, bucket: &str, key: &str) -> bool {
+            self.listing(bucket).is_none_or(|l| l.lists_key(key))
+        }
+        fn prefix_verdict(&self, bucket: &str, prefix: &str) -> PrefixVerdict {
+            self.listing(bucket)
+                .map_or(PrefixVerdict::Shown, |l| l.prefix_verdict(prefix))
+        }
+        fn admitted_anonymously_by(mut self, matched: &str) -> Self {
+            self.anonymous_block = !matched.starts_with(PUBLIC_PREFIX_BLOCK_PREFIX);
+            self
+        }
     }
 
     #[test]
@@ -711,10 +816,10 @@ mod tests {
         assert!(r.lists_key("pubzip", "app.zip.bak"));
     }
 
-    /// Only a `deny` hides a key or a folder from a listing; a key that a
-    /// `reject` refuses is listed, as before the per-resource rules.
+    /// A listing ignores a `reject`: a key that it refuses stays listed,
+    /// unless a later `deny` hides it.
     #[test]
-    fn a_reject_never_hides_a_key_or_a_folder_from_a_listing() {
+    fn a_listing_ignores_a_reject_block() {
         let reject = || {
             ActionSpec::Tagged(TaggedAction::Reject {
                 status: 503,
@@ -735,7 +840,7 @@ mod tests {
         let r = rules(vec![block("no-db", Some("b"), Some("db/**"), deny())], true);
         assert!(!r.lists_key("b", "db/a.sql"));
         assert_eq!(r.prefix_verdict("b", "db/"), PrefixVerdict::Hidden);
-        // A reject decides first: a later deny of the same key does not hide it.
+        // A listing ignores the reject: a later deny of the same key hides it.
         let r = rules(
             vec![
                 block("maint", Some("b"), Some("db/**"), reject()),
@@ -743,7 +848,9 @@ mod tests {
             ],
             true,
         );
-        assert!(r.lists_key("b", "db/a.sql"));
+        assert!(!r.lists_key("b", "db/a.sql"));
+        assert_eq!(r.prefix_verdict("b", "db/"), PrefixVerdict::Hidden);
+        assert_eq!(r.prefix_verdict("b", ""), PrefixVerdict::NeedsProof);
     }
 
     #[test]
@@ -852,12 +959,7 @@ mod tests {
                 r.refusal(effect, "B", key),
                 "{key}"
             );
-            assert_eq!(view.lists_key(key), r.lists_key("b", key), "{key}");
         }
-        assert_eq!(
-            view.prefix_verdict("secret/"),
-            r.prefix_verdict("b", "secret/")
-        );
         assert_eq!(view.list_refusal("secret/"), r.list_refusal("b", "secret/"));
     }
 
@@ -891,13 +993,134 @@ mod tests {
         assert!(!r.in_bucket("other").may_refuse_in_folder("secret/"));
     }
 
+    fn specs(yaml: &str) -> Vec<AdmissionBlockSpec> {
+        serde_yaml::from_str(yaml).expect("blocks")
+    }
+
+    /// The rules of a LIST of bucket `b`, as the middleware builds them.
+    fn admitted_list(
+        blocks: &[AdmissionBlockSpec],
+        authenticated: bool,
+        source_ip: Option<IpAddr>,
+    ) -> Option<ResourceRules> {
+        let chain = Arc::new(AdmissionChain::from_config_parts(&BTreeMap::new(), blocks));
+        let owned = crate::admission::middleware::OwnedRequestInfo {
+            method: "GET".into(),
+            bucket: "b".into(),
+            key: String::new(),
+            list_prefix: String::new(),
+            authenticated,
+            source_ip,
+        };
+        let admission = crate::admission::middleware::admit(&chain, &owned);
+        assert!(
+            refusal_of(admission.decision.clone()).is_none(),
+            "the LIST itself is refused: {:?}",
+            admission.decision
+        );
+        admission.rules
+    }
+
+    fn lists(r: &Option<ResourceRules>, key: &str) -> bool {
+        r.as_ref().is_none_or(|r| r.lists_key("b", key))
+    }
+
+    fn verdict(r: &Option<ResourceRules>, prefix: &str) -> PrefixVerdict {
+        r.as_ref()
+            .map_or(PrefixVerdict::Shown, |r| r.prefix_verdict("b", prefix))
+    }
+
+    /// A `reject` block, in any place and with any condition, changes no entry of a listing.
     #[test]
-    fn affects_bucket_follows_the_blocks() {
+    fn a_reject_block_changes_no_listing() {
+        let bases = [
+            "[]",
+            r#"[{name: d, match: {bucket: b, path_glob: "db/secret/**"}, action: deny}]"#,
+            r#"[{name: z, match: {bucket: b, path_glob: "*.zip"}, action: allow-anonymous}]"#,
+            r#"[{name: c, match: {bucket: b, path_glob: "db/**"}, action: continue}]"#,
+            r#"[{name: d, match: {bucket: b, path_glob: "db/secret/**"}, action: deny},
+                {name: a, match: {bucket: b, path_glob: "**"}, action: allow-anonymous}]"#,
+            r#"[{name: a, match: {bucket: b, path_glob: "db/public/**"}, action: allow-anonymous},
+                {name: d, match: {bucket: b, path_glob: "db/**"}, action: deny}]"#,
+            r#"[{name: c, match: {bucket: b, path_glob: "db/**"}, action: continue},
+                {name: a, match: {bucket: b}, action: allow-anonymous}]"#,
+        ];
+        let rejects = [
+            r#"{name: r, match: {bucket: b, path_glob: "db/**"}, action: {type: reject, status: 503}}"#,
+            r#"{name: r, match: {bucket: b, path_glob: "db/**", method: [GET]}, action: {type: reject, status: 503}}"#,
+            r#"{name: r, match: {bucket: b, path_glob: "db/**", method: [PUT]}, action: {type: reject, status: 503}}"#,
+            r#"{name: r, match: {path_glob: "db/secret/**", source_ip_list: ["10.0.0.0/8"]}, action: {type: reject, status: 429}}"#,
+            r#"{name: r, match: {bucket: b, path_glob: "db/**", source_ip_list: ["192.0.2.0/24"]}, action: {type: reject, status: 503}}"#,
+            r#"{name: r, match: {bucket: other, path_glob: "x/**"}, action: {type: reject, status: 503}}"#,
+        ];
+        let keys = ["db/a", "db/secret/k", "db/public/p", "x.zip", "other"];
+        let prefixes = ["", "db/", "db/secret/", "db/public/"];
+        let ip = Some("10.0.0.1".parse().unwrap());
+        for base in bases {
+            let base_blocks = specs(base);
+            for authenticated in [true, false] {
+                let want = admitted_list(&base_blocks, authenticated, ip);
+                for reject in rejects {
+                    for at in 0..=base_blocks.len() {
+                        let mut blocks = base_blocks.clone();
+                        blocks.insert(at, serde_yaml::from_str(reject).expect("reject"));
+                        let got = admitted_list(&blocks, authenticated, ip);
+                        let case = format!("{base} + {reject} at {at}, signed={authenticated}");
+                        for key in keys {
+                            assert_eq!(lists(&got, key), lists(&want, key), "{case}: key {key}");
+                        }
+                        for prefix in prefixes {
+                            assert_eq!(
+                                verdict(&got, prefix),
+                                verdict(&want, prefix),
+                                "{case}: folder {prefix:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// An anonymous listing that an operator block admits shows only what an `allow-anonymous` block admits, whatever
+    /// the blocks of other buckets are.
+    #[test]
+    fn an_anonymous_listing_is_narrowed_without_any_refusing_block() {
+        let base = r#"
+- {name: hide-db, match: {bucket: b, path_glob: "db/**"}, action: continue}
+- {name: pub, match: {bucket: b}, action: allow-anonymous}
+"#;
+        let elsewhere = r#"- {name: elsewhere, match: {bucket: other, path_glob: "x/**"}, action: {type: reject, status: 503}}"#;
+        for blocks in [format!("{base}{elsewhere}"), base.to_string()] {
+            let r = admitted_list(&specs(&blocks), false, None);
+            assert!(!lists(&r, "db/x"), "{blocks}");
+            assert!(lists(&r, "a.txt"), "{blocks}");
+            assert_eq!(verdict(&r, "db/"), PrefixVerdict::Hidden, "{blocks}");
+        }
+    }
+
+    /// A LIST is filtered only when a block can hide one of its entries: a `deny` that decides keys of the
+    /// bucket, or an anonymous request that an operator block admitted. A `reject` block never turns it on.
+    #[test]
+    fn a_listing_is_filtered_only_when_a_block_can_hide_an_entry() {
         let r = rules(vec![block("d", Some("b"), Some("x/**"), deny())], true);
-        assert!(r.affects_bucket("b") && r.affects_bucket("B"));
-        assert!(!r.affects_bucket("other"));
+        assert!(r.listing("b").is_some() && r.listing("B").is_some());
+        assert!(r.listing("other").is_none());
         let r = rules(vec![block("d", None, Some("x/**"), deny())], true);
-        assert!(r.affects_bucket("any"));
+        assert!(r.listing("any").is_some());
+        let reject = || {
+            ActionSpec::Tagged(TaggedAction::Reject {
+                status: 503,
+                message: None,
+            })
+        };
+        let blocks = vec![
+            block("m", Some("b"), Some("x/**"), reject()),
+            block("z", Some("b"), Some("*.zip"), anon()),
+        ];
+        assert!(rules(blocks.clone(), true).listing("b").is_none());
+        let r = admitted_list(&blocks, false, None);
+        assert!(r.as_ref().is_some_and(|r| r.listing("b").is_some()));
     }
 }
 

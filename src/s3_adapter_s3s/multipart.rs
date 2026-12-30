@@ -639,7 +639,7 @@ pub(super) async fn list_multipart_uploads(
     ])?;
     // A bucket-level LIST like ListObjects: a Filtered caller sees only the
     // uploads of keys it may list.
-    let bucket_rules = rules.as_ref().map(|r| r.in_bucket(&input.bucket));
+    let listing = rules.as_ref().and_then(|r| r.listing(&input.bucket));
     let visible = |key: &str| {
         let by_policy = match &list_scope {
             Some(ListScope::Filtered { user, context }) => {
@@ -647,7 +647,7 @@ pub(super) async fn list_multipart_uploads(
             }
             _ => true,
         };
-        by_policy && bucket_rules.as_ref().is_none_or(|r| r.lists_key(key))
+        by_policy && listing.as_ref().is_none_or(|r| r.lists_key(key))
     };
     let (uploads, is_truncated, next_key, next_upload_id) = if max_uploads == 0 {
         (Vec::new(), false, String::new(), String::new())

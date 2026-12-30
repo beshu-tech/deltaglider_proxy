@@ -684,7 +684,7 @@ pub async fn trace_config(
         && admission
             .rules
             .as_ref()
-            .is_some_and(|r| r.affects_bucket(&info.bucket));
+            .is_some_and(|r| r.listing(&info.bucket).is_some());
     let authenticated = info.authenticated;
     let source_ip = info.source_ip;
     let OwnedRequestInfoView {
