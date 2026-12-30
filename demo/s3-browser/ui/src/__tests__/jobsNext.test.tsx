@@ -235,7 +235,7 @@ test('Stop Run of a run already stopping follows that stop, and ends when the ru
   listed = [ruleRun()];
   http.on('POST', KILL, () => {
     listed = [ruleRun({ status: 'cancelling' })];
-    return json({ error: 'run 4 is not running' }, 409);
+    return json({ error: 'The run already ended, so nothing was stopped.' }, 409);
   });
   const user = await stopRun();
   expect(await screen.findByText('The proxy is stopping the run')).toBeInTheDocument();

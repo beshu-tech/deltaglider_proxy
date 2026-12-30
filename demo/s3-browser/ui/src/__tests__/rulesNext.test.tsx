@@ -382,13 +382,14 @@ test('Stop Run names the run of the row, and a run on another instance names tha
 test.each(['replication', 'lifecycle'] as const)('Stop Run of a run that the other admin already stopped closes with a toast (%s)', async (kind) => {
   const name = kind === 'replication' ? 'r1' : 'l1';
   http.on('GET', '/_/api/admin/jobs', () => json({ workers: {}, jobs: [row(kind, name, { status: 'running', run_id: 4 } as Partial<JobRow>)] }));
-  http.on('POST', `/_/api/admin/jobs/${kind}%3A${name}/kill`, json({ error: `run 4 of rule '${name}' is not running` }, 409));
+  http.on('POST', `/_/api/admin/jobs/${kind}%3A${name}/kill`, json({ error: 'The run already ended, so nothing was stopped.' }, 409));
   const user = userEvent.setup();
   view(kind);
   await user.click(within(await openMenu(name)).getByRole('menuitem', { name: 'Stop Run…' }));
   await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Stop Run' }));
   await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
-  expect(await screen.findByText(/is not running/i)).toBeInTheDocument();
+  expect(await screen.findByText('The run already ended, so nothing was stopped')).toBeInTheDocument();
+  expect(screen.queryByText(/is not running/)).toBeNull();
   expect(http.calls.filter((c) => c.path.includes('/kill'))).toHaveLength(1);
 });
 

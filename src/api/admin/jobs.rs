@@ -1310,9 +1310,7 @@ async fn kill_run(
     };
     let on = instance.map_or(String::new(), |i| format!(" on instance {i}"));
     if !killed {
-        return Err(AdminError::conflict(format!(
-            "run {run_id} of rule '{name}' is not running{on}"
-        )));
+        return Err(AdminError::conflict(run_ended_text(&on)));
     }
     let action = format!("{}_kill", kind.as_str());
     let target = format!("{name} (run {run_id}{on})");
@@ -1322,6 +1320,11 @@ async fn kill_run(
         body["instance"] = i.into();
     }
     Ok((StatusCode::ACCEPTED, Json(body)).into_response())
+}
+
+/// The 409 of a stop for a run that does not run: plain words, no run number (the UIs show it as it is).
+fn run_ended_text(on: &str) -> String {
+    format!("The run already ended{on}, so nothing was stopped.")
 }
 
 fn peers_unavailable(e: String) -> AdminError {
@@ -1883,5 +1886,18 @@ mod tests {
             maintenance_phase(&oneoff(RunStatus::Running, "verify")).as_deref(),
             Some("verify")
         );
+    }
+
+    #[test]
+    fn a_stop_of_an_ended_run_says_so_with_no_internal_number() {
+        assert_eq!(
+            run_ended_text(""),
+            "The run already ended, so nothing was stopped."
+        );
+        assert_eq!(
+            run_ended_text(" on instance 2"),
+            "The run already ended on instance 2, so nothing was stopped."
+        );
+        assert!(!run_ended_text("").contains("not running"));
     }
 }
