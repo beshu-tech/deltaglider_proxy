@@ -36,6 +36,7 @@ import {
   type MappingRule,
   type RowRef,
 } from '../adminApi';
+import { ApiError } from '../errorHandling';
 import { mintHeld, RowRead, RowStale, type Change, type Laned, type Mark } from '../next/heldRow';
 import type { RuleRow } from '../next/usersView';
 import { Refused } from '../next/retryOffer';
@@ -89,17 +90,32 @@ function chainOf(qc: QueryClient, key: string): { ends: Ends; tail: Link; settle
 /** Where a row stands in its write lane now: a write that holds this mark follows every write of this page that has not ended yet or ends after it. */
 const laneMark = (qc: QueryClient, kind: Kind, id: number): Mark => chainOf(qc, `${kind}:${id}`).settled as unknown as Mark;
 
+const LIST_KEYS: Readonly<Record<Kind, readonly unknown[]>> = { user: qk.users.list(), provider: qk.authProviders.list(), group: qk.groups.list(), rule: qk.groupMappingRules.list() };
+/** The mark of a row that is not the row the page caches now (a row a closure or an older render kept): a write that holds it is refused at its turn. */
+const REFUSING = newLink() as unknown as Mark;
+const REFUSED_HOLD = 'The page held an older copy of this row than it shows now, so nothing was saved';
+
+/**
+ * THE mark of a row that the page reads now. The row must be the row the page caches, so the row and the mark show the same writes of the page;
+ * any other row (one that a Retry closure or an older render kept, while a write of the page ended) gets a mark that refuses: fail closed.
+ */
+function markOf(qc: QueryClient, kind: Kind, row: { id: number; version?: string }): Mark {
+  const cached = qc.getQueryData<Array<{ id: number; version?: string }>>(LIST_KEYS[kind])?.find((r) => r.id === row.id);
+  return cached && cached.version !== row.version ? REFUSING : laneMark(qc, kind, row.id);
+}
+
 /**
  * The row as the page reads it now, held with its mark in the lane. A write that runs later takes this and nothing else (a plain row is no `Held`),
- * so it follows the writes of this page that came after the read, whether or not the lane has drained since.
+ * so it follows the writes of this page that came after the read, whether or not the lane has drained since. A Retry or an Undo reuses
+ * this `Held`, never a row: a row held again later is refused when a write of the page ended since (`markOf`).
  */
-export const holdRow = <R extends RowRef>(qc: QueryClient, kind: Kind, row: R): Laned<R, string> => mintHeld(row, row.version, laneMark(qc, kind, row.id));
+export const holdRow = <R extends RowRef>(qc: QueryClient, kind: Kind, row: R): Laned<R, string> => mintHeld(row, row.version, markOf(qc, kind, row));
 
 /** The `lane` of `useHeldRow` for rows of one kind: each read of a row is marked in its write lane. */
 export const laneFor =
   (qc: QueryClient, kind: Kind) =>
-  (row: { id: number }): Mark =>
-    laneMark(qc, kind, row.id);
+  (row: { id: number; version?: string }): Mark =>
+    markOf(qc, kind, row);
 
 /** The lane of a held row: its kind, id and the mark of its read. */
 const laneOf = (kind: Kind, held: Laned<{ id: number }>): readonly [Kind, number, Mark] => [kind, held.row.id, held.mark];
@@ -111,6 +127,8 @@ interface Turn {
   /** The row as this page last got it back: the answer of the last write that `follow` went through, else `row`. A refusal names what changed since then. */
   latest: <R extends RowRef>(row: R) => R;
   note: (sent: string, answered: string, row?: unknown) => void;
+  /** `row`, the answer of this write, held at this write: an Undo of it follows only the writes of the page after it. */
+  held: <R extends RowRef>(row: R) => Laned<R, string>;
 }
 type Turns = (kind: Kind, id: number) => Turn;
 
@@ -123,6 +141,7 @@ type Turns = (kind: Kind, id: number) => Turn;
  * A write on several rows (a bulk Disable) waits in every lane.
  */
 function inLanes<T>(qc: QueryClient, rows: ReadonlyArray<readonly [Kind, number, Mark]>, run: (turns: Turns) => Promise<T>): Promise<T> {
+  if (rows.some(([, , mark]) => mark === REFUSING)) return Promise.reject(new ApiError(REFUSED_HOLD, 409, 'stale_version'));
   const tails = mapOf(TAILS, qc);
   const entries = new Map<string, { ends: Ends; mine: Link; from: Link; anchor: Link }>();
   for (const [kind, id, mark] of rows) {
@@ -154,6 +173,7 @@ function inLanes<T>(qc: QueryClient, rows: ReadonlyArray<readonly [Kind, number,
         e.mine.answered = answered;
         e.mine.row = row;
       },
+      held: (row) => mintHeld(row, row.version, e.mine as unknown as Mark),
     };
   };
   const result = Promise.all([...entries.keys()].map((key) => tails.get(key) ?? Promise.resolve())).then(() => run(turns));
@@ -413,7 +433,7 @@ export const describeGroup = (qc: QueryClient, from: Laned<IamGroup>, descriptio
  * applies none: the page shows the stored users and a sentence names the ones that changed. The answer's versions
  * go into the cache, so an Undo sends them.
  */
-export async function switchUsers(qc: QueryClient, held: ReadonlyArray<Laned<IamUser>>, enabled: boolean): Promise<{ changed: number[]; users: RowRef[] }> {
+export async function switchUsers(qc: QueryClient, held: ReadonlyArray<Laned<IamUser>>, enabled: boolean): Promise<{ changed: number[]; users: RowRef[]; held: Array<Laned<IamUser, string>> }> {
   const shown = held.map((h) => h.row);
   if (shown.some((u) => !u.version)) throw new Refused('The proxy sent a user with no version, so nothing was saved. Reload the page and press again');
   // The versions that the request sent: what the refusal is judged against.
@@ -426,12 +446,16 @@ export async function switchUsers(qc: QueryClient, held: ReadonlyArray<Laned<Iam
       sent = shown.map((u) => ({ ...u, version: (latest.get(u.id) as IamUser).version }));
       const answer = await setUsersEnabled(sent, enabled);
       const now = new Map(answer.users.map((r) => [r.id, r.version]));
+      const answered: Array<Laned<IamUser, string>> = [];
       sent.forEach((u) => {
         const next = now.get(u.id);
-        if (next) turns('user', u.id).note(u.version, next, { ...latest.get(u.id), enabled, version: next });
+        if (!next) return;
+        const row = { ...(latest.get(u.id) as IamUser), enabled, version: next };
+        turns('user', u.id).note(u.version, next, row);
+        answered.push(turns('user', u.id).held(row));
       });
       await keepRows<IamUser>(qc, qk.users.list(), (rows) => rows?.map((r) => (now.has(r.id) ? { ...r, enabled, version: now.get(r.id) as string } : r)));
-      return answer;
+      return { ...answer, held: answered };
     });
   } catch (e) {
     if (!isStaleVersion(e)) throw e;
@@ -539,7 +563,7 @@ const heldRead = (id: number, version: RowRead | null): Laned<RowRef, string> =>
 };
 
 /** The read of one IAM row that a dialog opens on, as `iamRowTarget` reads it: the mark is taken now, at the read. */
-export const iamRowRead = <N extends keyof IamKinds>(qc: QueryClient, kind: N, row: IamKinds[N]): { value: IamKinds[N][]; version: RowRead | null } => ({ value: [asRow(kind, row)], version: rowRead(laneMark(qc, kind, row.id), row.version) });
+export const iamRowRead = <N extends keyof IamKinds>(qc: QueryClient, kind: N, row: IamKinds[N]): { value: IamKinds[N][]; version: RowRead | null } => ({ value: [asRow(kind, row)], version: rowRead(markOf(qc, kind, row), row.version) });
 
 /** One IAM row as a list of one, with its version: the write sends the fields that differ from the base row, with If-Match. */
 export function iamRowTarget<N extends keyof IamKinds>(qc: QueryClient, kind: N, id: number): ListTarget<IamKinds[N][], RowRead | null> {
@@ -572,7 +596,7 @@ const rulesOf = (row: IamUser | IamGroup): RuleRow[] => {
 };
 
 /** The read of the permission rules of a user or a group that a dialog opens on, as `permissionsTarget` reads it: the mark is taken now. */
-export const permissionsRead = (qc: QueryClient, kind: 'user' | 'group', row: IamUser | IamGroup): { value: RuleRow[]; version: RowRead | null } => ({ value: rulesOf(row), version: rowRead(laneMark(qc, kind, row.id), row.version) });
+export const permissionsRead = (qc: QueryClient, kind: 'user' | 'group', row: IamUser | IamGroup): { value: RuleRow[]; version: RowRead | null } => ({ value: rulesOf(row), version: rowRead(markOf(qc, kind, row), row.version) });
 
 /** The rule of a rule row, without the members it carries. */
 export const ruleOf = ({ member_ids: _m, ...rule }: RuleRow): IamPermission => rule;

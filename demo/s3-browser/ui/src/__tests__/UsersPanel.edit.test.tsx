@@ -74,38 +74,49 @@ test('a refused edit shows the refusal and sends nothing else', async () => {
   expect(http.callsTo('POST', '/_/api/admin/users/1/rotate-keys')).toHaveLength(0);
 });
 
-test('a save sends the version the form was opened with, also after the list was read again; the next save sends the answered one', async () => {
-  http.on('GET', '/_/api/admin/users', json([{ ...DANA, version: 'v1' }]));
+test('a save holds the version the form was opened with, also after the list was read again: an older one is refused; the next save sends the answered one', async () => {
+  let stored: Record<string, unknown> = { ...DANA, version: 'v1' };
+  http.on('GET', '/_/api/admin/users', () => json([stored]));
   let reply = () => json({ error: 'stale_version', message: 'the user changed after you loaded it, so nothing was saved. Reload it and make your change again' }, 409);
   http.on('PUT', '/_/api/admin/users/1', () => reply());
   const user = userEvent.setup();
   const { client } = renderWithQuery(<Host />);
   const name = await screen.findByDisplayValue('dana');
   await user.type(name, '2');
-  http.on('GET', '/_/api/admin/users', json([{ ...DANA, enabled: false, version: 'v2' }]));
+  stored = { ...DANA, enabled: false, version: 'v2' };
   await client.invalidateQueries();
   const save = screen.getByRole('button', { name: 'Save user' });
   await user.click(save);
   const reload = await screen.findByRole('button', { name: 'Load current values' });
   const versions = () => http.callsTo('PUT', '/_/api/admin/users/1').map((c) => c.headers['if-match']);
-  expect(versions()).toEqual(['"v1"']);
+  // The form's v1 is older than the list the page shows: refused before it is sent.
+  expect(versions()).toEqual([]);
 
   // The way on: the form starts again from the stored row.
   await user.click(reload);
   await waitFor(() => expect(screen.getByRole('textbox', { name: /^Name/ })).toHaveValue('dana'));
   expect(screen.queryByRole('button', { name: 'Load current values' })).toBeNull();
-  reply = () => json({ ...DANA, name: 'dana2', version: 'v3' });
+  reply = () => {
+    stored = { ...DANA, name: 'dana2', version: 'v3' };
+    return json(stored);
+  };
   const saveAgain = () => user.click(screen.getByRole('button', { name: 'Save user' }));
   await user.type(screen.getByRole('textbox', { name: /^Name/ }), '2');
   await saveAgain();
-  await waitFor(() => expect(versions()).toEqual(['"v1"', '"v2"']));
+  await waitFor(() => expect(versions()).toEqual(['"v2"']));
   await user.type(screen.getByRole('textbox', { name: /^Name/ }), '3');
   await saveAgain();
-  await waitFor(() => expect(versions()).toEqual(['"v1"', '"v2"', '"v3"']));
+  await waitFor(() => expect(versions()).toEqual(['"v2"', '"v3"']));
 });
 
 test('a new secret goes with one save only: the next save does not rotate it again', async () => {
-  http.on('PUT', '/_/api/admin/users/1', (req: RecordedRequest) => json({ ...DANA, ...(req.body as object), version: 'v2' }));
+  let stored: Record<string, unknown> = DANA;
+  http.on('GET', '/_/api/admin/users', () => json([stored]));
+  http.on('PUT', '/_/api/admin/users/1', (req: RecordedRequest) => {
+    const { secret_access_key: secret, ...rest } = req.body as Record<string, unknown>;
+    stored = { ...stored, ...rest, version: `v${http.callsTo('PUT', '/_/api/admin/users/1').length + 1}` };
+    return json({ ...stored, ...(secret ? { secret_access_key: secret } : {}) });
+  });
   const user = userEvent.setup();
   renderWithQuery(<Host />);
   await screen.findByDisplayValue('dana');

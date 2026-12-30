@@ -188,13 +188,14 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
   const setQuery = (next: { q?: string; sort?: typeof sort }) =>
     navigate(withParams(LIST_HREF, { q: (next.q ?? q) || null, sort: userSortValue(next.sort ?? sort) || null }), { replace: true });
 
-  const setEnabled = async (u: IamUser, enabled: boolean) => {
+  // The Retry sends the same held row: it follows the writes of the page after the first press.
+  const setEnabled = async (held: Laned<IamUser>, enabled: boolean) => {
     try {
-      await switchRow(qc, 'user', holdRow(qc, 'user', u), { enabled });
+      await switchRow(qc, 'user', held, { enabled });
       invalidate();
-      toast({ title: `User ${u.name} ${enabled ? 'enabled' : 'disabled'}` });
+      toast({ title: `User ${held.row.name} ${enabled ? 'enabled' : 'disabled'}` });
     } catch (e) {
-      failed(e, 'The proxy did not change the user', () => void setEnabled(u, enabled));
+      failed(e, 'The proxy did not change the user', () => void setEnabled(held, enabled));
     }
   };
 
@@ -304,7 +305,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
         if (!readOnly)
           sections.push([
             { id: 'duplicate', label: 'Duplicate User With Fresh Credentials…', onAction: () => duplicating.open(u, u.version) },
-            { id: 'enable', label: u.enabled ? 'Disable' : 'Enable', onAction: () => void setEnabled(u, !u.enabled), disabledReason: u.enabled && isSignedInUser(signedInKey, u) ? OWN_USER_REASON.disable : undefined },
+            { id: 'enable', label: u.enabled ? 'Disable' : 'Enable', onAction: () => void setEnabled(holdRow(qc, 'user', u), !u.enabled), disabledReason: u.enabled && isSignedInUser(signedInKey, u) ? OWN_USER_REASON.disable : undefined },
             { id: 'delete', label: 'Delete User…', onAction: () => deleting.open(u, u.version), disabledReason: isSignedInUser(signedInKey, u) ? OWN_USER_REASON.delete : undefined },
           ]);
         return <MenuButton label={`${u.name} Menu`} icon="more" sections={sections} />;
@@ -483,21 +484,20 @@ export function UsersSelectionBar({ selected, onSelectedChange, onSessionExpired
   const signedInKey = useSignedInKey();
   const ownChosen = chosen.some((u) => u.enabled && isSignedInUser(signedInKey, u));
 
-  const setEnabled = async (rows: readonly IamUser[], enabled: boolean, undoable: boolean) => {
+  const setEnabled = async (rows: ReadonlyArray<Laned<IamUser>>, enabled: boolean, undoable: boolean) => {
     setSwitching(true);
     try {
-      const { changed, users: now } = await switchUsers(qc, rows.map((u) => holdRow(qc, 'user', u)), enabled);
+      const { changed, held } = await switchUsers(qc, rows, enabled);
       invalidate();
       if (!undoable) return;
       onSelectedChange(new Set());
-      // The Undo sends the versions the proxy answered for the rows it changed; with one missing it would be refused.
-      const undo = rows.filter((r) => changed.includes(r.id)).map((r) => ({ ...r, version: now.find((n) => n.id === r.id)?.version }));
-      if (undo.some((r) => !r.version)) {
+      // The Undo sends the rows the proxy answered, held at this write; with one missing it would be refused.
+      const undo = held.filter((h) => changed.includes(h.row.id));
+      if (undo.length < changed.length) {
         toast({ title: `${bulkEnableToast(changed.length, enabled)}. Undo is not available; reload the page` });
         return;
       }
-      const sendable = undo.map((r) => ({ ...r, version: r.version as string }));
-      toast({ title: bulkEnableToast(changed.length, enabled), action: changed.length ? { label: 'Undo', undo: true, onAction: () => void setEnabled(sendable, !enabled, false) } : undefined });
+      toast({ title: bulkEnableToast(changed.length, enabled), action: changed.length ? { label: 'Undo', undo: true, onAction: () => void setEnabled(undo, !enabled, false) } : undefined });
     } catch (e) {
       failed(e, enabled ? 'The proxy did not enable the users' : 'The proxy did not disable the users');
     } finally {
@@ -523,8 +523,8 @@ export function UsersSelectionBar({ selected, onSelectedChange, onSessionExpired
     <>
       <ActionBar label="Actions for Selection">
         <Button isDisabled={(groups.data ?? []).length === 0} onPress={() => setAdding(true)}>Add to Group…</Button>
-        <Button isDisabled={!chosen.some((u) => !u.enabled)} isPending={switching} onPress={() => void setEnabled(chosen, true, true)}>Enable</Button>
-        <Button isDisabled={!chosen.some((u) => u.enabled) || ownChosen} reason={ownChosen ? OWN_USER_REASON.disable : null} isPending={switching} onPress={() => void setEnabled(chosen, false, true)}>Disable</Button>
+        <Button isDisabled={!chosen.some((u) => !u.enabled)} isPending={switching} onPress={() => void setEnabled(chosen.map((u) => holdRow(qc, 'user', u)), true, true)}>Enable</Button>
+        <Button isDisabled={!chosen.some((u) => u.enabled) || ownChosen} reason={ownChosen ? OWN_USER_REASON.disable : null} isPending={switching} onPress={() => void setEnabled(chosen.map((u) => holdRow(qc, 'user', u)), false, true)}>Disable</Button>
       </ActionBar>
       {adding && (
         <AddToGroupDialog
@@ -572,14 +572,16 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
     leave();
   });
   const found = users.data?.find((u) => u.name === name);
+  // Held where this render reads it: a Retry of the switch sends this render's held row.
+  const foundHeld = found ? holdRow(qc, 'user', found) : null;
   const refresh = () => qc.invalidateQueries({ queryKey: qk.users.list() });
   // Applies at once; a refusal puts the switch back.
   const enabled = useInstantSetting(
     found?.enabled ?? false,
     page,
     async (on) => {
-      if (!found) return null;
-      await switchRow(qc, 'user', holdRow(qc, 'user', found), { enabled: on });
+      if (!foundHeld) return null;
+      await switchRow(qc, 'user', foundHeld, { enabled: on });
       await refresh();
     },
     'The proxy did not change the user',
@@ -604,10 +606,10 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   const member = groupsOf(user, groupList).filter((g) => !hiddenGroups.has(g.id));
   const others = groupList.filter((g) => !member.some((m) => m.id === g.id));
 
-  // `row` is the user whose rules `perms` was made from.
-  const saveRules = async (perms: IamPermission[], row: IamUser = user) => {
+  // `held` is the user whose rules `perms` was made from.
+  const saveRules = async (perms: IamPermission[], held: Laned<IamUser>) => {
     try {
-      await saveUser(qc, holdRow(qc, 'user', row), { permissions: perms });
+      await saveUser(qc, held, { permissions: perms });
     } catch (e) {
       if (isStaleVersion(e)) void refresh();
       throw e;
@@ -630,27 +632,28 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
         toast({ title: 'The rules changed since the removal, so nothing was restored' });
         return;
       }
-      await saveRules(before, now);
+      await saveRules(before, holdRow(qc, 'user', now));
       toast({ title: 'Permission rule restored' });
     } catch (e) {
       failed(e, 'The proxy did not restore the rule');
     }
   };
 
-  const removeRule = async (held: IamPermission) => {
+  // The Retry sends the user held at the first press: it follows the writes of the page after it.
+  const removeRule = async (held: IamPermission, from: Laned<IamUser> = holdRow(qc, 'user', user)) => {
     ruleDialog.close();
-    const index = ruleIndex(user.permissions, held);
+    const index = ruleIndex(from.row.permissions, held);
     if (index === -1) {
       toast({ title: 'The rule changed or was removed since the dialog opened, so nothing was removed' });
       return;
     }
-    const before = normalizeRules(user.permissions);
-    const after = withoutRule(user.permissions, index);
+    const before = normalizeRules(from.row.permissions);
+    const after = withoutRule(from.row.permissions, index);
     try {
-      await saveRules(after);
+      await saveRules(after, from);
       toast({ title: 'Permission rule removed', action: { label: 'Undo', undo: true, onAction: () => void restoreRules(before, after) } });
     } catch (e) {
-      failed(e, 'The proxy did not remove the rule', () => void removeRule(held));
+      failed(e, 'The proxy did not remove the rule', () => void removeRule(held, from));
     }
   };
 
@@ -815,7 +818,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
             const ed = ruleEdit.edit;
             const claim = ruleDialog.claim();
             if (ed) await saveRow(ruleWrite, ed, rule, ticks, (edit) => claim.set({ edit }));
-            else await saveRules(withRule(user.permissions, null, rule));
+            else await saveRules(withRule(user.permissions, null, rule), holdRow(qc, 'user', user));
             if (ed) await refresh();
             claim.close();
             toast({ title: ed ? 'Permission rule saved' : 'Permission rule added' });

@@ -154,16 +154,17 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
       failed(e, 'The proxy did not run the test');
     }
   };
-  const enable = (p: AuthProvider) =>
+  // The Retry sends the same held row: it follows the writes of the page after the first press.
+  const enable = (held: Laned<AuthProvider>) =>
     void page
       .run(
         async () => {
-          await switchRow(qc, 'provider', holdRow(qc, 'provider', p), { enabled: true });
+          await switchRow(qc, 'provider', held, { enabled: true });
           await refetch();
         },
-        { failText: 'The proxy did not enable the provider', retry: () => enable(p) },
+        { failText: 'The proxy did not enable the provider', retry: () => enable(held) },
       )
-      .then((ok) => ok && toast({ title: `Sign-in with ${providerLabel(p)} enabled` }));
+      .then((ok) => ok && toast({ title: `Sign-in with ${providerLabel(held.row)} enabled` }));
 
   /** A failed confirm press: the sentence the dialog shows, or null when it closed. */
   const pressFailed = (close: () => void) => (e: unknown): string | null => {
@@ -231,7 +232,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
             { id: 'edit', label: 'Edit Provider…', onAction: () => providerDialog.open({ edit: openRow(iamRowRead(qc, 'provider', p), byId(p.id), {}) }) },
             { id: 'test', label: 'Test Connection', onAction: () => void testSaved(p) },
           ],
-          [p.enabled ? { id: 'disable', label: 'Disable Provider…', onAction: () => providerAsk.open(p, p.version, 'disable') } : { id: 'enable', label: 'Enable Provider', onAction: () => enable(p) }],
+          [p.enabled ? { id: 'disable', label: 'Disable Provider…', onAction: () => providerAsk.open(p, p.version, 'disable') } : { id: 'enable', label: 'Enable Provider', onAction: () => enable(holdRow(qc, 'provider', p)) }],
           [{ id: 'delete', label: 'Delete Provider…', onAction: () => providerAsk.open(p, p.version, 'delete') }],
         ];
 

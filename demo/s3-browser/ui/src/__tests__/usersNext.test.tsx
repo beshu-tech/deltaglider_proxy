@@ -433,6 +433,31 @@ test('Undo of a rule removal writes nothing when the rules changed since the rem
   expect(http.callsTo('PUT', '/_/api/admin/users/3')).toHaveLength(1);
 });
 
+test('Remove Rule fails; the page then switches the user off; Retry sends the user held at the press, follows the switch and removes the rule', async () => {
+  const store = storedRules([RULE_A, RULE_B]);
+  let fail = true;
+  http.on('PUT', '/_/api/admin/users/3', (req) => () => {
+    if (fail) {
+      fail = false;
+      return json({ error: 'database is locked' }, 500);
+    }
+    if (req.headers['if-match'] !== `"${String(store.s.row.version)}"`) return json({ error: 'stale_version', message: 'changed' }, 409);
+    store.s.row = { ...store.s.row, ...(req.body as object), version: `u${++store.s.n}` };
+    return json(store.s.row);
+  });
+  const user = userEvent.setup();
+  screenOf(<UserDetail name="ci-uploader" navigate={navigate} onSessionExpired={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: /downloads/ }));
+  await user.click(within(await screen.findByRole('dialog', { name: 'Edit Permission Rule' })).getByRole('button', { name: 'Remove Rule' }));
+  const retry = await screen.findByRole('button', { name: 'Retry' });
+  await user.click(screen.getByRole('switch', { name: /Enabled/ }));
+  await waitFor(() => expect(store.s.row.enabled).toBe(false));
+  await user.click(retry);
+  await waitFor(() => expect(store.s.row.permissions).toEqual([{ ...RULE_A, id: 0 }]));
+  expect(store.s.row.enabled).toBe(false);
+  expect(http.callsTo('PUT', '/_/api/admin/users/3').map((c) => c.headers['if-match'])).toEqual(['"u1"', '"u1"', '"u2"']);
+});
+
 test('Enter existing keys: the secret step has no one-time warning and closes at once', async () => {
   const user = userEvent.setup();
   const onClose = vi.fn();

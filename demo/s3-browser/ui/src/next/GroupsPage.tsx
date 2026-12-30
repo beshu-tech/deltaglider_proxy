@@ -344,6 +344,8 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   const byName = groups.data?.find((g) => g.name === name);
   if (byName) groupId.current = byName.id;
   const group = byName ?? groups.data?.find((g) => g.id === groupId.current);
+  // Held where this render reads it: the description that the admin starts to type in this render goes on from it.
+  const heldGroup = group ? holdRow(qc, 'group', group) : null;
   // The name this page gave the group itself: its own rename is no news.
   const ownName = useRef<string | null>(null);
   // The group as it was when the user began to type, marked in its write lane; a refusal moves it to the stored group.
@@ -355,10 +357,10 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
     group?.description ?? '',
     page,
     async (text) => {
-      if (!group) return null;
+      if (!heldGroup) return null;
       // One save at a time: the next one goes on from the result of this one.
       const save = describing.current.then(async () => {
-        const from = described.current ?? holdRow(qc, 'group', group);
+        const from = described.current ?? heldGroup;
         try {
           await describeGroup(qc, from, text);
         } catch (e) {
@@ -516,7 +518,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
       </header>
 
       <BoxedGroup level={2} title="Group">
-        <DescriptionRow stored={group.description} setting={description} onStart={() => { described.current = holdRow(qc, 'group', group); }} takeRefused={() => { const t = refused.current; refused.current = null; return t; }} isDisabled={readOnly} />
+        <DescriptionRow stored={group.description} setting={description} onStart={() => { described.current = heldGroup; }} takeRefused={() => { const t = refused.current; refused.current = null; return t; }} isDisabled={readOnly} />
         {!readOnly && <ActionRow label="Rename Group…" onPress={() => { const edit = openRow(iamRowRead(qc, 'group', group), byId(group.id), {}); if (edit) renameDialog.open({ edit }); }} />}
       </BoxedGroup>
 
