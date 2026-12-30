@@ -2688,3 +2688,49 @@ async fn trace_outcome_of_the_probe_and_the_input_limits() {
         );
     }
 }
+
+/// A listing shows a key that a `reject` rule matches, so an added `reject` rule in front of a globbed
+/// `allow-anonymous` rule asks the open-access tick, and the anonymous listing stays as it was until the tick.
+#[tokio::test]
+async fn an_added_reject_rule_that_widens_an_anonymous_list_asks_the_tick() {
+    let server = TestServer::builder().auth("RVK1", "RVS1").build().await;
+    let endpoint = server.endpoint();
+    let bucket = server.bucket().to_string();
+    let s3 = server.s3_client().await;
+    put_keys(&s3, &bucket, &["app.zip", "notes/secret-plan.txt"]).await;
+    let admin = admin_http_client(&endpoint).await;
+    let allow = json!({ "name": "public-zips", "match": { "method": ["GET", "HEAD"], "bucket": bucket, "path_glob": "*.zip" }, "action": "allow-anonymous" });
+    let reject = json!({ "name": "maint", "match": { "bucket": bucket, "path_glob": "notes/**" }, "action": { "type": "reject", "status": 503 } });
+    let put = |blocks: serde_json::Value, token: Option<String>| {
+        let req = admin
+            .put(format!("{endpoint}/_/api/admin/config/section/admission"))
+            .json(&json!({ "blocks": blocks }));
+        match token {
+            Some(t) => req.header("x-dgp-confirm-open-access", t),
+            None => req,
+        }
+        .send()
+    };
+    let first = put(json!([allow]), None).await.unwrap();
+    let v: serde_json::Value = first.json().await.unwrap();
+    let token = v["open_access"]["token"].as_str().unwrap().to_string();
+    assert!(put(json!([allow]), Some(token))
+        .await
+        .unwrap()
+        .status()
+        .is_success());
+    let anon = reqwest::Client::new();
+    let list = |query: &str| {
+        let url = format!("{endpoint}/{bucket}?list-type=2&{query}");
+        let anon = anon.clone();
+        async move { anon.get(url).send().await.unwrap().text().await.unwrap() }
+    };
+    assert!(!list("").await.contains("secret-plan"));
+    // No confirmation: the reject rule in front is refused with the tick, and the list is unchanged.
+    let refused = put(json!([reject, allow]), None).await.unwrap();
+    assert_eq!(refused.status(), reqwest::StatusCode::UNPROCESSABLE_ENTITY);
+    let v: serde_json::Value = refused.json().await.unwrap();
+    assert_eq!(v["open_access"]["admission"], true, "{v}");
+    assert!(!list("").await.contains("secret-plan"));
+    assert!(!list("delimiter=%2F").await.contains("notes/"));
+}
