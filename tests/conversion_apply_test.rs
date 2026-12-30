@@ -1158,6 +1158,7 @@ async fn a_failed_restore_after_another_write_keeps_that_write() {
 /// buckets with no `backend:` that exist only on `aws-dr`.
 struct Sites {
     env: Env,
+    local: std::path::PathBuf,
     dr: std::path::PathBuf,
     aux: std::path::PathBuf,
     place: std::path::PathBuf,
@@ -1193,6 +1194,7 @@ impl Sites {
         let admin = common::admin_http_client(&server.endpoint()).await;
         let sites = Self {
             env: Env { server, admin },
+            local,
             dr,
             aux,
             place,
@@ -1305,20 +1307,14 @@ async fn an_unrouted_bucket_converts_on_the_backend_that_holds_it() {
     assert_eq!((code, got.as_slice()), (200, BODY));
 }
 
-/// The apply checks where each bucket is when it opens the window: a
-/// bucket that moved, or whose backend could not be determined, refuses
-/// the apply, and no bucket keeps a marker or gets a job.
+/// A bucket that the router answers on another backend, or on no backend
+/// it could determine, refuses the apply, and no bucket keeps a marker or
+/// gets a job.
 #[tokio::test]
 async fn a_moved_or_undetermined_bucket_refuses_the_apply_and_leaves_no_marker() {
     let s = Sites::new(&["stray", "other"], &[]).await;
     let body = s.encrypt_dr().await;
-    for (answer, needle) in [
-        (
-            "local-disk",
-            "moved from backend 'aws-dr' to backend 'local-disk'",
-        ),
-        ("?", "could not be determined"),
-    ] {
+    for (answer, needle) in [("local-disk", "bucket 'stray'"), ("?", "bucket 'stray'")] {
         std::fs::write(&s.place, format!("stray={answer}\n")).unwrap();
         let (code, v) = s.env.storage(body.clone(), false).await;
         assert_eq!(code, 422, "{answer}: {v}");
@@ -1361,34 +1357,115 @@ async fn a_backend_that_does_not_list_refuses_an_apply_that_moves_its_encryption
     assert!(s.reencrypt_jobs().await.is_empty());
 }
 
-/// A queued job checks the place of its bucket before each step: while
-/// the router answers another backend, the job writes nothing and does not
-/// close the window; when the answer is right again, it converts the bucket.
+/// A backend that does not list its buckets does not refuse an apply that
+/// cannot start or stop a conversion there.
 #[tokio::test]
-async fn a_job_stops_while_its_bucket_is_elsewhere_and_never_closes_the_window() {
-    let s = Sites::new(&["stray"], &[STALL]).await;
+async fn a_backend_outside_the_conversion_may_fail_to_list() {
+    let s = Sites::new(&["stray"], &[]).await;
+    // A route first, while every backend answers: then only aws-dr holds `stray`.
+    let route = json!({ "buckets": { "stray": { "backend": "aws-dr" } } });
+    let r = s
+        .env
+        .admin
+        .put(format!(
+            "{}/_/api/admin/config/section/storage",
+            s.env.server.endpoint()
+        ))
+        .header("X-DGP-Confirm-Storage-Change", "bucket:stray")
+        .json(&route)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status().as_u16(), 200, "{}", r.text().await.unwrap());
+    let body = s.encrypt_dr().await;
+    // The root of `aux` becomes a file: its bucket listing fails.
+    std::fs::remove_dir_all(&s.aux).unwrap();
+    std::fs::write(&s.aux, b"not a directory").unwrap();
+    let (code, v) = s.env.storage(body, false).await;
+    assert_eq!(code, 200, "{v}");
+    assert_eq!(v["conversions"].as_array().unwrap().len(), 1, "{v}");
+    s.env.wait_done("stray").await;
+    assert_eq!(s.plaintext_on_dr("stray"), 0);
+}
+
+/// Every file below `dir` with its size and modification time.
+fn files_of(dir: &std::path::Path) -> Vec<(std::path::PathBuf, u64, std::time::SystemTime)> {
+    let mut out = Vec::new();
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            let m = e.metadata().unwrap();
+            if m.is_dir() {
+                dirs.push(e.path());
+            } else {
+                out.push((e.path(), m.len(), m.modified().unwrap()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// A job sends every request for its bucket to the place that it was
+/// queued with. When the router answers another backend that holds a
+/// bucket of the same name, the objects in flight still convert where the
+/// job started, the other bucket is not touched, the next step stops and
+/// the window stays open; when the answer is right again, the job ends.
+#[tokio::test]
+async fn a_job_keeps_to_its_place_while_the_router_answers_another_backend() {
+    // Each rewrite waits 1.5 s after the job's HEAD and signals: the twin below exists by then.
+    let tmp = common::data_dir();
+    let signal = tmp.path().join("rewrites");
+    let stall = format!("before-lock:1500:{}", signal.display());
+    let s = Sites::new(&["stray"], &[("DGP_TEST_REWRITE_STALL", stall.as_str())]).await;
     let body = s.encrypt_dr().await;
     let (code, v) = s.env.storage(body, false).await;
     assert_eq!(code, 200, "{v}");
     let id = v["conversions"][0]["job_id"].as_i64().expect("queued");
-    // The job is in its first object (300 ms each): the answer changes now.
+    for _ in 0..300 {
+        let lines = std::fs::read_to_string(&signal).unwrap_or_default();
+        if lines.lines().count() >= 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    // Both rewrites wait: a twin of `stray` on local-disk, and the router answers local-disk.
+    std::fs::create_dir_all(s.local.join("stray")).unwrap();
     std::fs::write(&s.place, "stray=local-disk\n").unwrap();
-    for _ in 0..30 {
+    s.env.put("stray", "a.txt").await;
+    s.env.put("stray", "b.txt").await;
+    let before = files_of(&s.local.join("stray"));
+    assert!(!before.is_empty());
+    let mut stopped = false;
+    for _ in 0..60 {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         assert!(s.marker_on_dr("stray"), "the window stays open");
+        let job = s.env.job(id).await.to_string();
+        stopped |= job.contains("is now bucket 'stray' on backend 'local-disk'");
     }
+    assert!(stopped, "the run stops at its next place check");
     assert_ne!(s.env.job(id).await["status"], "completed");
-    let (code, got) = s.env.get("stray", "b.txt").await;
     assert_eq!(
-        (code, got.as_slice()),
-        (200, BODY),
-        "the history stays readable"
+        before,
+        files_of(&s.local.join("stray")),
+        "the job did not write the twin"
     );
+    assert_eq!(
+        s.plaintext_on_dr("stray"),
+        0,
+        "the objects in flight converted on aws-dr"
+    );
+    // The twin goes and the router answers aws-dr again.
+    std::fs::remove_dir_all(s.local.join("stray")).unwrap();
     std::fs::remove_file(&s.place).unwrap();
     s.env.wait_done("stray").await;
     assert_eq!(s.env.job(id).await["status"], "completed");
     assert!(!s.marker_on_dr("stray"));
     assert_eq!(s.plaintext_on_dr("stray"), 0);
+    for key in ["a.txt", "b.txt"] {
+        let (code, got) = s.env.get("stray", key).await;
+        assert_eq!((code, got.as_slice()), (200, BODY), "{key}");
+    }
 }
 
 /// A migrate of a bucket with no `backend:` moves it from the backend that

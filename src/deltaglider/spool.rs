@@ -161,12 +161,13 @@ pub(crate) fn in_commit_scope() -> bool {
 }
 
 /// What a spawned task needs to read like its parent: the payer, the
-/// backend scope ([`scoped`]) and the clock of its request.
+/// backend scope ([`scoped`]), the clock of its request and its bucket pin.
 #[derive(Debug, Clone, Default)]
 pub struct SpoolContext {
     payer: Option<Payer>,
     backend: Option<Arc<str>>,
     deadline: Option<crate::request_deadline::DeadlineHandle>,
+    pin: Option<crate::storage::routing::PlacePin>,
 }
 
 /// The context of the caller, for a task that it spawns.
@@ -175,6 +176,7 @@ pub fn capture_context() -> SpoolContext {
         payer: current_payer(),
         backend: current_scope(),
         deadline: crate::request_deadline::capture(),
+        pin: crate::storage::routing::current_pin(),
     }
 }
 
@@ -182,7 +184,10 @@ pub fn capture_context() -> SpoolContext {
 pub async fn in_context<F: std::future::Future>(ctx: SpoolContext, fut: F) -> F::Output {
     crate::request_deadline::within(
         ctx.deadline,
-        scoped_in(ctx.backend, as_payer(ctx.payer, fut)),
+        scoped_in(
+            ctx.backend,
+            as_payer(ctx.payer, crate::storage::routing::pinned_to(ctx.pin, fut)),
+        ),
     )
     .await
 }

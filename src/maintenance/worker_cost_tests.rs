@@ -26,8 +26,9 @@ struct Env {
 }
 
 /// The params of a test row: a re-encrypt job records the place of its bucket.
-fn placed(kind: &str) -> Option<&'static str> {
-    (kind == "reencrypt").then_some(r#"{"place":"default"}"#)
+fn placed(kind: &str, bucket: &str) -> Option<String> {
+    (kind == "reencrypt")
+        .then(|| format!(r#"{{"place":{{"backend":"default","real_bucket":"{bucket}"}}}}"#))
 }
 
 /// A re-encrypt job on bucket `b` holding `objects` plain objects (the
@@ -66,7 +67,7 @@ fn env_of(kind: &str, engine: crate::deltaglider::DynEngine, fake: Arc<FakeS3>) 
             kind,
             "b",
             "counting",
-            placed(kind),
+            placed(kind, "b").as_deref(),
             "admin",
             unique_created_at(),
         )
@@ -301,7 +302,7 @@ async fn run_kind(engine: crate::deltaglider::DynEngine, fake: &FakeS3, kind: &s
             kind,
             "b",
             "counting",
-            placed(kind),
+            placed(kind, "b").as_deref(),
             "admin",
             unique_created_at(),
         )
@@ -735,7 +736,7 @@ async fn a_resumed_walk_lists_the_references() {
             "reencrypt",
             "b",
             "counting",
-            placed("reencrypt"),
+            placed("reencrypt", "b").as_deref(),
             "admin",
             unique_created_at(),
         )
@@ -838,7 +839,7 @@ async fn the_worker_drains_at_start_and_wakes_when_a_row_comes_due() {
                 "reencrypt",
                 "c",
                 "counting",
-                placed("reencrypt"),
+                placed("reencrypt", "c").as_deref(),
                 "admin",
                 unique_created_at(),
             )
@@ -937,7 +938,7 @@ async fn env_own_spool_with(objects: usize, budget: u64) -> Env {
             "reencrypt",
             "b",
             "counting",
-            placed("reencrypt"),
+            placed("reencrypt", "b").as_deref(),
             "admin",
             unique_created_at(),
         )
@@ -1645,7 +1646,7 @@ async fn a_disk_wait_marks_the_gate_only_in_the_phases_where_it_is_safe() {
                 })
                 .unwrap()
             })
-            .or_else(|| placed(kind).map(str::to_string));
+            .or_else(|| placed(kind, "b"));
         let db = JobsDb::in_memory("k").unwrap();
         db.jobs()
             .oneoff_create(
@@ -2015,7 +2016,7 @@ async fn a_version_that_never_answers_fails_alone_after_five_runs() {
             "reencrypt",
             "b",
             "purge-versions",
-            placed("reencrypt"),
+            placed("reencrypt", "b").as_deref(),
             "admin",
             77_001,
         )
@@ -2071,6 +2072,7 @@ async fn a_version_that_never_answers_fails_alone_after_five_runs() {
             scope: "purge:test:77001".into(),
             job_id: id,
             bucket: "b",
+            place: PlaceCheck::Fixed,
         };
         let walk = ObjectWalk {
             resume: at,

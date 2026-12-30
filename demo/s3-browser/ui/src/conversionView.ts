@@ -19,7 +19,6 @@ export function noJobText(c: ConversionWithoutJob): string {
       return `${head}. Move the bucket to a backend with atomic writes`;
     case 'not_encrypting':
       return `${head}. The conversion window closes at its deadline`;
-    case 'pending':
     case 'failed':
       return `${head}. Start the re-encrypt with Resume on the bucket card`;
   }

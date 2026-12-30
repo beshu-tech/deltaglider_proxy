@@ -90,11 +90,7 @@ impl BucketPlace {
         if let Some(place) = Self::fixed(cfg, &name) {
             return Ok(place);
         }
-        let holder = match seam_answer(&name) {
-            Some(h) => h,
-            None => storage.bucket_holder(&name).await,
-        };
-        let backend = match holder {
+        let backend = match storage.bucket_holder(&name).await {
             BucketHolder::Backend(b) => b,
             BucketHolder::Single => cfg.default_backend_name(),
             BucketHolder::Absent => {
@@ -136,18 +132,4 @@ impl BucketPlace {
     pub fn is_fixed(&self) -> bool {
         matches!(self.at, At::Fixed { .. })
     }
-}
-
-/// The `DGP_TEST_PLACE_FILE` answer for `bucket`, if any (debug builds).
-fn seam_answer(bucket: &str) -> Option<BucketHolder> {
-    let path = super::test_seams::test_seams().place_file.as_ref()?;
-    let text = std::fs::read_to_string(path).ok()?;
-    text.lines().find_map(|line| {
-        let (b, backend) = line.trim().split_once('=')?;
-        (b == bucket).then(|| match backend {
-            "?" => BucketHolder::Undetermined,
-            "-" => BucketHolder::Absent,
-            other => BucketHolder::Backend(other.to_string()),
-        })
-    })
 }

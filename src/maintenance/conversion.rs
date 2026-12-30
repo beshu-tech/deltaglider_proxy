@@ -74,11 +74,29 @@ pub struct ReencryptParams {
     /// release too) keeps the gate.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub conditional_writes: bool,
-    /// The backend that held the bucket when the job was queued
+    /// Where the bucket was when the job was queued
     /// ([`crate::config::BucketPlace`]). Every phase checks that the bucket
-    /// is still there; a job without it stops before any write.
+    /// is still there, and the job's requests go there; a job without it
+    /// stops before any write.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub place: Option<String>,
+    pub place: Option<RecordedPlace>,
+}
+
+/// The place of a re-encrypt job's bucket: its backend and its name there.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RecordedPlace {
+    pub backend: String,
+    pub real_bucket: String,
+}
+
+impl RecordedPlace {
+    /// The recorded form of `place`.
+    pub fn of(place: &crate::config::BucketPlace) -> Self {
+        Self {
+            backend: place.backend().to_string(),
+            real_bucket: place.real_bucket().to_string(),
+        }
+    }
 }
 
 /// A run id in the params JSON: hex text.
@@ -869,7 +887,7 @@ pub async fn queue_reencrypt(
     let mut params = Vec::with_capacity(requests.len());
     for r in requests {
         let mut p = r.params.clone();
-        p.place = Some(r.place.backend().to_string());
+        p.place = Some(RecordedPlace::of(&r.place));
         // Encryption needs atomic writes (N2): a job that encrypts with
         // a proxy key is queued only on a backend with them, proven by
         // the caller's fresh probe for this action or by one now.

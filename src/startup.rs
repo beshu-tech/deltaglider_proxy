@@ -2460,10 +2460,39 @@ pub(crate) fn spawn_plaintext_refusal_check(state: &Arc<AppState>, config: &Conf
         use deltaglider_proxy::maintenance::conversion::{start_at_boot, BootConversion};
         use futures::StreamExt;
         // A few buckets at a time: each scan sends one HEAD per object.
-        let (state, config) = (&state, &config);
+        let (state, config, engine) = (&state, &config, &engine);
         futures::stream::iter(&places)
-            .for_each_concurrent(BOOT_SCANS_AT_ONCE, |place| async move {
-                let bucket = place.bucket();
+            .for_each_concurrent(BOOT_SCANS_AT_ONCE, |listed| async move {
+                let bucket = listed.bucket();
+                // The router's answer now, not the listing's tie-break.
+                let place = match deltaglider_proxy::config::BucketPlace::resolve(
+                    engine.storage(),
+                    config,
+                    bucket,
+                )
+                .await
+                {
+                    Ok(p)
+                        if (p.backend(), p.real_bucket())
+                            == (listed.backend(), listed.real_bucket()) =>
+                    {
+                        p
+                    }
+                    Ok(p) => {
+                        warn!(
+                            "plaintext check of bucket '{bucket}' skipped: it is listed on \
+                             backend '{}' but the router answers backend '{}'",
+                            listed.backend(),
+                            p.backend()
+                        );
+                        return;
+                    }
+                    Err(e) => {
+                        warn!("plaintext check of bucket '{bucket}' skipped: {e}");
+                        return;
+                    }
+                };
+                let place = &place;
                 match start_at_boot(state, config, place, SAMPLE).await {
                     Ok(BootConversion::WindowOpen | BootConversion::NoPlaintext) => {}
                     Ok(BootConversion::Started { run, job_id }) => info!(

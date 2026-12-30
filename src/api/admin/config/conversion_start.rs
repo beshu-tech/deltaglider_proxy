@@ -133,8 +133,6 @@ pub struct NoJob {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NoJobKind {
-    /// Not queued yet: the commit comes first.
-    Pending,
     /// Another job became active on the bucket: Resume after it ends.
     ActiveJob,
     /// The bucket's backend has no proven atomic writes.
@@ -665,9 +663,10 @@ async fn open_one(
         bucket: p.bucket.clone(),
         run: marker::run_label(&run_id),
         reused,
+        // Until `enqueue` after the commit replaces it.
         job: Err(NoJob {
-            kind: NoJobKind::Pending,
-            reason: "the job is queued after the commit".into(),
+            kind: NoJobKind::Failed,
+            reason: "the job was not queued".into(),
         }),
         versioned: p.versioned,
         purge_plaintext_versions: false,
@@ -874,7 +873,7 @@ fn no_job_warning(bucket: &str, kind: NoJobKind, why: &str) -> String {
              writes"
         }
         NoJobKind::NotEncrypting => "The window closes at its deadline",
-        NoJobKind::Failed | NoJobKind::Pending => "Start the job with Resume on the bucket card",
+        NoJobKind::Failed => "Start the job with Resume on the bucket card",
     };
     format!(
         "the conversion window of bucket '{bucket}' is open, but no re-encrypt job was queued \

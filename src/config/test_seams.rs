@@ -65,8 +65,8 @@ pub struct TestSeams {
     /// next probe, e.g. "Check again", sees it).
     pub force_noncas_while_file: Option<std::path::PathBuf>,
     /// `DGP_TEST_PLACE_FILE`: while this file exists, each of its lines
-    /// `<bucket>=<backend>` (or `<bucket>=?`: no answer) replaces that
-    /// bucket's answer in `BucketPlace::resolve`.
+    /// `<bucket>=<backend>` (`?`: no answer, `-`: absent) replaces the
+    /// router's resolution of that unrouted bucket.
     pub place_file: Option<std::path::PathBuf>,
     /// `DGP_TEST_CONVERSION_GRACE_SECS`: the grace after a conversion's
     /// cutoff (default 300 s), so a test can plant an object after it.

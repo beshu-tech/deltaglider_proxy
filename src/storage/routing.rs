@@ -341,6 +341,9 @@ impl Resolver {
     /// stale one (and a background refresh), else one shared probe.
     /// `Lookup::Probe`: a probe of its own, no cached answer at all.
     async fn resolve(self: &Arc<Self>, virtual_bucket: &str, lookup: Lookup) -> (String, Probed) {
+        if let Some(answer) = self.seam_answer(virtual_bucket) {
+            return answer;
+        }
         if lookup == Lookup::Probe {
             // Not a flight: a flight may answer from the cache (its runner
             // checks it first), and this probe must start after the request.
@@ -354,6 +357,30 @@ impl Resolver {
             return (name, Probed::No);
         }
         self.probe_once(virtual_bucket).await
+    }
+
+    /// The `DGP_TEST_PLACE_FILE` answer for `bucket` (debug builds): lines
+    /// `bucket=backend`, `bucket=?` (no answer) or `bucket=-` (absent).
+    fn seam_answer(&self, bucket: &str) -> Option<(String, Probed)> {
+        let path = crate::config::test_seams::test_seams()
+            .place_file
+            .as_ref()?;
+        // small: a test seam file of a few lines.
+        let text = std::fs::read_to_string(path).ok()?;
+        let answer = text.lines().find_map(|line| {
+            let (b, backend) = line.trim().split_once('=')?;
+            (b == bucket).then(|| backend.to_string())
+        })?;
+        let fallback = self.default_backend.clone();
+        Some(match answer.as_str() {
+            "?" => (
+                fallback,
+                Probed::Failed(Arc::new(StorageError::Unavailable("test seam".into()))),
+            ),
+            "-" => (fallback, Probed::Absent),
+            name if self.backends.contains_key(name) => (name.to_string(), Probed::Found),
+            _ => return None,
+        })
     }
 
     /// Start the one background probe of a stale resolution (none when one
@@ -521,6 +548,50 @@ enum Lookup {
     Probe,
 }
 
+tokio::task_local! {
+    /// See [`pinned_to`].
+    static PINNED: PlacePin;
+}
+
+/// Where the requests of one task for one bucket go, whatever the router
+/// would answer now: the place that a re-encrypt job was queued with.
+#[derive(Clone, Debug)]
+pub struct PlacePin {
+    bucket: String,
+    backend: String,
+    real: String,
+}
+
+impl PlacePin {
+    /// The pin of `bucket` to `real` on `backend`.
+    pub fn new(bucket: &str, backend: &str, real: &str) -> Self {
+        Self {
+            bucket: bucket.to_string(),
+            backend: backend.to_string(),
+            real: real.to_string(),
+        }
+    }
+}
+
+/// Run `fut` with every request for the pinned bucket sent to the pinned
+/// backend and real bucket. A commit task spawned inside keeps the pin
+/// ([`crate::deltaglider::spool::capture_context`]).
+pub async fn pinned_to<F: std::future::Future>(pin: Option<PlacePin>, fut: F) -> F::Output {
+    match pin {
+        Some(pin) => PINNED.scope(pin, fut).await,
+        None => fut.await,
+    }
+}
+
+/// The pin of this task, if any.
+pub(crate) fn current_pin() -> Option<PlacePin> {
+    PINNED.try_with(Clone::clone).ok()
+}
+
+/// A real bucket that no backend holds: the target of a pin whose backend
+/// this router lacks, so every request of the pinned bucket fails.
+const PIN_MISSING_BUCKET: &str = "!pinned-backend-missing";
+
 /// How long a found unrouted bucket stays resolved without a new probe.
 const RESOLVE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -662,6 +733,23 @@ impl RoutingBackend {
 
     fn default_backend(&self) -> &DynStorageBackend<'_> {
         self.backends[&self.default_backend].as_ref().as_ref()
+    }
+
+    /// The pinned place of `bucket` in this task ([`pinned_to`]): backend
+    /// name and real bucket. Answers before every route and resolution.
+    fn pinned(&self, bucket: &str) -> Option<(String, String)> {
+        let (backend, real) = PINNED
+            .try_with(|p| (p.bucket == bucket).then(|| (p.backend.clone(), p.real.clone())))
+            .ok()
+            .flatten()?;
+        if self.backends.contains_key(&backend) {
+            return Some((backend, real));
+        }
+        tracing::error!(
+            "bucket '{bucket}' is pinned to backend '{backend}', which this engine lacks: its \
+             requests fail"
+        );
+        Some((self.default_backend.clone(), PIN_MISSING_BUCKET.to_string()))
     }
 
     /// Resolve existing bucket operations.
@@ -877,20 +965,26 @@ impl RoutingBackend {
         bucket: &str,
         hint: impl Fn(&DynStorageBackend<'static>, &str) -> T,
     ) -> (bool, Vec<T>) {
-        let (known, real) = match self.routes.get(bucket) {
-            Some(route) => (
-                Some(route.backend_name.clone()),
-                route.real_bucket.as_deref().unwrap_or(bucket),
-            ),
-            None => (self.resolver.last_known_resolution(bucket), bucket),
+        let (known, real): (Option<String>, Cow<'_, str>) = match self.pinned(bucket) {
+            Some((name, real)) => (Some(name), Cow::Owned(real)),
+            None => match self.routes.get(bucket) {
+                Some(route) => (
+                    Some(route.backend_name.clone()),
+                    Cow::Borrowed(route.real_bucket.as_deref().unwrap_or(bucket)),
+                ),
+                None => (
+                    self.resolver.last_known_resolution(bucket),
+                    Cow::Borrowed(bucket),
+                ),
+            },
         };
         if let Some(backend) = known.and_then(|name| self.backends.get(&name)) {
-            return (true, vec![hint(backend.as_ref().as_ref(), real)]);
+            return (true, vec![hint(backend.as_ref().as_ref(), &real)]);
         }
         let all = self
             .backends
             .values()
-            .map(|b| hint(b.as_ref().as_ref(), real))
+            .map(|b| hint(b.as_ref().as_ref(), &real))
             .collect();
         (false, all)
     }
@@ -934,6 +1028,10 @@ impl RoutingBackend {
         virtual_bucket: &'a str,
         lookup: Lookup,
     ) -> (String, &'a DynStorageBackend<'a>, Cow<'a, str>, Probed) {
+        if let Some((name, real)) = self.pinned(virtual_bucket) {
+            let backend = self.backends[&name].as_ref().as_ref();
+            return (name, backend, Cow::Owned(real), Probed::No);
+        }
         if let Some(route) = self.routes.get(virtual_bucket) {
             let backend = self.backends[&route.backend_name].as_ref().as_ref();
             let real = match &route.real_bucket {
@@ -954,6 +1052,9 @@ impl RoutingBackend {
     /// yet stays an error.
     /// The home of `bucket` with no I/O: its route, or the only backend.
     fn known_home(&self, bucket: &str) -> Option<crate::storage::BucketHome> {
+        if let Some((name, _)) = self.pinned(bucket) {
+            return Some(crate::storage::BucketHome::Backend(name));
+        }
         let name = match self.routes.get(bucket) {
             Some(route) => route.backend_name.clone(),
             None if self.backends.len() == 1 => self.default_backend.clone(),
@@ -1776,6 +1877,9 @@ impl StorageBackend for RoutingBackend {
     }
 
     fn resolved_backend_name(&self, bucket: &str) -> Option<String> {
+        if let Some((name, _)) = self.pinned(bucket) {
+            return Some(name);
+        }
         if let Some(route) = self.routes.get(bucket) {
             return Some(route.backend_name.clone());
         }

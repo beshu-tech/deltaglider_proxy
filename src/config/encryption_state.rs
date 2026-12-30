@@ -511,7 +511,16 @@ impl Config {
             .map(|b| b.name.to_string())
             .filter(|backend| {
                 names.iter().any(|n| {
-                    super::BucketPlace::recorded(self, n, backend).is_some_and(|p| moves(&p))
+                    use super::BucketPlace;
+                    match (BucketPlace::fixed(self, n), BucketPlace::fixed(old, n)) {
+                        // Fixed alike in both: only its own backend lists it.
+                        (Some(a), Some(b))
+                            if (a.backend(), a.real_bucket()) == (b.backend(), b.real_bucket()) =>
+                        {
+                            a.backend() == backend.as_str() && moves(&a)
+                        }
+                        _ => BucketPlace::recorded(self, n, backend).is_some_and(|p| moves(&p)),
+                    }
                 })
             })
             .collect()
@@ -964,6 +973,18 @@ mod tests {
         // A rotation of the backend key moves nothing.
         let rotated = cfg(&local_aes(KB, "local-b"), pinned);
         assert!(rotated.backends_that_must_list(&local).is_empty());
+        // A pinned bucket's own block: only its backend.
+        let pinned_own = cfg(
+            "",
+            &format!(
+                "    downloads: {{ backend: hetzner-fsn1, encryption: {} }}\n",
+                aes(KB, "dl")
+            ),
+        );
+        assert_eq!(
+            pinned_own.backends_that_must_list(&plain),
+            set(&["hetzner-fsn1"])
+        );
         // An unpinned bucket's own block: any backend can hold that bucket.
         let own = cfg(
             "",

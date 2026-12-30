@@ -380,7 +380,7 @@ export interface ConversionWithoutJob {
   reused: boolean;
   versioned: boolean;
   /** Why no job was queued, for the advice. */
-  kind: 'pending' | 'active_job' | 'not_atomic' | 'failed' | 'not_encrypting';
+  kind: 'active_job' | 'not_atomic' | 'failed' | 'not_encrypting';
   /** The server's reason. */
   reason: string;
 }

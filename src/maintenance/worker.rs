@@ -536,7 +536,7 @@ impl JobKind for ReencryptJob<'_> {
         // (`storage/encrypting/conversion.rs`): only here.
         crate::storage::encrypting::conversion::as_conversion_job(
             conversion_reads::PROOF,
-            execute_phases(j.config, j.db, j.state, j.holder, j.job),
+            run_pinned(j.config, j.db, j.state, j.holder, j.job),
         )
         .await
     }
@@ -1109,7 +1109,7 @@ async fn checked_place(
     config: &SharedConfig,
     state: &AppState,
     bucket: &str,
-    recorded: Option<&str>,
+    recorded: Option<&super::conversion::RecordedPlace>,
 ) -> Result<crate::config::BucketPlace, Stop> {
     let Some(recorded) = recorded else {
         return Err(Stop::Failed(format!(
@@ -1121,14 +1121,37 @@ async fn checked_place(
     let place = crate::config::BucketPlace::resolve(engine.storage(), &cfg, bucket)
         .await
         .map_err(|e| Stop::FailedTransient(format!("{e}; the run stops and is retried")))?;
-    if place.backend() != recorded {
+    if super::conversion::RecordedPlace::of(&place) != *recorded {
         return Err(Stop::FailedTransient(format!(
-            "bucket '{bucket}' is now on backend '{}', not on backend '{recorded}' where the job \
-             started; the run stops and is retried",
-            place.backend()
+            "bucket '{bucket}' is now bucket '{}' on backend '{}', not bucket '{}' on backend \
+             '{}' where the job started; the run stops and is retried",
+            place.real_bucket(),
+            place.backend(),
+            recorded.real_bucket,
+            recorded.backend,
         )));
     }
     Ok(place)
+}
+
+/// A re-encrypt run whose requests for its bucket go to the place that the
+/// job was queued with ([`crate::storage::routing::pinned_to`]), whatever
+/// the router answers meanwhile; each step still checks that place.
+async fn run_pinned(
+    config: &SharedConfig,
+    db: &Arc<Mutex<JobsDb>>,
+    state: &Arc<AppState>,
+    holder: Holder<'_>,
+    job: &JobRun,
+) -> Result<(), Stop> {
+    let params = super::conversion::ReencryptParams::of(job.params.as_deref());
+    let pin = params
+        .place
+        .as_ref()
+        .map(|p| crate::storage::routing::PlacePin::new(&job.bucket, &p.backend, &p.real_bucket));
+    // Boxed: the scope must not carry the large phases future on the worker's stack.
+    let phases = Box::pin(execute_phases(config, db, state, holder, job));
+    crate::storage::routing::pinned_to(pin, phases).await
 }
 
 /// The three phases, resumable at page granularity. Returns Err(reason)
@@ -1148,7 +1171,7 @@ async fn execute_phases(
     // definition can change while a job waits). ──
     let mut params = super::conversion::ReencryptParams::of(job.params.as_deref());
     let recorded = params.place.clone();
-    let place = checked_place(config, state, bucket, recorded.as_deref()).await?;
+    let place = checked_place(config, state, bucket, recorded.as_ref()).await?;
     // ── Encryption needs atomic writes (N2): a run that encrypts with a
     // proxy key starts only on a backend with a CAS verdict for its
     // current definition, else after a fresh probe that proves them (a
@@ -1217,8 +1240,9 @@ async fn execute_phases(
     let mut visitor = Reencrypt {
         config,
         place: PlaceCheck::Live {
+            config,
             state,
-            recorded: recorded.as_deref(),
+            recorded: recorded.as_ref(),
         },
         bucket,
         desired: None,
@@ -1238,7 +1262,7 @@ async fn execute_phases(
     // ── Phase: references (deltaspace reference.bin blobs) ──
     if phase == "references" {
         holder.check().await?;
-        let place = checked_place(config, state, bucket, recorded.as_deref()).await?;
+        let place = checked_place(config, state, bucket, recorded.as_ref()).await?;
         let (desired, writes_plaintext) = {
             let cfg = config.read().await;
             let desired = resolve_desired(&cfg, &place)
@@ -1329,9 +1353,15 @@ async fn execute_phases(
                  object(s) were not converted: a run that converts every object deletes them"
             ));
         } else {
-            checked_place(config, state, bucket, recorded.as_deref()).await?;
+            checked_place(config, state, bucket, recorded.as_ref()).await?;
+            let place = PlaceCheck::Live {
+                config,
+                state,
+                recorded: recorded.as_ref(),
+            };
             let (deleted, given_up) =
-                purge_plaintext_versions(state, db, holder, job, &Counters::of(&row)).await?;
+                purge_plaintext_versions(state, db, holder, job, &Counters::of(&row), place)
+                    .await?;
             notes.push(format!("{deleted} noncurrent plaintext version(s) deleted"));
             if given_up > 0 {
                 // They are old history, not unconverted objects: the close below still runs.
@@ -1347,7 +1377,7 @@ async fn execute_phases(
     }
 
     // ── Close the conversion: only when nothing failed, by identity. ──
-    checked_place(config, state, bucket, recorded.as_deref()).await?;
+    checked_place(config, state, bucket, recorded.as_ref()).await?;
     let row = current_row(db, job).await;
     // Every adoption of the job, a resumed run's included (the row counts
     // them; the in-memory count is this process's run only).
@@ -1419,6 +1449,7 @@ async fn purge_plaintext_versions(
     holder: Holder<'_>,
     job: &JobRun,
     c: &Counters,
+    place: PlaceCheck<'_>,
 ) -> Result<(u64, u64), Stop> {
     use super::conversion::{PurgeCursor, PURGE_PHASE};
     let engine = state.engine.load().clone();
@@ -1453,6 +1484,7 @@ async fn purge_plaintext_versions(
         scope: format!("purge:{}", super::walk_scope(job)),
         job_id: job.id,
         bucket: &job.bucket,
+        place,
     };
     let name = format!("maintenance: job #{} {PURGE_PHASE}", job.id);
     ObjectWalk {
@@ -1487,6 +1519,8 @@ struct Purge<'a, P, S> {
     scope: String,
     job_id: i64,
     bucket: &'a str,
+    /// Checked before each page: a moved bucket stops the purge first.
+    place: PlaceCheck<'a>,
 }
 
 impl<P, PF, S, SF> WalkStep for Purge<'_, P, S>
@@ -1500,6 +1534,20 @@ where
 {
     type Item = ();
     type Done = ();
+
+    async fn begin_page(&mut self) -> Result<(), Stop> {
+        match self.place {
+            PlaceCheck::Live {
+                config,
+                state,
+                recorded,
+            } => checked_place(config, state, self.bucket, recorded)
+                .await
+                .map(drop),
+            #[cfg(test)]
+            PlaceCheck::Fixed => Ok(()),
+        }
+    }
 
     async fn list(&mut self, token: Option<&str>) -> Result<Page<()>, ListError> {
         let page = (self.page)(token.map(str::to_string))
@@ -1612,8 +1660,9 @@ where
 enum PlaceCheck<'a> {
     /// [`checked_place`] against the backend the job was queued with.
     Live {
+        config: &'a SharedConfig,
         state: &'a AppState,
-        recorded: Option<&'a str>,
+        recorded: Option<&'a super::conversion::RecordedPlace>,
     },
     /// Unit tests of a visit: the config's only backend.
     #[cfg(test)]
@@ -1647,9 +1696,11 @@ impl ObjectVisitor for Reencrypt<'_> {
         // swaps the engine; the job must follow (or abort if the mode
         // became unsupported).
         let place = match self.place {
-            PlaceCheck::Live { state, recorded } => {
-                checked_place(self.config, state, self.bucket, recorded).await?
-            }
+            PlaceCheck::Live {
+                config,
+                state,
+                recorded,
+            } => checked_place(config, state, self.bucket, recorded).await?,
             #[cfg(test)]
             PlaceCheck::Fixed => {
                 crate::config::BucketPlace::fixed(&*self.config.read().await, self.bucket)
@@ -2982,6 +3033,12 @@ mod tests {
         assert!(
             page.contains("checked_place("),
             "each page checks the place"
+        );
+        let purge = &text[text.find("for Purge<'_, P, S>").unwrap()..];
+        let page = crate::source_scan::fn_body(purge, "begin_page");
+        assert!(
+            page.contains("checked_place("),
+            "each purge page checks the place"
         );
     }
 
