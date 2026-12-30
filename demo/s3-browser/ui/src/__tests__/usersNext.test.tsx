@@ -396,16 +396,34 @@ test('rule dialog: Remove after a refetch removes the rule it opened', async () 
   expect(sentRules()).toEqual([{ ...RULE_X, id: 0 }, { ...RULE_A, id: 0 }]);
 });
 
-test('rule dialog: when another admin removed the opened rule, Save refuses and says why', async () => {
+test('R56-1 rule dialog: when another admin removed the opened rule, Save closes the dialog, names the removal and reads the users again', async () => {
   const user = userEvent.setup();
   const store = storedRules([RULE_A, RULE_B]);
   screenOf(<UserDetail name="ci-uploader" navigate={navigate} onSessionExpired={vi.fn()} />);
   await user.click(await screen.findByRole('button', { name: /downloads/ }));
   const dialog = await screen.findByRole('dialog', { name: 'Edit Permission Rule' });
   store.other([RULE_A]);
+  const reads = () => http.callsTo('GET', '/_/api/admin/users').length;
+  const before = reads();
   await user.click(within(dialog).getByRole('checkbox', { name: /^Read/ }));
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
-  expect(await within(dialog).findByText('The rule was removed by another admin, so nothing was saved')).toBeInTheDocument();
+  expect(await screen.findByText('The rule was removed by another admin, so nothing was saved')).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit Permission Rule' })).toBeNull());
+  await waitFor(() => expect(reads()).toBeGreaterThan(before));
+  expect(store.s.row.permissions).toEqual([RULE_A]);
+  expect(http.callsTo('PUT', '/_/api/admin/users/3')).toHaveLength(1);
+});
+
+test('R56-1 rule dialog: when another admin removed the opened rule, Remove Rule names the removal, not a changed user', async () => {
+  const user = userEvent.setup();
+  const store = storedRules([RULE_A, RULE_B]);
+  screenOf(<UserDetail name="ci-uploader" navigate={navigate} onSessionExpired={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: /downloads/ }));
+  const dialog = await screen.findByRole('dialog', { name: 'Edit Permission Rule' });
+  store.other([RULE_A]);
+  await user.click(within(dialog).getByRole('button', { name: 'Remove Rule' }));
+  expect(await screen.findByText('The rule was removed by another admin, so nothing was saved')).toBeInTheDocument();
+  expect(screen.queryByText(/The user changed after you loaded it/)).toBeNull();
   expect(store.s.row.permissions).toEqual([RULE_A]);
 });
 

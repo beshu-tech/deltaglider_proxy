@@ -8,10 +8,11 @@ import type { ReplicationRuleConfig } from '../adminApi';
 import { ReplicationRuleDialog } from '../next/RuleDialogs';
 import { DialogStatus } from '../next/DialogParts';
 import type { RuleContext } from '../next/rulesView';
+import { renderWithQuery } from '../test/render';
 
 const ctx: RuleContext = { on: true, tick: '30s', row: null, now: 0, encrypts: () => null };
 const dialog = (save = vi.fn().mockResolvedValue(undefined), rules: ReplicationRuleConfig[] = []) =>
-  render(<ReplicationRuleDialog edit={null} reread={vi.fn()} rules={rules} ctx={ctx} save={save} onClose={vi.fn()} onSessionExpired={vi.fn()} />);
+  renderWithQuery(<ReplicationRuleDialog edit={null} reread={vi.fn()} rules={rules} ctx={ctx} save={save} onClose={vi.fn()} onSessionExpired={vi.fn()} />);
 
 let scrolled: Element[];
 beforeEach(() => {

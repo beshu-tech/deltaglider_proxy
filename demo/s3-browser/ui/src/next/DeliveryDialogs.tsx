@@ -1,5 +1,4 @@
 import { Fragment, useId, useState } from 'react';
-import { isSessionExpired } from '../errorHandling';
 import { ActionDialog } from '../kit/ActionDialog';
 import { ActionRow, BoxedGroup, CheckRows, EntryRow, RadioRows, TextAreaRow } from '../kit/BoxedList';
 import { IconButton } from '../kit/Button';
@@ -32,7 +31,7 @@ import {
   type TuningField,
   type TuningForm,
 } from './deliveryView';
-import { failureSentence } from './errorText';
+import { useDialogError } from './dialogFailure';
 import { slackPreview } from '../slackView';
 import { SlackGuide, SlackPreviewRows } from './SlackGuide';
 
@@ -42,12 +41,13 @@ function EffectNote({ id, effect }: { id: string; effect: Effect | null }) {
   return effect.warn ? <Callout id={id}>{effect.lines.join('. ')}</Callout> : <Note id={id}>{effect.lines.join('. ')}</Note>;
 }
 
-function useSave(save: () => Promise<void>, onSessionExpired: () => void, fallback: string) {
+function useSave(save: () => Promise<void>, onSessionExpired: () => void, onClose: () => void, fallback: string) {
   const run = useSubmit();
+  const dialogError = useDialogError(onSessionExpired, onClose);
   const [error, setError] = useState<string | null>(null);
   const submit = () => {
     setError(null);
-    return run.submit(save, (e) => (isSessionExpired(e) ? onSessionExpired() : setError(failureSentence(e, fallback))));
+    return run.submit(save, (e) => setError(dialogError(e, fallback)));
   };
   return { busy: run.busy, error, setError, submit };
 }
@@ -91,7 +91,7 @@ export function DestinationDialog({ edit, ctx, save, reread, onClose, onSessionE
   // The effect of what the save writes: the draft merged onto the base.
   const effect = valid ? destinationEffect(held, ticks.merged, ctx) : null;
   const waitsTick = ticks.waits;
-  const s = useSave(() => save(next, ticks.ticks), onSessionExpired, 'The proxy did not save the destination');
+  const s = useSave(() => save(next, ticks.ticks), onSessionExpired, onClose, 'The proxy did not save the destination');
   const set = <K extends keyof DestinationForm>(k: K, field?: DestinationField) => (value: DestinationForm[K]) => {
     setForm((f) => ({ ...f, [k]: value }));
     if (field) touch(field);
@@ -259,7 +259,7 @@ export function TuningDialog({ settings, save, onClose, onSessionExpired }: {
   const errors = tuningErrors(form);
   const valid = Object.keys(errors).length === 0;
   const effect = valid ? tuningEffect(form, settings) : null;
-  const s = useSave(() => save(form), onSessionExpired, 'The proxy did not save the settings');
+  const s = useSave(() => save(form), onSessionExpired, onClose, 'The proxy did not save the settings');
   return (
     <ActionDialog
       title="Delivery Tuning"

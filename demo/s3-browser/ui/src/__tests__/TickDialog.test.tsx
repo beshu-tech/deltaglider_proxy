@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { TickDialog } from '../next/RuleDialogs';
+import { renderWithQuery } from '../test/render';
 
 afterEach(cleanup);
 
@@ -10,7 +11,7 @@ const BASE = { save: vi.fn(), onClose: vi.fn(), onSessionExpired: vi.fn() };
 /** What a value shows in the interval dialog: the message under the field and whether Save can run. */
 async function shown(kind: 'replication' | 'lifecycle', value: string) {
   const user = userEvent.setup();
-  render(<TickDialog kind={kind} value="3h" {...BASE} />);
+  renderWithQuery(<TickDialog kind={kind} value="3h" {...BASE} />);
   const field = screen.getByRole('textbox', { name: 'Interval' });
   await user.clear(field);
   if (value) await user.type(field, value);

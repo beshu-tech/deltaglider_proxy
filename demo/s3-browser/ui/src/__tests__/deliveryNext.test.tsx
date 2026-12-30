@@ -760,3 +760,17 @@ test('R51-1: with no fingerprints, any refusal of Turn On asks a tick for each s
   expect(await within(ask).findByRole('checkbox', { name: 'Turn On with their URL (a secret)' })).toBeInTheDocument();
   expect(within(ask).getByRole('button', { name: 'Turn On' })).toBeDisabled();
 });
+
+test('R56-1 Edit Destination: a destination that the other admin removed closes the dialog, names the removal and reads the section again', async () => {
+  const user = userEvent.setup();
+  view();
+  await user.click(within(await openMenu('ci-hook')).getByRole('menuitem', { name: 'Edit Destination…' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Edit Destination ci-hook' });
+  stored = { body: { event_delivery: { enabled: true, destinations: [BOT] } }, version: 2 };
+  const reads = () => http.callsTo('GET', ADVANCED).length;
+  const before = reads();
+  await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+  expect(await screen.findByText('The destination ci-hook was removed by another admin, so nothing was saved')).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit Destination ci-hook' })).toBeNull());
+  await waitFor(() => expect(reads()).toBeGreaterThan(before));
+});

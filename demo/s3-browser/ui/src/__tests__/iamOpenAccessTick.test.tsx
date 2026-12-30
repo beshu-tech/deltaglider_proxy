@@ -6,6 +6,7 @@ import { FullIamYamlModal } from '../components/FullIamYamlModal';
 import { registerStorageAsker, StorageAskCancelled } from '../confirmBroker';
 import { ConfirmableRefusal } from '../errorHandling';
 import { useDialogFailure } from '../next/dialogFailure';
+import { RowRemoved } from '../next/settingWrite';
 import { json, mockFetch, type RecordedRequest } from '../test/fetchMock';
 import { renderHookWithQuery, renderWithQuery } from '../test/render';
 
@@ -57,4 +58,11 @@ test('a dialog failure of a closed tick dialog keeps the dialog open with no sen
   const cancelled = new StorageAskCancelled(new ConfirmableRefusal('refused', 409, OPENS));
   expect(result.current(cancelled, 'The proxy did not delete the user', close)).toBeNull();
   expect(close).not.toHaveBeenCalled();
+});
+
+test('R56-1 a dialog failure of a removed row closes the dialog and reads the lists again; the sentence is the toast', () => {
+  const { result } = renderHookWithQuery(() => useDialogFailure(() => {}));
+  const close = vi.fn();
+  expect(result.current(new RowRemoved('The rule was removed by another admin, so nothing was saved'), 'The proxy did not save the rule', close)).toBeNull();
+  expect(close).toHaveBeenCalledTimes(1);
 });

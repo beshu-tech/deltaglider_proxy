@@ -19,8 +19,8 @@ interface ListWriteOptions {
   failText: string;
   /** The banner sentence while the edit waits: what changed elsewhere; a function reads it after the refusal's read. */
   conflictText: string | (() => string);
-  /** The toast when the edit no longer applies (its item is gone). */
-  goneText?: string;
+  /** The toast when the edit no longer applies (its item is gone); a function reads the sentence from the read after the refusal (null: the default). */
+  goneText?: string | ((fresh: Versioned<unknown, unknown> | undefined) => string | null);
   /** Refetch what the page shows (after a write and after a conflict). */
   done?: () => Promise<unknown> | void;
   /** A dialog sent it: a failure is thrown for the dialog to show, not a toast (the page is inert behind it). */
@@ -118,7 +118,8 @@ export function usePageWrites(onSessionExpired: () => void, onGone?: () => void,
             await opts.done?.();
           } else if (e instanceof EditGoneError) {
             setConflict(null);
-            latest.current.toast({ title: opts.goneText ?? 'The item changed or was removed in the meantime, so nothing was saved' });
+            const named = typeof opts.goneText === 'function' ? opts.goneText(e.fresh) : null;
+            latest.current.toast(named ? failureToast(named) : { title: (typeof opts.goneText === 'string' ? opts.goneText : null) ?? 'The item changed or was removed in the meantime, so nothing was saved' });
             await opts.done?.();
           } else {
             setConflict(null);

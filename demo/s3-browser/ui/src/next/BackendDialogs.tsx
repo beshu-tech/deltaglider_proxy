@@ -5,6 +5,7 @@ import { createBackend, type BackendInfo, type CreateBackendRequest } from '../a
 import { isSessionExpired } from '../errorHandling';
 import { CONFIG_NAME_HELP, serverConfigNameText } from '../configName';
 import { StorageAskCancelled } from '../confirmBroker';
+import { useDialogError } from './dialogFailure';
 import { failureText } from './errorText';
 import { qk } from '../queries/keys';
 import { ABSOLUTE_PATH_ERROR, isAbsolutePath } from '../utils';
@@ -84,6 +85,7 @@ export function EditConnectionDialog({ edit, save, reread, onCancel, onSessionEx
   const { form: conn, setForm: setConn, draft, ticks } = useRowForm(edit, CONNECTION_FORM);
   const { touch, shown } = useTouched<ConnField>();
   const run = useSubmit();
+  const dialogError = useDialogError(onSessionExpired, onCancel);
   const busy = run.busy;
   const [error, setError] = useState<string | null>(null);
   const storedKeyId = String((edit.base ?? edit.origin).row.access_key_id ?? '');
@@ -95,7 +97,7 @@ export function EditConnectionDialog({ edit, save, reread, onCancel, onSessionEx
     setError(null);
     await run.submit(
       () => save(draft, ticks.ticks),
-      (e) => (isSessionExpired(e) ? onSessionExpired() : setError(failureText(e, 'The proxy did not save the connection'))),
+      (e) => setError(dialogError(e, 'The proxy did not save the connection')),
     );
   };
 

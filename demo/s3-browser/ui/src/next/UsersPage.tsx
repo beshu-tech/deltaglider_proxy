@@ -22,7 +22,7 @@ import { qk } from '../queries/keys';
 import { changeMembers, holdRow, laneFor, permissionsRead, permissionsTarget, removeRow, saveUser, switchRow, switchUsers } from '../queries/rowWrites';
 import { useDeleteCascade } from '../queries/cascade';
 import { cascadeToast } from './deleteCascade';
-import { bySlot, openRow, readRowAgain, saveRow, type EditBase, type RowWrite } from './settingWrite';
+import { bySlot, openRow, readRowAgain, removedSentence, saveRow, type EditBase, type RowWrite } from './settingWrite';
 import { useCloneUser, useCreateUser, useInvalidateIamLists, useUsers } from '../queries/users';
 import { HeldDialog } from './HeldDialog';
 import type { Laned, RowRead } from './heldRow';
@@ -575,6 +575,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   const [hiddenGroups, setHiddenGroups] = useState<Set<number>>(() => new Set());
   const ruleDialog = useRowDialog<NonNullable<RuleEdit>>();
   const ruleEdit = ruleDialog.state;
+  const editedRule = ruleEdit?.edit ?? null;
   const [adding, setAdding] = useState(false);
   const [rotating, setRotating] = useState<'confirm' | CreatedKeys | null>(null);
   const deleting = useHeldRow<IamUser>(laneFor(qc, 'user'));
@@ -654,11 +655,18 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   };
 
   // The Retry sends the user held at the first press: it follows the writes of the page after it.
-  const removeRule = async (held: IamPermission, from: Laned<IamUser> = holdRow(qc, 'user', user)) => {
+  const removeRule = async (held: IamPermission, from: Laned<IamUser> = holdRow(qc, 'user', user), dialogEdit?: EditBase<IamPermission, RowRead | null>) => {
     ruleDialog.close();
+    // The rule that the dialog opened on is gone from the stored rules: the toast names the removal, and the rules are read again.
+    const removedBy = async () => {
+      const text = dialogEdit ? removedSentence(dialogEdit, await ruleWrite.target.load().catch(() => undefined), ruleWrite.noun) : null;
+      if (text) toast(failureToast(text));
+      if (text) void refresh();
+      return text !== null;
+    };
     const index = ruleIndex(from.row.permissions, held);
     if (index === -1) {
-      toast({ title: 'The rule changed or was removed since the dialog opened, so nothing was removed' });
+      if (!(await removedBy())) toast({ title: 'The rule changed or was removed since the dialog opened, so nothing was removed' });
       return;
     }
     const before = normalizeRules(from.row.permissions);
@@ -667,6 +675,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
       await saveRules(after, from);
       toast({ title: 'Permission rule removed', action: { label: 'Undo', undo: true, onAction: () => void restoreRules(before, after) } });
     } catch (e) {
+      if (isStaleVersion(e) && (await removedBy())) return;
       failed(e, 'The proxy did not remove the rule', () => void removeRule(held, from));
     }
   };
@@ -827,7 +836,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
           edit={ruleEdit.edit}
           onCancel={ruleDialog.close}
           onSessionExpired={onSessionExpired}
-          onRemove={ruleEdit.edit ? () => void removeRule((ruleEdit.edit as EditBase<IamPermission, RowRead | null>).origin.row) : undefined}
+          onRemove={editedRule ? () => void removeRule(editedRule.origin.row, undefined, editedRule) : undefined}
           save={async (rule, ticks) => {
             const ed = ruleEdit.edit;
             const claim = ruleDialog.claim();

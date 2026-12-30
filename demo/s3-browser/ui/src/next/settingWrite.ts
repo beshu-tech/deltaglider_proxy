@@ -499,6 +499,16 @@ const nameOf = (row: object) => {
   return typeof name === 'string' ? ` ${name}` : '';
 };
 
+/** THE sentence of a row that another admin removed. */
+const removedText = (noun: string, name: string) => `The ${noun}${name} was removed by another admin, so nothing was saved`;
+
+/** The sentence when a read has no row of the dialog's (another admin removed it); null while the row is there or the read failed. */
+export function removedSentence<R extends object, K>(edit: EditBase<R, K>, fresh: Versioned<unknown, unknown> | undefined, noun: string): string | null {
+  if (!fresh || !Array.isArray(fresh.value)) return null;
+  const base = RowBase.of(fresh as Versioned<R[], K>, edit.origin.locate, undefined, edit.base ?? edit.origin);
+  return base === null ? removedText(noun, nameOf(edit.origin.row)) : null;
+}
+
 /** THE rebase of a row dialog: a read that moved (row, list or version) is the next base, the draft stays; no read: no base. */
 // `changed`: the sentence when no field of the row moved. A removed row keeps the base. Null: nothing moved.
 export async function rebaseOnto<R extends object, K>(
@@ -514,7 +524,7 @@ export async function rebaseOnto<R extends object, K>(
     return { edit: { ...edit, base: null }, text: `Nothing was saved, and the current ${noun} did not load. Your changes are kept: select Read Again` };
   }
   const base = RowBase.of(fresh as Versioned<R[], K>, edit.origin.locate, opts.printsOf, edit.base ?? edit.origin);
-  if (base === null) return { edit, text: `The ${noun}${name} was removed by another admin, so nothing was saved`, removed: true };
+  if (base === null) return { edit, text: removedText(noun, name), removed: true };
   if (edit.base && base.sameAs(edit.base)) return null;
   // The same stored row in a newer read: the dialog takes it, so its next save walks from the newer mark.
   if (edit.base && base.sameStored(edit.base)) return { edit: { ...edit, base }, text: null };
@@ -630,7 +640,7 @@ async function staleListRow<R extends object, K>(how: HeldListWrite<R, K>, base:
   const name = nameOf(base.row);
   if (!fresh || !Array.isArray(fresh.value)) throw new Error(`${how.changed}, and the current ${how.noun} did not load. Press again to read it`);
   const next = RowBase.of(fresh as Versioned<R[], K>, base.locate, how.printsOf, base);
-  if (!next) throw new RowStale(`The ${how.noun}${name} was removed by another admin, so nothing was saved`, null);
+  if (!next) throw new RowStale(removedText(how.noun, name), null);
   const changed = await changesOf(how, base, next);
   const again = `The dialog shows the stored ${how.noun} now: press again to apply your change`;
   const line = changed.length > 0 ? `Another admin changed the ${how.noun}${name} (${changed.map((c) => c.label).join(', ')}) after this dialog opened, so nothing was saved. ${again}` : `${how.changed}. ${again}`;

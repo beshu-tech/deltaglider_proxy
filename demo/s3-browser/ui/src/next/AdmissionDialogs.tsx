@@ -1,7 +1,6 @@
 import { useId, useState } from 'react';
 import { useSubmit } from './rowDialog';
 import type { AdmissionBlock } from '../adminApi';
-import { isSessionExpired } from '../errorHandling';
 import { ActionDialog } from '../kit/ActionDialog';
 import { BoxedGroup, CheckRows, EntryRow, RadioRows, TextAreaRow } from '../kit/BoxedList';
 import { StatusText } from '../kit/Status';
@@ -11,7 +10,7 @@ import { ADMISSION_FORM, ruleChange, ruleErrors, type ActionKind, type RuleField
 import { Callout, DialogStatus, MergeParts } from './DialogParts';
 import { useRowForm } from './rowTicks';
 import type { EditBase, Tick } from './settingWrite';
-import { failureSentence } from './errorText';
+import { useDialogError } from './dialogFailure';
 
 const ACTIONS: Array<{ value: ActionKind; label: string; subtitle: string }> = [
   { value: 'deny', label: 'Deny', subtitle: 'A 403 Access Denied answer' },
@@ -40,6 +39,7 @@ export function RuleDialog({ edit, list, setting, save, reread, onClose, onSessi
   const { form, setForm, draft: block, ticks } = useRowForm(edit, ADMISSION_FORM);
   const { touch, shown } = useTouched<RuleField>();
   const run = useSubmit();
+  const dialogError = useDialogError(onSessionExpired, onClose);
   const busy = run.busy;
   const [error, setError] = useState<string | null>(null);
   // An edit is judged on its latest base: the rule stored now and the list around it.
@@ -59,7 +59,7 @@ export function RuleDialog({ edit, list, setting, save, reread, onClose, onSessi
     setError(null);
     await run.submit(
       () => save(block, effect?.key ?? '', ticks.ticks),
-      (e) => (isSessionExpired(e) ? onSessionExpired() : setError(failureSentence(e, 'The proxy did not save the rule'))),
+      (e) => setError(dialogError(e, 'The proxy did not save the rule')),
     );
   };
   const nameError = shown('name', errors.name);

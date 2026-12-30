@@ -18,9 +18,9 @@ import { ruleFilterOf } from './rulesView';
 import { useToast } from '../kit/toastContext';
 import { ADMISSION_ROW_MERGE, deleteEffect, moved, moveEffect, publicRules, RULES_SCOPE_NOTE, ruleChange, ruleRow, withoutRule, withRule, type Effect, type Setting } from './admissionView';
 import { RuleDialog } from './AdmissionDialogs';
-import { failureSentence, failureToast } from './errorText';
+import { failureSentence } from './errorText';
 import { leafCaption, settingsHref } from './settingsNav';
-import { byName, openRow, readRowAgain, RowRemoved, saveRow, sectionListTarget, type EditBase, type RowWrite } from './settingWrite';
+import { byName, openRow, readRowAgain, saveRow, sectionListTarget, type EditBase, type RowWrite } from './settingWrite';
 import { usePageWrites } from './useSettingWrite';
 import { WriteBanner } from './WriteBanner';
 
@@ -251,16 +251,7 @@ export function AdmissionView({ search, navigate, onSessionExpired }: { search: 
             // One write at a time, with the version of the dialog's base (never the page's).
             const run = queue.current.then(() => saveRow(ruleWrite(key), ed, block, ticks, (next) => claim.set({ edit: next })));
             queue.current = run.catch(() => undefined);
-            try {
-              await run;
-            } catch (e) {
-              if (!(e instanceof RowRemoved)) throw e;
-              // The rule is gone: the dialog closes with the sentence, and the rules are read again.
-              claim.close();
-              toast(failureToast(e.message));
-              void done();
-              return;
-            }
+            await run;
             claim.close();
             toast({ title: `Rule ${block.name} saved` });
             void done();

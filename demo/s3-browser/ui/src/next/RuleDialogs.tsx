@@ -17,6 +17,7 @@ import type { SectionRead } from '../adminApi';
 import { useSubmit } from './rowDialog';
 import { useRowForm } from './rowTicks';
 import type { EditBase, Tick } from './settingWrite';
+import { useDialogError } from './dialogFailure';
 import { failureText, sentenceText, failureSentence } from './errorText';
 import { mayRetry } from './retryOffer';
 import { endedText, endedTone } from './ruleRun';
@@ -74,12 +75,13 @@ interface RuleDialogProps<R extends { name: string }> {
   onSessionExpired: () => void;
 }
 
-function useSave(save: () => Promise<void>, onSessionExpired: () => void) {
+function useSave(save: () => Promise<void>, onSessionExpired: () => void, onClose: () => void) {
   const run = useSubmit();
+  const dialogError = useDialogError(onSessionExpired, onClose);
   const [error, setError] = useState<string | null>(null);
   const submit = () => {
     setError(null);
-    return run.submit(save, (e) => (isSessionExpired(e) ? onSessionExpired() : setError(failureSentence(e, 'The proxy did not save the rule'))));
+    return run.submit(save, (e) => setError(dialogError(e, 'The proxy did not save the rule')));
   };
   return { busy: run.busy, error, setError, submit };
 }
@@ -99,7 +101,7 @@ export function ReplicationRuleDialog({ edit, start, rules, ctx, save, reread, o
   const valid = Object.keys(errors).length === 0;
   // The effect of what the save writes: the draft merged onto the base.
   const effect = valid ? replicationEffect(held, ticks.merged, ctx) : null;
-  const s = useSave(() => save(rule, ticks.ticks), onSessionExpired);
+  const s = useSave(() => save(rule, ticks.ticks), onSessionExpired, onClose);
   const set = <K extends keyof ReplicationForm>(k: K, field?: ReplicationField) => (value: ReplicationForm[K]) => {
     setForm((f) => ({ ...f, [k]: value }));
     if (field) touch(field);
@@ -162,7 +164,7 @@ export function LifecycleRuleDialog({ edit, start, rules, ctx, save, reread, onC
   const valid = Object.keys(errors).length === 0;
   // The effect of what the save writes: the draft merged onto the base.
   const effect = valid ? lifecycleEffect(held, ticks.merged, ctx) : null;
-  const s = useSave(() => save(rule, ticks.ticks), onSessionExpired);
+  const s = useSave(() => save(rule, ticks.ticks), onSessionExpired, onClose);
   const set = <K extends keyof LifecycleForm>(k: K, field?: LifecycleField) => (value: LifecycleForm[K]) => {
     setForm((f) => ({ ...f, [k]: value }));
     if (field) touch(field);
@@ -237,7 +239,7 @@ export function TickDialog({ kind, value, save, onClose, onSessionExpired }: { k
   const { touch, shown } = useTouched<'tick'>();
   const t = text.trim();
   const error = durationError(t, { limit: kind === 'replication' ? LIMITS.replicationTick : LIMITS.lifecycleTick }) ?? undefined;
-  const s = useSave(() => save(t), onSessionExpired);
+  const s = useSave(() => save(t), onSessionExpired, onClose);
   return (
     <ActionDialog
       title={TICK_TEXT[kind].title}

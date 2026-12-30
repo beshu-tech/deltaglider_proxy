@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
 import { ConfigConflictError } from '../adminApi';
-import { answerNotes, byName, EditGoneError, editWrite, judgeEdit, mergeEdit, ListChangedError, openEdit, rebaseEdit, rebaseOnto, RowBase, tickBase, warningSentence, writeList, type ListTarget } from '../next/settingWrite';
+import { answerNotes, byName, EditGoneError, editWrite, judgeEdit, mergeEdit, ListChangedError, openEdit, rebaseEdit, rebaseOnto, removedSentence, RowBase, tickBase, warningSentence, writeList, type ListTarget } from '../next/settingWrite';
 
 const same = (a: string[], b: string[]) => a.join() === b.join();
 
@@ -191,6 +191,13 @@ describe('mergeEdit and rebaseOnto: the base of a dialog after a refused save', 
     expect(await rebaseOnto(e, { value: [origin], version: 'v1' }, draft, 'destination', CHANGED)).toBeNull();
     expect(await rebaseOnto(e, { value: [], version: 'v2' }, draft, 'destination', CHANGED)).toEqual({ edit: e, text: 'The destination d2 was removed by another admin, so nothing was saved', removed: true });
     expect(await rebaseEdit(e, new Error('x'), draft, 'destination', CHANGED)).toBeNull();
+  });
+
+  test('removedSentence names a row that a read lacks, and nothing for a read with the row or no read', () => {
+    const e = opened();
+    expect(removedSentence(e, { value: [], version: 'v2' }, 'destination')).toBe('The destination d2 was removed by another admin, so nothing was saved');
+    expect(removedSentence(e, { value: [origin], version: 'v2' }, 'destination')).toBeNull();
+    expect(removedSentence(e, undefined, 'destination')).toBeNull();
   });
 
   test('no fresh read: no base, and Save waits until a read succeeds', async () => {

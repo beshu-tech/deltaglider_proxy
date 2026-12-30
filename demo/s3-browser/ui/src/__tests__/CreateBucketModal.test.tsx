@@ -191,6 +191,29 @@ describe('encryption of a new bucket', () => {
     expect(await screen.findByText(/Keep the settings this name already has \(Encrypted · bucket key ghost-2026-10\)/)).toBeInTheDocument();
   });
 
+  test('R56-2 a backend that another admin removed: the backends are read again, the pick is cleared, and a second Create sends nothing', async () => {
+    const { ApiError } = await import('../errorHandling');
+    vi.mocked(createBucket).mockRejectedValue(new ApiError('Backend local-disk not found', 404, 'not_found', undefined, undefined, 'backend'));
+    const user = userEvent.setup();
+    renderWithQuery(<CreateBucketModal open canAdmin onClose={() => {}} onCreated={() => {}} />);
+    await user.type(await screen.findByLabelText('Bucket name'), 'db-archive');
+    await user.click(screen.getByRole('combobox', { name: 'Backend' }));
+    await user.click(await screen.findByRole('option', { name: /local-disk/ }));
+    const reads = () => http.callsTo('GET', '/_/api/admin/backends').length;
+    const before = reads();
+    http.on('GET', '/_/api/admin/backends', json({
+      default_backend: 'hetzner-fsn1',
+      backends: [backend('hetzner-fsn1', { mode: 'none', has_key: false, shim_active: false }), backend('spare', { mode: 'none', has_key: false, shim_active: false })],
+    }));
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    expect(await screen.findByText('The bucket was not created. This backend no longer exists.')).toBeInTheDocument();
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    expect(await screen.findByText('Choose backend')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    expect(await screen.findByText('Choose a backend.')).toBeInTheDocument();
+    expect(createBucket).toHaveBeenCalledTimes(1);
+  });
+
   test('a refused create shows the reason; a second Enter sends nothing more', async () => {
     let finish: (e: Error) => void = () => {};
     vi.mocked(createBucket).mockImplementation(() => new Promise((_, reject) => { finish = reject; }));

@@ -46,7 +46,7 @@ import {
 import { FilterField } from './ListParts';
 import { filterItems } from '../masterDetailFilter';
 import { IamReadOnlyBanner, IamSourceNote } from './IamReadOnlyBanner';
-import { byId, bySlot, openRow, readRowAgain, saveRow, type EditBase, type FieldWords, type RowWrite } from './settingWrite';
+import { byId, bySlot, openRow, readRowAgain, removedSentence, saveRow, type EditBase, type FieldWords, type RowWrite } from './settingWrite';
 import { leafCaption, settingsHref } from './settingsNav';
 import { PermissionRuleDialog } from './UserDialogs';
 import { useRowDialog } from './rowDialog';
@@ -352,6 +352,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   }, 'group');
   const ruleDialog = useRowDialog<NonNullable<RuleEdit>>();
   const ruleEdit = ruleDialog.state;
+  const editedRule = ruleEdit?.edit ?? null;
   const [adding, setAdding] = useState(false);
   const renameDialog = useRowDialog<{ edit: EditBase<IamGroup, RowRead | null> }>();
   const renaming = renameDialog.state;
@@ -451,7 +452,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   };
   const conflictText = rulesRefused('This change is not saved', `This change is not saved: the permission rules of ${group.name} changed in another tab or by another admin`);
 
-  const removeRule = async (held: RuleRow) => {
+  const removeRule = async (held: RuleRow, dialogEdit: EditBase<RuleRow, RowRead | null>) => {
     ruleDialog.close();
     const index = ruleIndex(group.permissions, held);
     if (index === -1) {
@@ -459,7 +460,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
       return;
     }
     const after = withoutRule(group.permissions, index);
-    const ok = await page.list(target, seen, (cur) => (ruleIndex(cur, held) === -1 ? null : withoutRule(cur, ruleIndex(cur, held))), { failText: 'The proxy did not remove the rule', conflictText, done });
+    const ok = await page.list(target, seen, (cur) => (ruleIndex(cur, held) === -1 ? null : withoutRule(cur, ruleIndex(cur, held))), { failText: 'The proxy did not remove the rule', conflictText, goneText: (fresh) => removedSentence(dialogEdit, fresh, ruleWrite.noun), done });
     if (!ok) return;
     toast({
       title: 'Permission rule removed',
@@ -605,7 +606,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
           onCancel={ruleDialog.close}
           onSessionExpired={onSessionExpired}
           merge={{ describe }}
-          onRemove={ruleEdit.edit ? () => void removeRule((ruleEdit.edit as EditBase<RuleRow, RowRead | null>).origin.row) : undefined}
+          onRemove={editedRule ? () => void removeRule(editedRule.origin.row, editedRule) : undefined}
           save={async (rule, ticks) => {
             const ed = ruleEdit.edit;
             const claim = ruleDialog.claim();

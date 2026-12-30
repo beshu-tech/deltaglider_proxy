@@ -32,7 +32,7 @@
  * already exists is an error under the name, never a "created" toast.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Input, Radio, Select, Typography } from 'antd';
 import { message } from '../toast';
 import { GuardedModal } from './GuardedModal';
@@ -44,6 +44,7 @@ import { qk } from '../queries/keys';
 import { ApiError } from '../errorHandling';
 import { StorageAskCancelled } from '../confirmBroker';
 import { plainError, type PlainError } from '../adminApi';
+import { goneText, isGoneEntity } from '../adminFailure';
 import PlainErrorAlert from './PlainErrorAlert';
 import { v } from '../validation';
 import FormField from './FormField';
@@ -91,6 +92,7 @@ export default function CreateBucketModal({
   // The name the server (or the bucket list) said exists.
   const [takenName, setTakenName] = useState<string | null>(null);
   const { navigate } = useNavigation();
+  const qc = useQueryClient();
 
   // Focus the name field shortly after opening.
   useEffect(() => {
@@ -235,6 +237,11 @@ export default function CreateBucketModal({
       ) {
         setTakenName(trimmed);
         inputRef.current?.focus();
+      } else if (isGoneEntity(e, 'backend')) {
+        // The chosen backend was removed elsewhere: the list is read again and the pick is cleared.
+        setSelectedBackend(undefined);
+        void qc.invalidateQueries({ queryKey: qk.backends.list() });
+        setCreateError({ text: `The bucket was not created. ${goneText('backend')}` });
       } else {
         const why = plainError(e, 'The proxy did not create the bucket.');
         setCreateError({ text: `The bucket was not created. ${why.text}`, details: why.details });

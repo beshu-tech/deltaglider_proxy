@@ -11,6 +11,7 @@ import { unknownBucketWarnings } from '../components/permissionWarnings';
 import { isSessionExpired } from '../errorHandling';
 import { useLeaveGuard } from '../leaveGuard';
 import { firstUserSwitchText } from '../firstUser';
+import { useDialogError } from './dialogFailure';
 import { failureSentence } from './errorText';
 import { useBucketNames } from '../queries/backends';
 import { IAM_NAME_HELP } from '../userName';
@@ -400,6 +401,7 @@ export function PermissionRuleDialog({ subject, edit, merge, save, reread, onCan
       setForm((f) => ({ ...f, [k]: typeof v === 'function' ? (v as (prev: PermissionForm[K]) => PermissionForm[K])(f[k]) : v }));
   const [setEffect, setResources, setActions, setConditions, setIpText, setPrefixes] = [field('effect'), field('resources'), field('actions'), field('conditions'), field('ipText'), field('prefixes')];
   const run = useSubmit();
+  const dialogError = useDialogError(onSessionExpired, onCancel);
   const busy = run.busy;
   const [error, setError] = useState<string | null>(null);
 
@@ -426,7 +428,7 @@ export function PermissionRuleDialog({ subject, edit, merge, save, reread, onCan
     setError(null);
     await run.submit(
       () => save(rule, ticks.ticks),
-      (e) => (isSessionExpired(e) ? onSessionExpired() : setError(failureSentence(e, 'The proxy did not save the rule'))),
+      (e) => setError(dialogError(e, 'The proxy did not save the rule')),
     );
   };
 
