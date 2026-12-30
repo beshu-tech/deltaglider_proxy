@@ -10,8 +10,8 @@ import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
 import { withParams } from '../nextUi';
 import { useIamMode } from '../queries/config';
 import { useCloneGroup, useGroups } from '../queries/groups';
-import { useCascade } from '../queries/cascade';
-import { cascadeSentences, cascadeToast } from './deleteCascade';
+import { useDeleteCascade } from '../queries/cascade';
+import { cascadeToast } from './deleteCascade';
 import { qk } from '../queries/keys';
 import { holdRow, iamRowRead, iamRowTarget, laneFor, membersMoved, permissionsRead, permissionsTarget, ruleOf, changeMembers, describeGroup, removeRow } from '../queries/rowWrites';
 import { HeldDialog } from './HeldDialog';
@@ -84,11 +84,11 @@ function LoadFailed({ error, onRetry, level }: { error: unknown; onRetry: () => 
 function DeleteGroupDialog({ held, onSessionExpired, after }: { held: HeldRow<IamGroup, unknown, void, Mark>; onSessionExpired: () => void; after: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
-  const cascade = useCascade('group', held.state !== null);
+  const goes = useDeleteCascade('group', held.state?.held.row.id ?? null);
   const remove = async (h: Laned<IamGroup>) => {
     let went: string;
     try {
-      const cascade = await removeRow(qc, 'group', h);
+      const cascade = await goes.send((confirmed) => removeRow(qc, 'group', h, confirmed));
       went = cascade ? cascadeToast('group', cascade) : '';
     } finally {
       void refetchIam(qc);
@@ -96,10 +96,7 @@ function DeleteGroupDialog({ held, onSessionExpired, after }: { held: HeldRow<Ia
     after();
     toast({ title: `Group ${h.row.name} deleted${went}` });
   };
-  const body = (group: IamGroup) => {
-    const goes = cascade.of(group.id);
-    return goes ? deleteGroupText(group, cascadeSentences('group', goes, cascade.providers)) : 'The page is reading the sign-in mapping rules of this group';
-  };
+  const body = (group: IamGroup) => (goes.lines ? deleteGroupText(group, goes.lines) : 'The page is reading the sign-in mapping rules of this group');
   const fail = (e: unknown): string | null => {
     // Deleted elsewhere: the sentence, the dialog or page closes, the row goes.
     if (isGone(e)) {

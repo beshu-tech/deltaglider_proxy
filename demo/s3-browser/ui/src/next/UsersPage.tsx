@@ -20,8 +20,8 @@ import { isSignedInUser, OWN_USER_REASON } from '../signedInUser';
 import { useGroups } from '../queries/groups';
 import { qk } from '../queries/keys';
 import { changeMembers, holdRow, laneFor, permissionsRead, permissionsTarget, removeRow, saveUser, switchRow, switchUsers } from '../queries/rowWrites';
-import { useCascade } from '../queries/cascade';
-import { cascadeSentences, cascadeToast } from './deleteCascade';
+import { useDeleteCascade } from '../queries/cascade';
+import { cascadeToast } from './deleteCascade';
 import { bySlot, openRow, readRowAgain, saveRow, type EditBase, type RowWrite } from './settingWrite';
 import { useCloneUser, useCreateUser, useInvalidateIamLists, useUsers } from '../queries/users';
 import { HeldDialog } from './HeldDialog';
@@ -160,7 +160,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
   const qc = useQueryClient();
   // Delete and Duplicate send the user the dialog holds; a refusal holds the stored user.
   const deleting = useHeldRow<IamUser>(laneFor(qc, 'user'));
-  const deleteUserWords = useDeleteUserWords(deleting.state !== null);
+  const userGoes = useDeleteUserWords(deleting.state?.held.row.id ?? null);
   const duplicating = useHeldRow<IamUser>(laneFor(qc, 'user'));
   // The keys of a copy: shown one time, in the dialog that follows the name.
   const [duplicated, setDuplicated] = useState<CreatedKeys | null>(null);
@@ -203,7 +203,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
   };
 
   const remove = async (h: Laned<IamUser>) => {
-    const cascade = await removeRow(qc, 'user', h);
+    const cascade = await userGoes.send((confirmed) => removeRow(qc, 'user', h, confirmed));
     await invalidate();
     toast({ title: `User ${h.row.name} deleted${cascade ? cascadeToast('user', cascade) : ''}` });
   };
@@ -411,7 +411,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
           }}
         />
       )}
-      <HeldDialog held={deleting} spec={deleteUserWords} onAction={remove} options={{ gone, fail: (e) => failedText(e, 'The proxy did not delete the user', deleting.close) }} />
+      <HeldDialog held={deleting} spec={userGoes.words} onAction={remove} options={{ gone, fail: (e) => failedText(e, 'The proxy did not delete the user', deleting.close) }} />
     </>
   );
 }
@@ -419,11 +419,10 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
 const NO_SELECTION: ReadonlySet<number> = new Set();
 
 /** The words of Delete User, from the user the dialog holds: its groups and sign-in links go with it (what the delete sends). */
-function useDeleteUserWords(open: boolean) {
-  const cascade = useCascade('user', open);
-  return (u: IamUser) => {
-    const goes = cascade.of(u.id);
-    const lines = goes ? cascadeSentences('user', goes, cascade.providers) : ['The page is reading the groups and sign-in links of this user'];
+function useDeleteUserWords(id: number | null) {
+  const goes = useDeleteCascade('user', id);
+  const words = (u: IamUser) => {
+    const lines = goes.lines ?? ['The page is reading the groups and sign-in links of this user'];
     return {
       title: `Delete User ${u.name}?`,
       verb: 'Delete User',
@@ -433,6 +432,7 @@ function useDeleteUserWords(open: boolean) {
       body: <p>{['Its access keys stop working at once', ...lines, 'This cannot be undone'].join('. ')}</p>,
     };
   };
+  return { words, send: goes.send };
 }
 
 /** The users the list shows for `search`, in its order: Select All selects these. */
@@ -578,7 +578,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   const [adding, setAdding] = useState(false);
   const [rotating, setRotating] = useState<'confirm' | CreatedKeys | null>(null);
   const deleting = useHeldRow<IamUser>(laneFor(qc, 'user'));
-  const deleteUserWords = useDeleteUserWords(deleting.state !== null);
+  const userGoes = useDeleteUserWords(deleting.state?.held.row.id ?? null);
   const signedInKey = useSignedInKey();
   const groupNote = useId();
   const page = usePageWrites(onSessionExpired, () => {
@@ -724,7 +724,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   };
 
   const remove = async (h: Laned<IamUser>) => {
-    const cascade = await removeRow(qc, 'user', h);
+    const cascade = await userGoes.send((confirmed) => removeRow(qc, 'user', h, confirmed));
     await invalidate();
     // Back must not land on the page of a deleted user.
     navigate(LIST_HREF, { replace: true });
@@ -870,7 +870,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
       )}
       <HeldDialog
         held={deleting}
-        spec={deleteUserWords}
+        spec={userGoes.words}
         onAction={remove}
         options={{ gone: (message) => (invalidate(), leave(), toast(failureToast(message))), fail: (e) => failedText(e, 'The proxy did not delete the user', () => (deleting.close(), leave())) }}
       />

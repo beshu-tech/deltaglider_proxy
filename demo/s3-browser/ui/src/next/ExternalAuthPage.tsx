@@ -16,8 +16,9 @@ import { oauthCallbackUrl } from '../oauthCallback';
 import { useAuthProviders } from '../queries/authProviders';
 import { useAdminConfig, useIamMode } from '../queries/config';
 import { useExternalIdentities } from '../queries/externalIdentities';
-import { addMappingRule, holdRow, iamRowRead, iamRowTarget, laneFor, removeRow, switchRow } from '../queries/rowWrites';
-import { cascadeOf, cascadeSentences, cascadeToast, NOTHING_GOES } from './deleteCascade';
+import { addMappingRule, holdRow, iamRowRead, iamRowTarget, laneFor, removeRow, switchRow, TAKES_NOTHING } from '../queries/rowWrites';
+import { useDeleteCascade } from '../queries/cascade';
+import { cascadeToast } from './deleteCascade';
 import { HeldDialog } from './HeldDialog';
 import type { Laned, RowRead } from './heldRow';
 import { useHeldRow } from './useHeldRow';
@@ -94,6 +95,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
   // Disable and Delete send the row the dialog holds; a refusal holds the stored row.
   const providerAsk = useHeldRow<AuthProvider, unknown, ProviderAction>(laneFor(qc, 'provider'));
   const ruleAsk = useHeldRow<MappingRule>(laneFor(qc, 'rule'));
+  const providerGoes = useDeleteCascade('provider', providerAsk.state?.action === 'delete' ? providerAsk.state.held.row.id : null);
   const [signInQ, setSignInQ] = useState('');
   const [email, setEmail] = useState('');
   const [preview, setPreview] = useState<string | null>(null);
@@ -186,7 +188,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
     try {
       if (action === 'disable') await switchRow(qc, 'provider', h, { enabled: false });
       else {
-        const cascade = await removeRow(qc, 'provider', h);
+        const cascade = await providerGoes.send((confirmed) => removeRow(qc, 'provider', h, confirmed));
         went = cascade ? cascadeToast('provider', cascade) : '';
       }
     } finally {
@@ -196,7 +198,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
   };
   const pressRule = async (h: Laned<MappingRule>) => {
     try {
-      await removeRow(qc, 'rule', h);
+      await removeRow(qc, 'rule', h, TAKES_NOTHING);
     } finally {
       await refetch();
     }
@@ -402,7 +404,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
           busy: 'Saving…',
           destructive: true,
           target: { kind: 'Provider', name: providerLabel(p) },
-          body: <p>{action === 'disable' ? disableProviderText(p, all) : deleteProviderText(p, all, cascadeSentences('provider', cascadeOf('provider', p.id, { rules: ruleList, identities: people }) ?? NOTHING_GOES, all))}</p>,
+          body: <p>{action === 'disable' ? disableProviderText(p, all) : deleteProviderText(p, all, providerGoes.lines ?? ['The page is reading the mapping rules and sign-in links of this provider'])}</p>,
         })}
         onAction={pressProvider}
         options={{ gone, fail: pressFailed(providerAsk.close) }}

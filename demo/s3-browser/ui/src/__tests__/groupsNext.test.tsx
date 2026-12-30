@@ -7,6 +7,7 @@ import { ToastProvider } from '../kit/Toast';
 import { GroupDetail, GroupsList } from '../next/GroupsPage';
 import { gone, json, mockFetch, mockSignInLists } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
+import { qk } from '../queries/keys';
 
 const READ_ALL = { id: 5, effect: 'Allow', actions: ['read'], resources: ['*'] };
 const ENG = { id: 1, name: 'engineering', description: 'Build and release', permissions: [READ_ALL], member_ids: [3], created_at: '2026-12-01 10:00:00', version: 'g1' };
@@ -98,6 +99,32 @@ test('Delete Group from the row menu asks first, with what the members lose', as
   await user.click(within(ask).getByRole('button', { name: 'Delete Group' }));
   expect(await screen.findByText('Group engineering deleted')).toBeInTheDocument();
   expect(http.callsTo('DELETE', '/_/api/admin/groups/1')).toHaveLength(1);
+});
+
+test('Delete Group: a refetch while the dialog is open does not change the rules it names; the press sends those, and the refusal names the new rule', async () => {
+  const user = userEvent.setup();
+  const rule = { id: 12, provider_id: null, priority: 0, match_type: 'email_exact', match_field: 'email', match_value: 'mallory@example.com', group_id: 1, created_at: '', version: 'r12' };
+  let rules: unknown[] = [];
+  http.on('GET', '/_/api/admin/ext-auth/mappings', () => json(rules));
+  http.on('DELETE', '/_/api/admin/groups/1', (req) => () => (JSON.stringify(req.body) === JSON.stringify({ mapping_rules: rules.length > 0 ? [{ id: 12, version: 'r12' }] : [] }) ? new Response(null, { status: 204 }) : json({ error: 'stale_version', message: 'stale' }, 409)));
+  const { client } = screenOf(list());
+  await user.click(await screen.findByRole('button', { name: 'engineering Menu' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Delete Group…' }));
+  const ask = screen.getByRole('alertdialog', { name: 'Delete Group engineering?' });
+  await waitFor(() => expect(ask).toHaveTextContent('Its 1 member loses the rules of this group. This cannot be undone'));
+  // Another admin adds a rule, and a refetch lands it while the dialog is open.
+  rules = [rule];
+  await client.refetchQueries({ queryKey: qk.groupMappingRules.list() });
+  await waitFor(() => expect(client.getQueryData<unknown[]>(qk.groupMappingRules.list())).toHaveLength(1));
+  expect(ask).not.toHaveTextContent('mallory');
+  await user.click(within(ask).getByRole('button', { name: 'Delete Group' }));
+  expect(await within(ask).findByText(/^Another admin changed what goes with the group engineering: a mapping rule was added: email is mallory@example\.com/)).toBeInTheDocument();
+  expect(http.callsTo('DELETE', '/_/api/admin/groups/1')).toHaveLength(0);
+  // The dialog names the rule now, and the next press sends it.
+  expect(ask).toHaveTextContent('mallory@example.com');
+  await user.click(within(ask).getByRole('button', { name: 'Delete Group' }));
+  expect(await screen.findByText('Group engineering deleted with 1 mapping rule')).toBeInTheDocument();
+  expect(http.callsTo('DELETE', '/_/api/admin/groups/1').map((c) => c.body)).toEqual([{ mapping_rules: [{ id: 12, version: 'r12' }] }]);
 });
 
 test('Delete Group of a group that another admin deleted: the sentence, the dialog closes and the row goes (R19-3)', async () => {

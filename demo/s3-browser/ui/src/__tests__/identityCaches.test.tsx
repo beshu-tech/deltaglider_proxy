@@ -50,6 +50,7 @@ const NOT_IDENTITY: Record<string, string> = {
   'backendRecovery.ts epoch': 'a counter of the ends of outages, no data of a user',
   'next/heldRow.ts reads': 'a counter that numbers each held row of a confirm dialog, no user data',
   'next/heldRow.ts minter': 'the private constructor of Held, a function set once, no user data',
+  'queries/rowWrites.ts makeNamed': 'the private constructor of Named, a function set once, no user data',
   'next/settingWrite.ts reads': 'a counter that numbers each read of a row dialog base, no user data',
   'backendRecovery.ts listeners': 'subscribers',
   'sessionSignal.ts listeners': 'subscribers',

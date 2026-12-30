@@ -9,8 +9,9 @@ import { join, relative } from 'node:path';
 import { QueryClient } from '@tanstack/react-query';
 import { expect, test } from 'vitest';
 import { deleteAuthProvider, deleteGroup, deleteUser, type IamGroup, type IamUser, type RowRef } from '../adminApi';
-import type { Held } from '../next/heldRow';
-import { deleteRowRef, describeGroup, removeRow, saveGroup, saveUser, switchRow, switchUsers } from '../queries/rowWrites';
+import type { Held, Laned } from '../next/heldRow';
+import { NOTHING_GOES } from '../next/deleteCascade';
+import { deleteRowRef, describeGroup, NOT_SHOWN, removeRow, saveGroup, saveUser, switchRow, switchUsers } from '../queries/rowWrites';
 
 const SRC = join(import.meta.dirname, '..');
 const RAW = /\b(updateUser|updateGroup|updateAuthProvider|updateMappingRule|setUsersEnabled|cloneUser|cloneGroup|deleteUser|deleteGroup|deleteAuthProvider|deleteMappingRule)\b/;
@@ -37,6 +38,7 @@ test('a write takes a held row: a plain row does not type-check', () => {
   const row = { id: 1, version: 'v1' };
   const [dana, eng] = [{} as IamUser, {} as IamGroup];
   const unlaned = {} as Held<RowRef, string, null>;
+  const laned = {} as Laned<IamUser>;
   // Never called: `tsc` is the test, and each line below fails it when the `@ts-expect-error` has no error to expect.
   const never = () => {
     // @ts-expect-error a plain row has no lane mark
@@ -50,7 +52,11 @@ test('a write takes a held row: a plain row does not type-check', () => {
     // @ts-expect-error a plain row has no lane mark
     void switchUsers(qc, [row], true);
     // @ts-expect-error a plain row has no lane mark
-    void removeRow(qc, 'user', row);
+    void removeRow(qc, 'user', row, NOT_SHOWN);
+    // @ts-expect-error a delete from a dialog says what the dialog showed
+    void removeRow(qc, 'user', laned);
+    // @ts-expect-error a hand-built list of rows is not what a dialog showed (`nameCascade` makes it)
+    void removeRow(qc, 'group', laned as unknown as Laned<IamGroup>, { shown: 'rows', named: { cascade: NOTHING_GOES, marks: [] } });
     // @ts-expect-error a held row with no lane (useHeldRow given none) has no lane mark
     void saveUser(qc, unlaned, {});
     // @ts-expect-error a delete names the rows that go with it
