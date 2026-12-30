@@ -12,7 +12,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getMappingRules, type CreateMappingRuleRequest, type MappingRule } from '../adminApi';
 import type { RowRef } from '../adminApi';
 import { qk } from './keys';
-import { addMappingRule, holdRow, deleteRowRef, saveMappingRule } from './rowWrites';
+import { addMappingRule, holdRow, deleteRowRef, saveMappingRule, TAKES_NOTHING } from './rowWrites';
 
 export function useGroupMappingRules(opts?: { enabled?: boolean }) {
   return useQuery({
@@ -60,7 +60,7 @@ export function useDeleteMappingRule() {
   const qc = useQueryClient();
   const invalidate = useInvalidateMappingRules();
   return useMutation<void, Error, RowRef>({
-    mutationFn: async (row: RowRef) => void (await deleteRowRef(qc, 'rule', row)),
+    mutationFn: async (row: RowRef) => void (await deleteRowRef(qc, 'rule', { ...row, confirmed: TAKES_NOTHING })),
     onSettled: invalidate,
   });
 }

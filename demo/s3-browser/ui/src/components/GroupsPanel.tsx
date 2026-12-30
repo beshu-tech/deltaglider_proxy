@@ -39,8 +39,7 @@ import { IAM_DIRTY_KEYS, confirmDiscardEdits, useDirtyFlag, useFormBaseline } fr
 import { useApplyHandler } from '../useDirtySection';
 import { confirmDialog } from '../confirmDialog';
 import { deleteGroupText } from '../next/groupsView';
-import { confirmCascade } from '../queries/rowWrites';
-import type { Cascade } from '../next/deleteCascade';
+import { confirmCascade, type Confirmed } from '../queries/rowWrites';
 import { numericCompare } from '../utils';
 import IconButton from './IconButton';
 
@@ -449,11 +448,11 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
     }
   };
 
-  const handleDelete = async (cascade: Cascade | null) => {
+  const handleDelete = async (confirmed: Confirmed) => {
     if (!group || deleting || saving) return;
     setDeleting(true);
     try {
-      await deleteGroupMutation.mutateAsync({ id: group.id, version, cascade });
+      await deleteGroupMutation.mutateAsync({ id: group.id, version, confirmed });
       onDeleted?.();
     } catch (e) {
       if (isGone(e)) {
@@ -555,9 +554,9 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
               <Button danger loading={deleting} disabled={deleting || saving} onClick={async () => {
                 if (!group) return;
                 // The confirm names the sign-in mapping rules that the delete sends.
-                const { lines, cascade } = await confirmCascade(qc, 'group', group.id);
+                const { lines, confirmed } = await confirmCascade(qc, 'group', group.id);
                 if (!(await confirmDialog({ title: `Delete group "${group.name}"?`, content: `${deleteGroupText(group, lines)}.`, okText: 'Delete', danger: true }))) return;
-                await handleDelete(cascade);
+                await handleDelete(confirmed);
               }}>Delete group</Button>
             )}
             {!isEdit && onCancel && <Button onClick={onCancel}>Cancel</Button>}

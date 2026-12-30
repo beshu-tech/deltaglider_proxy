@@ -10,7 +10,7 @@ import { QueryClient } from '@tanstack/react-query';
 import { expect, test } from 'vitest';
 import { deleteAuthProvider, deleteGroup, deleteUser, type IamGroup, type IamUser, type RowRef } from '../adminApi';
 import type { Held } from '../next/heldRow';
-import { describeGroup, removeRow, saveGroup, saveUser, switchRow, switchUsers } from '../queries/rowWrites';
+import { deleteRowRef, describeGroup, removeRow, saveGroup, saveUser, switchRow, switchUsers } from '../queries/rowWrites';
 
 const SRC = join(import.meta.dirname, '..');
 const RAW = /\b(updateUser|updateGroup|updateAuthProvider|updateMappingRule|setUsersEnabled|cloneUser|cloneGroup|deleteUser|deleteGroup|deleteAuthProvider|deleteMappingRule)\b/;
@@ -61,6 +61,10 @@ test('a write takes a held row: a plain row does not type-check', () => {
     void deleteAuthProvider(row);
     // @ts-expect-error a group delete names its mapping rules, not ids
     void deleteGroup(row, { groups: [], identities: [] });
+    // @ts-expect-error a classic delete says what its confirm showed
+    void deleteRowRef(qc, 'group', row);
+    // @ts-expect-error a failed confirm read is not "no rows": it has its own tag
+    void deleteRowRef(qc, 'group', { ...row, confirmed: null });
   };
   expect(never).toBeTypeOf('function');
 });

@@ -417,16 +417,21 @@ function cascadeNow(qc: QueryClient, kind: CascadeKind, id: number): Cascade {
   throw new Refused(`The page did not read the ${missing.join(' and ')} that go with the ${kind}, so nothing was deleted. Reload the page and press again`);
 }
 
-/** A classic confirm of a delete of `kind` `id`: the rows it takes with it, read when the confirm opens, and their lines; the delete sends `cascade` (null after a failed read: the delete refuses). */
-export async function confirmCascade(qc: QueryClient, kind: CascadeKind, id: number): Promise<{ lines: string[]; cascade: Cascade | null }> {
+/** What a classic confirm showed of the rows that go with a delete: the rows, a failed read, or none for a row that takes nothing (a mapping rule). */
+export type Confirmed = { readonly shown: 'rows'; readonly cascade: Cascade } | { readonly shown: 'unread' } | { readonly shown: 'nothing' };
+export const TAKES_NOTHING: Confirmed = { shown: 'nothing' };
+const listWords = (kind: CascadeKind) => CASCADE_LISTS[kind].map((l) => CASCADE_SOURCES[l].words).join(' and ');
+
+/** A classic confirm of a delete of `kind` `id`: the rows it takes with it, read when the confirm opens, and their lines; the delete sends `confirmed`. */
+export async function confirmCascade(qc: QueryClient, kind: CascadeKind, id: number): Promise<{ lines: string[]; confirmed: Confirmed }> {
   const ensure = (l: keyof CascadeLists) => qc.ensureQueryData<unknown[]>({ queryKey: CASCADE_SOURCES[l].key, queryFn: CASCADE_SOURCES[l].read as () => Promise<unknown[]> });
   try {
     const read = await Promise.all(CASCADE_LISTS[kind].map(ensure));
     const providers = await qc.ensureQueryData({ queryKey: qk.authProviders.list(), queryFn: getAuthProviders });
     const cascade = cascadeOf(kind, id, Object.fromEntries(CASCADE_LISTS[kind].map((l, i) => [l, read[i]])) as CascadeLists) ?? NOTHING_GOES;
-    return { lines: cascadeSentences(kind, cascade, providers), cascade };
+    return { lines: cascadeSentences(kind, cascade, providers), confirmed: { shown: 'rows', cascade } };
   } catch {
-    return { lines: [`The page could not read the ${CASCADE_LISTS[kind].map((l) => CASCADE_SOURCES[l].words).join(' and ')} that go with the ${kind}`], cascade: null };
+    return { lines: [`The page could not read the ${listWords(kind)} that go with the ${kind}`], confirmed: { shown: 'unread' } };
   }
 }
 
@@ -462,15 +467,17 @@ async function deleteInLanes(qc: QueryClient, kind: keyof Removable, held: Laned
 
 const AGAIN_DELETE = 'press Delete again';
 
-/** After a refused delete whose row did not change: the stored row and the line that names how the rows going with it changed; null when the row changed. */
+/** After a refused delete: the lists read again; when the row did not change, the stored row and the line that names how the rows going with it changed, else null. */
 async function cascadeRefusal(qc: QueryClient, kind: keyof Removable, sent: DeleteSent): Promise<{ fresh: Shown; text: string } | null> {
   const k = pressOf(kind);
   const shown = sent.base;
   const rows = await afterRefusal(qc, k.read, k.key);
   const fresh = rows?.find((r) => r.id === shown.id);
-  if (!cascades(kind) || !sent.cascade || !fresh || fresh.version !== shown.version) return null;
+  if (!cascades(kind) || !sent.cascade || !fresh) return null;
   const lists = CASCADE_LISTS[kind];
+  // Read the lists also when the row changed: the next press then names the stored rows.
   const read = await Promise.all(lists.map((l) => afterRefusal<unknown>(qc, CASCADE_SOURCES[l].read as () => Promise<unknown[]>, CASCADE_SOURCES[l].key)));
+  if (fresh.version !== shown.version) return null;
   const now = cascadeOf(kind, shown.id, { ...cachedLists(qc), ...Object.fromEntries(lists.flatMap((l, i) => (read[i] ? [[l, read[i]]] : []))) });
   const moved = now ? cascadeMoved(sent.cascade, now, qc.getQueryData<AuthProvider[]>(qk.authProviders.list()) ?? []) : '';
   const name = nameOf(shown);
@@ -492,14 +499,23 @@ export async function removeRow<N extends keyof Removable>(qc: QueryClient, kind
   }
 }
 
-/** A classic delete: the row version, and the rows its confirm named (`confirmCascade`); a mapping rule names none. */
-export type DeleteRef = RowRef & { cascade?: Cascade | null };
+/** A classic delete: the row version, and what its confirm showed (`confirmCascade`, or `TAKES_NOTHING` for a mapping rule). */
+export type DeleteRef = RowRef & { confirmed: Confirmed };
+
+/** The rows a classic delete names: only the rows its confirm showed; anything else refuses before a request. */
+function confirmedRows(kind: keyof Removable, confirmed: Confirmed): Cascade | undefined {
+  if (!cascades(kind)) return undefined;
+  if (confirmed.shown === 'rows') return confirmed.cascade;
+  const why = confirmed.shown === 'unread' ? 'could not read' : 'did not show';
+  throw new Refused(`The page ${why} the ${listWords(kind)} that go with the ${kind}, so nothing was deleted. Press Delete again`);
+}
 
 /** The delete of a classic row editor: the version of the row it opened and the rows the page shows with it. A changed row is a stale refusal (its banner); a change of the rows going with it is a `Refused` that names it. */
-export async function deleteRowRef(qc: QueryClient, kind: keyof Removable, { cascade, ...row }: DeleteRef): Promise<Cascade | null> {
+export async function deleteRowRef(qc: QueryClient, kind: keyof Removable, { confirmed, ...row }: DeleteRef): Promise<Cascade | null> {
+  const named = confirmedRows(kind, confirmed);
   const sent: DeleteSent = { base: row as unknown as Shown, cascade: null };
   try {
-    return await deleteInLanes(qc, kind, holdRow(qc, kind, row as unknown as Shown), sent, cascade ?? undefined);
+    return await deleteInLanes(qc, kind, holdRow(qc, kind, row as unknown as Shown), sent, named);
   } catch (e) {
     if (!isStaleVersion(e)) throw e;
     const moved = await cascadeRefusal(qc, kind, sent);

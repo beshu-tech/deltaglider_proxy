@@ -5,7 +5,7 @@ import type { AuthProvider, ExternalIdentity, IamGroup, IamUser, MappingRule } f
 import { RowStale } from '../next/heldRow';
 import { Refused } from '../next/retryOffer';
 import { qk } from '../queries/keys';
-import { addMappingRule, changeMembers, deleteRowRef, holdRow, removeRow, saveMappingRule, switchUsers } from '../queries/rowWrites';
+import { addMappingRule, changeMembers, confirmCascade, deleteRowRef, holdRow, removeRow, saveMappingRule, switchUsers } from '../queries/rowWrites';
 import { json, mockFetch, type RecordedRequest } from '../test/fetchMock';
 
 const API = '/_/api/admin';
@@ -162,7 +162,8 @@ test('own writes on rules: an edit, an add and a delete, then Delete Provider an
 test('classic delete: the row it opened and the rows the page shows with it', async () => {
   const qc = seeded();
   await changeMembers(qc, 1, { remove: [4] });
-  await deleteRowRef(qc, 'user', { id: 4, version: cached<IamUser>(qc, qk.users.list(), 4).version });
+  const { confirmed } = await confirmCascade(qc, 'user', 4);
+  await deleteRowRef(qc, 'user', { id: 4, version: cached<IamUser>(qc, qk.users.list(), 4).version, confirmed });
   expect(sentBody(/users\/4$/)).toEqual([{ groups: [], identities: [20] }]);
 });
 
@@ -183,9 +184,10 @@ test('another admin adds a rule after the page read the rules: the delete is ref
 
 test('another admin edits a rule: the classic refusal names the edit', async () => {
   const qc = seeded();
+  const { confirmed } = await confirmCascade(qc, 'group', 1);
   rules[0].match_value = 'example.net';
   rules[0].version = rv(rules[0]);
-  await expect(deleteRowRef(qc, 'group', { id: 1, version: groups[0].version })).rejects.toThrow(
+  await expect(deleteRowRef(qc, 'group', { id: 1, version: groups[0].version, confirmed })).rejects.toThrow(
     new Refused('Another admin changed what goes with the group: the mapping rule email domain is example.com (corp) changed to email domain is example.net (corp), so nothing was deleted. The page shows them now: press Delete again'),
   );
 });
@@ -195,4 +197,32 @@ test('a page that did not read the rules sends no delete', async () => {
   qc.removeQueries({ queryKey: qk.groupMappingRules.list() });
   await expect(removeRow(qc, 'group', holdRow(qc, 'group', cached<IamGroup>(qc, qk.groups.list(), 1)))).rejects.toThrow(/did not read the mapping rules/);
   expect(sentBody(/groups\/1$/)).toEqual([]);
+});
+
+test('classic: a confirm that could not read the rules sends no delete, also when the cache gets them later', async () => {
+  const qc = seeded();
+  http.on('GET', `${API}/ext-auth/providers`, () => json({ error: 'internal', message: 'internal server error' }, 500));
+  qc.removeQueries({ queryKey: qk.authProviders.list() });
+  const { lines, confirmed } = await confirmCascade(qc, 'group', 1);
+  expect(lines).toEqual(['The page could not read the mapping rules that go with the group']);
+  // Another admin adds a rule, and a refetch puts it in the cache while the confirm is open.
+  rules.push({ id: 11, provider_id: 2, priority: 0, match_type: 'email_exact', match_field: 'email', match_value: 'eve@example.com', group_id: 1, created_at: '', version: 'r:11:eve@example.com:1' });
+  qc.setQueryData(qk.groupMappingRules.list(), rules.map((r) => ({ ...r })));
+  await expect(deleteRowRef(qc, 'group', { id: 1, version: groups[0].version, confirmed })).rejects.toThrow(
+    new Refused('The page could not read the mapping rules that go with the group, so nothing was deleted. Press Delete again'),
+  );
+  expect(sentBody(/groups\/1$/)).toEqual([]);
+  expect(rules).toHaveLength(2);
+});
+
+test('another admin changes the group and adds a rule: the refusal reads both, so the second press deletes', async () => {
+  const qc = seeded();
+  groups[0].member_ids = [];
+  groups[0].version = gv(groups[0]);
+  rules.push({ id: 11, provider_id: 2, priority: 0, match_type: 'email_exact', match_field: 'email', match_value: 'eve@example.com', group_id: 1, created_at: '', version: 'r:11:eve@example.com:1' });
+  const err = await removeRow(qc, 'group', holdRow(qc, 'group', cached<IamGroup>(qc, qk.groups.list(), 1))).catch((e: unknown) => e);
+  expect(err).toBeInstanceOf(RowStale);
+  await removeRow(qc, 'group', holdRow(qc, 'group', cached<IamGroup>(qc, qk.groups.list(), 1)));
+  expect(sentBody(/groups\/1$/)[1]).toEqual({ mapping_rules: [{ id: 10, version: 'r:10:example.com:1' }, { id: 11, version: 'r:11:eve@example.com:1' }] });
+  expect(groups).toEqual([]);
 });

@@ -983,6 +983,7 @@ pub(crate) fn merge_snapshots(
                 (p, names)
             })
             .collect();
+    // Not `CheckedDelete`: the merge drops orphans of a peer's delete and audits each changed one.
     // A dropped row that nobody changed follows a deliberate delete of its
     // parent. A dropped row that one side created or changed is reported:
     // the merge never loses a child row silently.

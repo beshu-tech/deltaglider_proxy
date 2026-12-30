@@ -723,7 +723,7 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
   const handleDelete = async () => {
     if (!provider) return;
     // The confirm names the rules and sign-in links that the delete sends.
-    const { lines, cascade } = await confirmCascade(qc, 'provider', provider.id);
+    const { lines, confirmed } = await confirmCascade(qc, 'provider', provider.id);
     if (!(await confirmDialog({
       title: 'Delete this provider?',
       content: `${['External users linked to it can no longer sign in through this provider', ...lines].join('. ')}.`,
@@ -731,7 +731,7 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
       danger: true,
     }))) return;
     try {
-      await deleteMutation.mutateAsync({ id: provider.id, version, cascade });
+      await deleteMutation.mutateAsync({ id: provider.id, version, confirmed });
       message.success('Provider deleted');
       onDeleted?.();
     } catch (e) {

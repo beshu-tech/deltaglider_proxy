@@ -584,7 +584,7 @@ pub(super) trait Cascading: VersionedRow + Sized {
 }
 
 /// Proof that `If-Match` matched row `T` and the request named every row that the delete
-/// takes with it; only [`check_delete`] makes one.
+/// takes with it; only [`check_delete`] makes one. Reconcile, restore and the sync merge delete by raw SQL.
 #[derive(Debug)]
 pub struct CheckedDelete<T> {
     id: i64,

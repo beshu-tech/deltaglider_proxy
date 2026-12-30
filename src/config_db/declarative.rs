@@ -101,6 +101,7 @@ fn delete_rows(
 
     // ── 2. Delete users. Cascades permissions, group_members,
     //      external_identities (by design — see module doc).
+    // Not `CheckedDelete`: the reconcile writes the whole YAML set, and admin deletes get 403 here.
     for (id, _name) in &diff.users_to_delete {
         tx.execute("DELETE FROM users WHERE id = ?1", params![id])?;
         stats.users_deleted.push(_name.clone());

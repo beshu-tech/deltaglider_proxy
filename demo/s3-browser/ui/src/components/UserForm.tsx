@@ -6,8 +6,7 @@ import { ThunderboltOutlined, CheckCircleFilled, MinusCircleFilled, CrownFilled 
 import { isStaleVersion, type IamUser, type IamPermission, type CreateUserRequest, type UpdateUserRequest } from '../adminApi';
 import { useCreateUser, useUpdateUser, useDeleteUser } from '../queries/users';
 import { useQueryClient } from '@tanstack/react-query';
-import { confirmCascade } from '../queries/rowWrites';
-import type { Cascade } from '../next/deleteCascade';
+import { confirmCascade, type Confirmed } from '../queries/rowWrites';
 import { StorageAskCancelled } from '../confirmBroker';
 import { useCannedPolicies } from '../queries/cannedPolicies';
 import { useGroups } from '../queries/groups';
@@ -210,11 +209,11 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
     }
   };
 
-  const handleDelete = async (cascade: Cascade | null) => {
+  const handleDelete = async (confirmed: Confirmed) => {
     if (!user || deleting) return;
     setDeleting(true);
     try {
-      await deleteUserMutation.mutateAsync({ id: user.id, version, cascade });
+      await deleteUserMutation.mutateAsync({ id: user.id, version, confirmed });
       onDeleted?.();
     } catch (e) {
       if (e instanceof StorageAskCancelled) return;
@@ -444,9 +443,9 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
               <Button danger loading={deleting} disabled={deleting || own} title={own ? OWN_USER_REASON.delete : undefined} onClick={async () => {
                 if (!user) return;
                 // The confirm names the groups and sign-in links that the delete sends.
-                const { lines, cascade } = await confirmCascade(qc, 'user', user.id);
+                const { lines, confirmed } = await confirmCascade(qc, 'user', user.id);
                 if (!(await confirmDialog({ title: `Delete "${user.name}"?`, content: `${[...lines, 'This cannot be undone'].join('. ')}.`, okText: 'Delete', danger: true }))) return;
-                await handleDelete(cascade);
+                await handleDelete(confirmed);
               }}>Delete user</Button>
             )}
             {own && <div style={{ marginTop: SPACE.xs, fontSize: 12, color: colors.TEXT_MUTED }}>{OWN_USER_REASON.delete}</div>}

@@ -334,6 +334,7 @@ fn restore_on(
     let replace = mode == IamRestoreMode::Replace;
     let groups_before: HashSet<String> = name_ids(conn, "groups")?.into_keys().collect();
     if replace {
+        // Not `CheckedDelete`: a restore replaces the whole IAM set under `iam_set_version`.
         // The cascades cover permissions, memberships, external identities
         // and mapping rules; the explicit deletes do not depend on them.
         conn.execute_batch(
