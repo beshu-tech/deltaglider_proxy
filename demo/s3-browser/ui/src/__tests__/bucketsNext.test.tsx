@@ -7,7 +7,7 @@ import { ToastProvider } from '../kit/Toast';
 import { BucketDetail, BucketsList } from '../next/BucketsPage';
 import { bucketKeyEff, eff } from '../test/encryption';
 import { giveSessionKeys } from '../test/buckets';
-import { json, mockFetch } from '../test/fetchMock';
+import { gone, json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 const SECTION = '/_/api/admin/config/section/storage';
@@ -175,6 +175,24 @@ test('New Bucket: Create Bucket waits for a valid, free name; the bucket is crea
   expect(http.callsTo('POST', '/_/api/admin/buckets')[0].body).toMatchObject({ name: 'media', backend_name: 'hetzner' });
   expect(close).toHaveBeenCalledWith(false);
   expect(await screen.findByText('Bucket media created')).toBeInTheDocument();
+});
+
+test('R55-1 New Bucket on a backend that another admin removed closes the dialog, names it, and reads the lists again', async () => {
+  const user = userEvent.setup();
+  http.on('POST', '/_/api/admin/buckets', gone('backend'));
+  const close = vi.fn();
+  screenOf(list('', true, close));
+  const dialog = await screen.findByRole('dialog', { name: 'New Bucket' });
+  await user.type(within(dialog).getByRole('textbox', { name: 'Name' }), 'media');
+  const create = within(dialog).getByRole('button', { name: 'Create Bucket' });
+  await waitFor(() => expect(create).toBeEnabled());
+  const reads = () => http.callsTo('GET', '/_/api/admin/backends').length;
+  const before = reads();
+  await user.click(create);
+  expect(await screen.findByText('This backend no longer exists.')).toBeInTheDocument();
+  expect(close).toHaveBeenCalledWith(false);
+  await waitFor(() => expect(reads()).toBeGreaterThan(before));
+  expect(http.callsTo('POST', '/_/api/admin/buckets')).toHaveLength(1);
 });
 
 test('Delete Bucket counts the objects first; a bucket with objects cannot be deleted and the dialog says why', async () => {

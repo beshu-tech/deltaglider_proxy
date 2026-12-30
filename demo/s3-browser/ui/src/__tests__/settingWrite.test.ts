@@ -189,7 +189,7 @@ describe('mergeEdit and rebaseOnto: the base of a dialog after a refused save', 
   test('nothing moved: null; a removed row keeps the base; an error that is no refusal: null', async () => {
     const e = opened();
     expect(await rebaseOnto(e, { value: [origin], version: 'v1' }, draft, 'destination', CHANGED)).toBeNull();
-    expect(await rebaseOnto(e, { value: [], version: 'v2' }, draft, 'destination', CHANGED)).toEqual({ edit: e, text: 'The destination d2 was removed by another admin, so nothing was saved' });
+    expect(await rebaseOnto(e, { value: [], version: 'v2' }, draft, 'destination', CHANGED)).toEqual({ edit: e, text: 'The destination d2 was removed by another admin, so nothing was saved', removed: true });
     expect(await rebaseEdit(e, new Error('x'), draft, 'destination', CHANGED)).toBeNull();
   });
 

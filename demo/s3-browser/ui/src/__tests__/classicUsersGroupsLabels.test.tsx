@@ -56,5 +56,5 @@ test('Delete group says that the members lose the rules of the group', async () 
   renderWithQuery(<GroupsPanel initialGroupId={7} />);
   await ui.click(await screen.findByRole('button', { name: 'Delete group' }));
   const dialog = await screen.findByRole('dialog');
-  expect(dialog).toHaveTextContent('Its 1 member loses the rules of this group. This cannot be undone');
+  expect(dialog).toHaveTextContent('Its 1 member loses the rules of this group: dana. This cannot be undone');
 });

@@ -481,7 +481,12 @@ export function editWrite<R extends object, K>(edit: EditBase<R, K>, draft: R, t
 export interface Rebase<R extends object, K> {
   edit: EditBase<R, K>;
   text: string | null;
+  /** The row is gone from the read. */
+  removed?: true;
 }
+
+/** A save whose row another admin removed: nothing was saved, and a dialog of the page closes with the sentence. */
+export class RowRemoved extends Error {}
 
 export interface RebaseOptions<R, K> extends MergeOptions {
   /** The prints of a row's secrets in one read. */
@@ -509,7 +514,7 @@ export async function rebaseOnto<R extends object, K>(
     return { edit: { ...edit, base: null }, text: `Nothing was saved, and the current ${noun} did not load. Your changes are kept: select Read Again` };
   }
   const base = RowBase.of(fresh as Versioned<R[], K>, edit.origin.locate, opts.printsOf, edit.base ?? edit.origin);
-  if (base === null) return { edit, text: `The ${noun}${name} was removed by another admin, so nothing was saved` };
+  if (base === null) return { edit, text: `The ${noun}${name} was removed by another admin, so nothing was saved`, removed: true };
   if (edit.base && base.sameAs(edit.base)) return null;
   // The same stored row in a newer read: the dialog takes it, so its next save walks from the newer mark.
   if (edit.base && base.sameStored(edit.base)) return { edit: { ...edit, base }, text: null };
@@ -573,6 +578,7 @@ export async function saveRow<R extends object, K>(how: RowWrite<R, K>, edit: Ed
     // A refusal whose new read shows no change: the draft and the base stay.
     if (!again && (e instanceof ListChangedError || e instanceof EditGoneError)) throw new Error(`${how.changed}. Your changes are kept: save again`, { cause: e });
     if (!again) throw e;
+    if (again.removed) throw new RowRemoved(again.text ?? '', { cause: e });
     rebased(again.edit);
     throw new Error(again.text ?? `${how.changed}. Your changes are kept: save again`, { cause: e });
   }

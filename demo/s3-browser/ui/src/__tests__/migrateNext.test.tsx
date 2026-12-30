@@ -8,7 +8,7 @@ import MigrateBucketModal from '../components/MigrateBucketModal';
 import { ToastProvider } from '../kit/Toast';
 import { BucketDetail } from '../next/BucketsPage';
 import { bucketKeyEff, eff, inheritedAesEff } from '../test/encryption';
-import { json, mockFetch, type RecordedRequest } from '../test/fetchMock';
+import { gone, json, mockFetch, type RecordedRequest } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 
 const PLAIN = { mode: 'none', has_key: false, shim_active: false };
@@ -104,6 +104,17 @@ describe('the request equals the classic dialog’s', () => {
 });
 
 describe('Migrate Bucket', () => {
+  test('R55-1 a target backend that another admin removed closes the dialog with "This backend no longer exists."', async () => {
+    serve([backend('hetzner-fsn1', PLAIN), backend('local-disk', PLAIN)], eff());
+    http.on('POST', JOBS, gone('backend'));
+    const { user, dialog } = await openDialog();
+    await user.click(within(dialog).getByRole('radio', { name: /^local-disk/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Migrate Bucket' }));
+    expect(await screen.findByText('This backend no longer exists.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Migrate Bucket releases' })).toBeNull());
+    expect(starts()).toHaveLength(1);
+  });
+
   test('a downgrade cannot be sent without the acknowledgement; the button is destructive and Enter does not run it', async () => {
     serve([backend('hetzner-fsn1', AES), backend('local-disk', PLAIN)], inheritedAesEff('hetzner-fsn1', 'k1'));
     const { user, dialog } = await openDialog();

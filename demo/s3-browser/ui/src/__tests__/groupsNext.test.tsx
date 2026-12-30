@@ -95,7 +95,7 @@ test('Delete Group from the row menu asks first, with what the members lose', as
   await user.click(screen.getByRole('menuitem', { name: 'Delete Group…' }));
   const ask = screen.getByRole('alertdialog', { name: 'Delete Group engineering?' });
   // The dialog reads the mapping rules when it opens: none give this group.
-  await waitFor(() => expect(ask).toHaveTextContent('Its 1 member loses the rules of this group. This cannot be undone'));
+  await waitFor(() => expect(ask).toHaveTextContent('Its 1 member loses the rules of this group: ci-uploader. This cannot be undone'));
   await user.click(within(ask).getByRole('button', { name: 'Delete Group' }));
   expect(await screen.findByText('Group engineering deleted')).toBeInTheDocument();
   expect(http.callsTo('DELETE', '/_/api/admin/groups/1')).toHaveLength(1);
@@ -111,7 +111,7 @@ test('Delete Group: a refetch while the dialog is open does not change the rules
   await user.click(await screen.findByRole('button', { name: 'engineering Menu' }));
   await user.click(screen.getByRole('menuitem', { name: 'Delete Group…' }));
   const ask = screen.getByRole('alertdialog', { name: 'Delete Group engineering?' });
-  await waitFor(() => expect(ask).toHaveTextContent('Its 1 member loses the rules of this group. This cannot be undone'));
+  await waitFor(() => expect(ask).toHaveTextContent('Its 1 member loses the rules of this group: ci-uploader. This cannot be undone'));
   // Another admin adds a rule, and a refetch lands it while the dialog is open.
   rules = [rule];
   await client.refetchQueries({ queryKey: qk.groupMappingRules.list() });

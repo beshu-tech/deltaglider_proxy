@@ -214,6 +214,22 @@ test('a rule changed elsewhere since the dialog opened is not overwritten', asyn
   expect(stored.blocks[1]).toEqual({ ...MAINT, match: { bucket: 'nightly' } });
 });
 
+test('R55-4 Edit Rule of a rule that another admin removed closes the dialog with the sentence and reads the rules again', async () => {
+  const user = userEvent.setup();
+  view();
+  await user.click(within(await openMenu('maint')).getByRole('menuitem', { name: 'Edit Rule…' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Edit Rule' });
+  stored = { blocks: [BAD_IPS, ZIPS], version: 2 };
+  const reads = () => http.callsTo('GET', SECTION).length;
+  const before = reads();
+  await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
+  expect(await screen.findByText('The rule maint was removed by another admin, so nothing was saved')).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit Rule' })).toBeNull());
+  await waitFor(() => expect(reads()).toBeGreaterThan(before));
+  expect(stored.blocks.map((b) => b.name)).toEqual(['deny-bad-ips', 'public-zips']);
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'maint Menu' })).toBeNull());
+});
+
 const DENY_SECRETS: AdmissionBlock = { name: 'deny-secrets', match: { bucket: 'secrets' }, action: 'deny' };
 const OPEN: AdmissionBlock = { name: 'open', match: { path_glob: '**' }, action: 'allow-anonymous' };
 

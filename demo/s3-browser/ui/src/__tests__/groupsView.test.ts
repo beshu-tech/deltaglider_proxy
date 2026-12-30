@@ -79,3 +79,12 @@ test('Delete Group says what members lose', () => {
   expect(deleteGroupText(group(9, 'x', { member_ids: [1] }))).toBe('Its 1 member loses the rules of this group. This cannot be undone');
   expect(deleteGroupText(group(9, 'x'))).toBe('The group has no members. This cannot be undone');
 });
+
+test('R55-2 Delete Group names the members it counts, three then "and N more"; no users read: the count only', () => {
+  const users = [1, 2, 3, 4, 5].map((id) => ({ id, name: `u${id}` }));
+  expect(deleteGroupText(group(9, 'x', { member_ids: [2] }), [], users)).toBe('Its 1 member loses the rules of this group: u2. This cannot be undone');
+  expect(deleteGroupText(group(9, 'x', { member_ids: [1, 2, 3] }), [], users)).toBe('Its 3 members lose the rules of this group: u1, u2, u3. This cannot be undone');
+  expect(deleteGroupText(group(9, 'x', { member_ids: [1, 2, 3, 4, 5] }), [], users)).toBe('Its 5 members lose the rules of this group: u1, u2, u3 and 2 more. This cannot be undone');
+  expect(deleteGroupText(group(9, 'x', { member_ids: [8] }), [], users)).toBe('Its 1 member loses the rules of this group: user 8. This cannot be undone');
+  expect(deleteGroupText(group(9, 'x', { member_ids: [1, 2] }))).toBe('Its 2 members lose the rules of this group. This cannot be undone');
+});

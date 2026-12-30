@@ -58,7 +58,7 @@ export function cascadeBody(kind: CascadeKind, c: Cascade): GroupDependants | Pr
 
 /** How many names a sentence lists before "and N more". */
 const SHOWN = 3;
-const listed = (names: readonly string[]): string => (names.length <= SHOWN ? names.join(', ') : `${names.slice(0, SHOWN).join(', ')} and ${names.length - SHOWN} more`);
+export const listed = (names: readonly string[]): string => (names.length <= SHOWN ? names.join(', ') : `${names.slice(0, SHOWN).join(', ')} and ${names.length - SHOWN} more`);
 const isAre = (n: number) => (n === 1 ? 'is' : 'are');
 
 /** A rule in words: what it matches and the provider it applies to. */

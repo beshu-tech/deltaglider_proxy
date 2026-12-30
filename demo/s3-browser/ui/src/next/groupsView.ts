@@ -8,6 +8,7 @@ import { iamNameError } from '../userName';
 import { FULL_ACCESS_PRESET } from '../userPresets';
 import { fieldSentence, grantsFullAdmin } from './usersView';
 import { quantity as plural } from '../utils';
+import { listed } from './deleteCascade';
 
 
 export type GroupColumn = 'name' | 'members';
@@ -82,10 +83,11 @@ export function renameError(name: string, group: Pick<IamGroup, 'id' | 'name'>, 
   return groups.some((g) => g.id !== group.id && g.name === next) ? 'A group with this name exists' : null;
 }
 
-/** The body of Delete Group: what the members lose, then the rows that go with it (`cascadeSentences`). */
-export function deleteGroupText(group: Pick<IamGroup, 'member_ids'>, cascade: readonly string[] = []): string {
+/** The body of Delete Group: what the members lose (named when `users` is read), then the rows that go with it (`cascadeSentences`). */
+export function deleteGroupText(group: Pick<IamGroup, 'member_ids'>, cascade: readonly string[] = [], users?: readonly Pick<IamUser, 'id' | 'name'>[]): string {
   const n = group.member_ids.length;
-  const members = n === 0 ? 'The group has no members' : `Its ${plural(n, 'member')} ${n === 1 ? 'loses' : 'lose'} the rules of this group`;
+  const named = users ? `: ${listed(group.member_ids.map((id) => users.find((u) => u.id === id)?.name ?? `user ${id}`))}` : '';
+  const members = n === 0 ? 'The group has no members' : `Its ${plural(n, 'member')} ${n === 1 ? 'loses' : 'lose'} the rules of this group${named}`;
   return [members, ...cascade, 'This cannot be undone'].join('. ');
 }
 

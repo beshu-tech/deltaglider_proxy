@@ -393,6 +393,12 @@ async function refusedRow(qc: QueryClient, k: Press, shown: Shown, again: string
   const verb = deleted ? 'deleted' : 'saved';
   if (rows && !fresh) throw new RowStale(`The ${k.noun}${name ? ` ${name}` : ''} was deleted by another admin, so nothing was ${verb}`, null);
   const now = fresh ? { row: fresh, version: fresh.version } : { row: shown, version: shown.version };
+  // A failed read of the row names nothing as changed: one line says what is unknown.
+  if (deleted && !rows) {
+    const goes = deleted.unread ? ` or what goes with it` : '';
+    const unread = deleted.unread ? ` and the ${deleted.unread} that go with it` : '';
+    throw new DeleteStale(`Another admin changed the ${k.noun}${name ? ` ${name}` : ''}${goes} after this page showed it, so nothing was deleted. The page could not read the stored ${k.noun}${unread}: ${AGAIN_OPEN.toLowerCase()}`, now, [], deleted.next);
+  }
   const userName = await memberNames(qc, shown, fresh);
   const changed = fresh ? changedFields(k.noun, shown, fresh, userName) : [];
   const head = `Another admin changed ${changedRow(k.noun, shown, fresh, userName)} after this page showed it, so nothing was ${verb}.`;

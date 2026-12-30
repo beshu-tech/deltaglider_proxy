@@ -85,6 +85,7 @@ function DeleteGroupDialog({ held, onSessionExpired, after }: { held: HeldRow<Ia
   const toast = useToast();
   const qc = useQueryClient();
   const goes = useDeleteCascade('group', held.state?.held.row.id ?? null);
+  const users = useUsers();
   const remove = async (h: Laned<IamGroup>) => {
     let went: string;
     try {
@@ -96,7 +97,7 @@ function DeleteGroupDialog({ held, onSessionExpired, after }: { held: HeldRow<Ia
     after();
     toast({ title: `Group ${h.row.name} deleted${went}` });
   };
-  const body = (group: IamGroup) => (goes.lines ? deleteGroupText(group, goes.lines) : 'The page is reading the sign-in mapping rules of this group');
+  const body = (group: IamGroup) => (goes.lines ? deleteGroupText(group, goes.lines, users.data) : 'The page is reading the sign-in mapping rules of this group');
   const fail = (e: unknown): string | null => {
     // Deleted elsewhere: the sentence, the dialog or page closes, the row goes.
     if (isGone(e)) {

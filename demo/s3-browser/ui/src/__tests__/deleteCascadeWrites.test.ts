@@ -341,7 +341,7 @@ test('the group read fails after a refusal: the dialog shows the rules as unread
   groups[0].version = gv(groups[0]);
   http.on('GET', `${API}/groups`, () => json({ error: 'internal', message: 'internal server error' }, 500));
   const err = await removeRow(qc, 'group', holdRow(qc, 'group', cached<IamGroup>(qc, qk.groups.list(), 1)), shownNow(qc, 'group', 1)).catch((e: unknown) => e);
-  expect((err as Error).message).toMatch(/so nothing was deleted\. The page could not read the mapping rules that go with it\. The page could not read the stored group: close the dialog and open it again$/);
+  expect((err as Error).message).toBe('Another admin changed the group eng or what goes with it after this page showed it, so nothing was deleted. The page could not read the stored group and the mapping rules that go with it: close the dialog and open it again');
   expect(nextOf(err)).toEqual({ shown: 'unread' });
   await expect(removeRow(qc, 'group', holdRow(qc, 'group', cached<IamGroup>(qc, qk.groups.list(), 1)), nextOf(err))).rejects.toThrow(/could not read the mapping rules that go with the group, so nothing was deleted\. Close the dialog and open it again/);
   expect(sentBody(/groups\/1$/)).toHaveLength(1);

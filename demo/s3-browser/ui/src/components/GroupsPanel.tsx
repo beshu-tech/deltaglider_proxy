@@ -555,7 +555,7 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
                 if (!group) return;
                 // The confirm names the sign-in mapping rules that the delete sends.
                 const { lines, confirmed } = await confirmCascade(qc, 'group', group.id);
-                if (!(await confirmDialog({ title: `Delete group "${group.name}"?`, content: `${deleteGroupText(group, lines)}.`, okText: 'Delete', danger: true }))) return;
+                if (!(await confirmDialog({ title: `Delete group "${group.name}"?`, content: `${deleteGroupText(group, lines, users.length > 0 ? users : undefined)}.`, okText: 'Delete', danger: true }))) return;
                 await handleDelete(confirmed);
               }}>Delete group</Button>
             )}

@@ -3,6 +3,7 @@ import { useId, useRef, useState } from 'react';
 import { createMigrateJob, type BackendInfo } from '../adminApi';
 import { MIRROR_OPTION_LABEL } from '../backendFacts';
 import { describeBucketEncryption } from '../bucketEncryption';
+import { isGone } from '../adminFailure';
 import { ApiError, isSessionExpired } from '../errorHandling';
 import { migrateDropsEncryption, migrateStartArgs, migrateTargets } from '../migratePlan';
 import { qk } from '../queries/keys';
@@ -13,6 +14,7 @@ import { StatusText } from '../kit/Status';
 import { downgradeAckText, migrateEncryptionText, migrateRefusalText, migrateStopText, movesText, targetSubtitle, whileMigratingText } from './bucketJobsView';
 import type { BucketRow } from './bucketsView';
 import { Callout, DialogStatus, Note } from './DialogParts';
+import { useDialogError } from './dialogFailure';
 import { failureSentence } from './errorText';
 
 /**
@@ -29,6 +31,7 @@ export function MigrateDialog({ bucket, backends, onClose, onStarted, onSessionE
   onSessionExpired: () => void;
 }) {
   const qc = useQueryClient();
+  const dialogError = useDialogError(onSessionExpired, onClose);
   const encNote = useId();
   const optNote = useId();
   const [target, setTarget] = useState<string | null>(null);
@@ -60,7 +63,8 @@ export function MigrateDialog({ bucket, backends, onClose, onStarted, onSessionE
       await qc.invalidateQueries({ queryKey: qk.jobs.all() });
       await onStarted(args[1]);
     } catch (e) {
-      if (isSessionExpired(e)) onSessionExpired();
+      // A session end, or a bucket or backend that is gone, closes the dialog.
+      if (isSessionExpired(e) || isGone(e)) dialogError(e, 'The proxy did not start the migration');
       // A refusal names its reason; the dialog says it in its own words, next to the options that change it.
       else if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.detail) setError(migrateRefusalText(e.detail));
       else setError(failureSentence(e, 'The proxy did not start the migration'));
