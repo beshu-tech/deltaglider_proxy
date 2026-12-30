@@ -4113,6 +4113,98 @@ async fn a_group_write_on_a_version_from_before_a_member_change_is_refused() {
     assert_eq!(del(&stored).await.unwrap().status(), StatusCode::NO_CONTENT);
 }
 
+/// Run SQL on the running server's config DB, as a write that skips the admin API would.
+fn config_db_batch(server: &TestServer, sql: &str) {
+    let dir = server.config_path().parent().unwrap().to_path_buf();
+    let key = std::fs::read_to_string(dir.join("deltaglider_config.db.key")).unwrap();
+    let c = rusqlite::Connection::open(dir.join("deltaglider_config.db")).unwrap();
+    c.pragma_update(None, "key", key.trim()).unwrap();
+    c.busy_timeout(std::time::Duration::from_secs(10)).unwrap();
+    c.execute_batch(sql).unwrap();
+}
+
+/// The ids of the groups that the stored user is in (the users list reads no group row).
+async fn groups_of_user(admin: &reqwest::Client, ep: &str, user: i64) -> Vec<i64> {
+    let users: Value = admin
+        .get(format!("{ep}/_/api/admin/users"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let row = users
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["id"] == user)
+        .unwrap();
+    row["group_ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| g.as_i64().unwrap())
+        .collect()
+}
+
+/// A member write that fails to read the group it leaves is one failed commit: the answer is an error only when the change is not saved.
+#[tokio::test]
+async fn a_member_write_that_cannot_read_its_group_back_saves_nothing() {
+    common::expect_server_errors("a member write whose read of the group back fails");
+    let server = TestServer::filesystem().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let api = |p: &str| format!("{ep}/_/api/admin{p}");
+    let id = |u: &Value| u["id"].as_i64().unwrap();
+    let ua = id(&create_user(&admin, &ep, "r53c-ua", json!([])).await);
+    let ub = id(&create_user(&admin, &ep, "r53c-ub", json!([])).await);
+    let (code, g) = json_of(
+        admin
+            .post(api("/groups"))
+            .json(&json!({ "name": "r53c-g", "member_ids": [ub] }))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(code, StatusCode::CREATED, "{g}");
+    let gid = id(&g);
+    // A group row that no read can load: a permission with a blob where the text goes.
+    let broken = |event: &str, row: &str| {
+        format!(
+            "CREATE TRIGGER r53c_{event} AFTER {event} ON group_members BEGIN INSERT INTO group_permissions (group_id, actions, resources, effect) VALUES ({row}.group_id, x'00', '[]', 'Allow'); END;"
+        )
+    };
+
+    config_db_batch(&server, &broken("INSERT", "NEW"));
+    let shown = row_if_match(&admin, &ep, "groups", gid).await;
+    let r = admin
+        .post(api(&format!("/groups/{gid}/members")))
+        .header("if-match", &shown)
+        .json(&json!({ "user_id": ua }))
+        .send()
+        .await
+        .unwrap();
+    let (answered, saved) = (r.status(), groups_of_user(&admin, &ep, ua).await);
+    assert!(
+        answered.is_success() || saved.is_empty(),
+        "add: answered {answered}, and the user is in {saved:?}"
+    );
+
+    config_db_batch(&server, &broken("DELETE", "OLD"));
+    let r = admin
+        .delete(api(&format!("/groups/{gid}/members/{ub}")))
+        .header("if-match", &shown)
+        .send()
+        .await
+        .unwrap();
+    let (answered, saved) = (r.status(), groups_of_user(&admin, &ep, ub).await);
+    assert!(
+        answered.is_success() || saved == [gid],
+        "remove: answered {answered}, and the user is in {saved:?}"
+    );
+}
+
 #[tokio::test]
 async fn a_member_write_against_a_changed_group_is_refused() {
     let server = TestServer::filesystem().await;

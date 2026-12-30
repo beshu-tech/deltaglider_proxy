@@ -394,7 +394,12 @@ pub async fn add_group_member(
     // Name the missing one: the group page may be stale, or the user.
     let row = check_if_match(&sent, &db.get_group_by_id(group_id)?)?;
     db.get_user_by_id(body.user_id)?;
-    db.iam_write(&actor, |tx| tx.add_user_to_group(&row, body.user_id))
+    // The answer is read in the same commit: a failed read saves nothing.
+    let group = db
+        .iam_write(&actor, |tx| {
+            tx.add_user_to_group(&row, body.user_id)?;
+            db.get_group_by_id(group_id)
+        })
         .inspect_err(|e| {
             tracing::warn!(
                 "Failed to add user {} to group {}: {}",
@@ -408,7 +413,6 @@ pub async fn add_group_member(
         user_target(&db, body.user_id),
         group_target(&db, group_id)
     );
-    let group = db.get_group_by_id(group_id);
 
     let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
     drop(db);
@@ -418,7 +422,7 @@ pub async fn add_group_member(
         || audit_log("add_member", "admin", &target, &headers),
     )?;
     tracing::info!("User {} added to group {}", body.user_id, group_id);
-    Ok(Json(versioned(group?, |g| g)))
+    Ok(Json(versioned(group, |g| g)))
 }
 
 /// DELETE /api/admin/groups/:id/members/:user_id — remove a user from a group (`If-Match`:
@@ -437,7 +441,12 @@ pub async fn remove_group_member(
     let db = db.lock().await;
 
     let row = check_if_match(&sent, &db.get_group_by_id(group_id)?)?;
-    db.iam_write(&actor, |tx| tx.remove_user_from_group(&row, user_id))
+    // The answer is read in the same commit: a failed read saves nothing.
+    let group = db
+        .iam_write(&actor, |tx| {
+            tx.remove_user_from_group(&row, user_id)?;
+            db.get_group_by_id(group_id)
+        })
         .inspect_err(|e| {
             tracing::warn!(
                 "Failed to remove user {} from group {}: {}",
@@ -451,7 +460,6 @@ pub async fn remove_group_member(
         user_target(&db, user_id),
         group_target(&db, group_id)
     );
-    let group = db.get_group_by_id(group_id);
 
     let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
     drop(db);
@@ -461,7 +469,7 @@ pub async fn remove_group_member(
         || audit_log("remove_member", "admin", &target, &headers),
     )?;
     tracing::info!("User {} removed from group {}", user_id, group_id);
-    Ok(Json(versioned(group?, |g| g)))
+    Ok(Json(versioned(group, |g| g)))
 }
 
 /// Audit label of a group: `name (id N)`.
