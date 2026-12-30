@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type SetStateAction } from 'react';
 import { useSubmit } from './rowDialog';
 import { useRowForm } from './rowTicks';
 import type { EditBase, MergeOptions, Tick } from './settingWrite';
+import type { RowRead } from './heldRow';
 import type { IamGroup, IamPermission, IamUser } from '../adminApi';
 import { effectiveActions, isPrefixScoped, reconcileActionsForScope } from '../components/permissionActions';
 import { otherConditions, setConditionArray, setConditionValue } from '../components/permissionConditions';
@@ -376,7 +377,7 @@ function actionsOf(checked: string[]): string[] {
 export function PermissionRuleDialog({ subject, edit, merge, save, reread, onCancel, onRemove, onSessionExpired }: {
   subject: string;
   /** The rule's edit; null: a new rule. */
-  edit: EditBase<RuleRow, string | null> | null;
+  edit: EditBase<RuleRow, RowRead | null> | null;
   /** How the ticks name a field (a group's members). */
   merge?: MergeOptions;
   save: (rule: RuleRow, ticks: readonly Tick[]) => Promise<void>;

@@ -2,7 +2,7 @@
 import type { ReactNode } from 'react';
 import { BoxedGroup, CheckRow } from '../kit/BoxedList';
 import { Dialog, type DialogTarget } from '../kit/Dialog';
-import type { Held } from './heldRow';
+import type { Held, Mark } from './heldRow';
 import type { HeldRow, PressOptions } from './useHeldRow';
 
 /** The words of a confirmation, from the held row: they follow the stored row after a refusal. */
@@ -16,10 +16,10 @@ export interface HeldSpec {
 }
 
 /** THE confirm dialog of a row: its words come from the held row, a linked change waits for its tick, the press goes through `press`. */
-export function HeldDialog<R, K, A>({ held, spec, onAction, options }: {
-  held: HeldRow<R, K, A>;
+export function HeldDialog<R, K, A, M extends Mark | null = Mark | null>({ held, spec, onAction, options }: {
+  held: HeldRow<R, K, A, M>;
   spec: (row: R, action: A) => HeldSpec;
-  onAction: (row: Held<R, K>, action: A) => Promise<void>;
+  onAction: (row: Held<R, K, M>, action: A) => Promise<void>;
   options: PressOptions | ((action: A) => PressOptions);
 }) {
   const s = held.state;

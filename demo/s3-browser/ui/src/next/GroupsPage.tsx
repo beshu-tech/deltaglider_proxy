@@ -13,7 +13,7 @@ import { useCloneGroup, useGroups } from '../queries/groups';
 import { qk } from '../queries/keys';
 import { holdRow, iamRowRead, iamRowTarget, laneFor, membersMoved, permissionsRead, permissionsTarget, ruleOf, changeMembers, describeGroup, removeRow } from '../queries/rowWrites';
 import { HeldDialog } from './HeldDialog';
-import { RowStale, type Held } from './heldRow';
+import { RowStale, type Laned, type Mark, type RowRead } from './heldRow';
 import { useHeldRow, type HeldRow } from './useHeldRow';
 import { useUsers } from '../queries/users';
 import { useIsNarrow } from '../useIsNarrow';
@@ -79,10 +79,10 @@ function LoadFailed({ error, onRetry, level }: { error: unknown; onRetry: () => 
 }
 
 /** Delete Group asks first: the members lose its rules, and a new group would have another id. Its words follow the held group. */
-function DeleteGroupDialog({ held, onSessionExpired, after }: { held: HeldRow<IamGroup, unknown, void>; onSessionExpired: () => void; after: () => void }) {
+function DeleteGroupDialog({ held, onSessionExpired, after }: { held: HeldRow<IamGroup, unknown, void, Mark>; onSessionExpired: () => void; after: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
-  const remove = async (h: Held<IamGroup>) => {
+  const remove = async (h: Laned<IamGroup>) => {
     try {
       await removeRow(qc, 'group', h);
     } finally {
@@ -314,7 +314,7 @@ function DescriptionRow({ stored, setting, isDisabled, onStart, takeRefused }: {
 const CHANGED = 'It changed in another tab or by another admin, so nothing was saved';
 
 // A rule dialog: its edit, or null for a new rule.
-type RuleEdit = { edit: EditBase<RuleRow, string | null> | null } | null;
+type RuleEdit = { edit: EditBase<RuleRow, RowRead | null> | null } | null;
 
 /** Settings › Groups › one group: Group, Permissions, Members, Delete. */
 export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { name: string }) {
@@ -333,7 +333,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   const ruleDialog = useRowDialog<NonNullable<RuleEdit>>();
   const ruleEdit = ruleDialog.state;
   const [adding, setAdding] = useState(false);
-  const renameDialog = useRowDialog<{ edit: EditBase<IamGroup, string | null> }>();
+  const renameDialog = useRowDialog<{ edit: EditBase<IamGroup, RowRead | null> }>();
   const renaming = renameDialog.state;
   const deleting = useHeldRow<IamGroup>(laneFor(qc, 'group'));
   const [hidden, setHidden] = useState<Set<number>>(() => new Set());
@@ -347,7 +347,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   // The name this page gave the group itself: its own rename is no news.
   const ownName = useRef<string | null>(null);
   // The group as it was when the user began to type, marked in its write lane; a refusal moves it to the stored group.
-  const described = useRef<Held<IamGroup> | null>(null);
+  const described = useRef<Laned<IamGroup> | null>(null);
   // The text of a save that a stale version refused: the field shows it again.
   const refused = useRef<string | null>(null);
   const describing = useRef<Promise<unknown>>(Promise.resolve());
@@ -410,15 +410,15 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   const subject = `Members of ${group.name}`;
   const done = () => refetchIam(qc);
   const target = permissionsTarget(qc, 'group', group.id);
-  const seen = permissionsRead(group);
+  const seen = permissionsRead(qc, 'group', group);
   // The rule dialog names a member change from the members it opened with.
   const opened = ruleEdit?.edit?.origin.row.member_ids;
   const describe = (path: string, base: object): FieldWords | undefined => {
     const moves = path === 'member_ids' && opened ? membersMoved(qc, opened, (base as RuleRow).member_ids ?? []) : '';
     return moves ? { label: `members: ${moves}`, owner: `group ${group.name}`, tick: `Save the rule for the new member set (${moves})` } : undefined;
   };
-  const ruleWrite: RowWrite<RuleRow, string | null> = { target, noun: 'rule', changed: CHANGED, describe, write: (cur, base, merged) => withRule(cur, base.index, merged) };
-  const renameWrite: RowWrite<IamGroup, string | null> = { target: iamRowTarget(qc, 'group', group.id), noun: 'group', changed: CHANGED };
+  const ruleWrite: RowWrite<RuleRow, RowRead | null> = { target, noun: 'rule', changed: CHANGED, describe, write: (cur, base, merged) => withRule(cur, base.index, merged) };
+  const renameWrite: RowWrite<IamGroup, RowRead | null> = { target: iamRowTarget(qc, 'group', group.id), noun: 'group', changed: CHANGED };
   // A rule list write that the proxy refused: what moved since the page read the group, from the read after the refusal.
   const rulesRefused = (what: string, rulesOnly: string) => () => {
     const now = qc.getQueryData<IamGroup[]>(qk.groups.list())?.find((g) => g.id === group.id);
@@ -446,7 +446,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
         undo: true,
         onAction: () =>
           void page
-            .list(target, { value: permissionsRead({ ...group, permissions: after }).value, version: null }, (cur) => withRuleAt(cur, index, held), {
+            .list(target, { value: permissionsRead(qc, 'group', { ...group, permissions: after }).value, version: null }, (cur) => withRuleAt(cur, index, held), {
               failText: 'The proxy did not restore the rule',
               conflictText: rulesRefused('The rule is not restored yet', `The permission rules of ${group.name} changed since the removal, so the rule is not restored yet`),
               done,
@@ -517,7 +517,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
 
       <BoxedGroup level={2} title="Group">
         <DescriptionRow stored={group.description} setting={description} onStart={() => { described.current = holdRow(qc, 'group', group); }} takeRefused={() => { const t = refused.current; refused.current = null; return t; }} isDisabled={readOnly} />
-        {!readOnly && <ActionRow label="Rename Group…" onPress={() => { const edit = openRow(iamRowRead('group', group), byId(group.id), {}); if (edit) renameDialog.open({ edit }); }} />}
+        {!readOnly && <ActionRow label="Rename Group…" onPress={() => { const edit = openRow(iamRowRead(qc, 'group', group), byId(group.id), {}); if (edit) renameDialog.open({ edit }); }} />}
       </BoxedGroup>
 
       <BoxedGroup level={2} title="Permissions" caption={group.permissions.some((p) => p.effect === 'Deny') ? 'A deny rule wins over an allow rule' : 'Every member gets these rules, added to its own'}>
@@ -583,7 +583,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
           onCancel={ruleDialog.close}
           onSessionExpired={onSessionExpired}
           merge={{ describe }}
-          onRemove={ruleEdit.edit ? () => void removeRule((ruleEdit.edit as EditBase<RuleRow, string | null>).origin.row) : undefined}
+          onRemove={ruleEdit.edit ? () => void removeRule((ruleEdit.edit as EditBase<RuleRow, RowRead | null>).origin.row) : undefined}
           save={async (rule, ticks) => {
             const ed = ruleEdit.edit;
             const claim = ruleDialog.claim();

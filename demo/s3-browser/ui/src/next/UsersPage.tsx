@@ -23,7 +23,7 @@ import { changeMembers, holdRow, laneFor, permissionsRead, permissionsTarget, re
 import { bySlot, openRow, readRowAgain, saveRow, type EditBase, type RowWrite } from './settingWrite';
 import { useCloneUser, useCreateUser, useInvalidateIamLists, useUsers } from '../queries/users';
 import { HeldDialog } from './HeldDialog';
-import type { Held } from './heldRow';
+import type { Laned, RowRead } from './heldRow';
 import { useHeldRow } from './useHeldRow';
 import { getCredentials, setCredentials } from '../s3client';
 import { useIsNarrow } from '../useIsNarrow';
@@ -198,7 +198,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
     }
   };
 
-  const remove = async (h: Held<IamUser>) => {
+  const remove = async (h: Laned<IamUser>) => {
     await removeRow(qc, 'user', h);
     await invalidate();
     toast({ title: `User ${h.row.name} deleted` });
@@ -543,7 +543,7 @@ export function UsersSelectionBar({ selected, onSelectedChange, onSessionExpired
 }
 
 // The rule as it was when its dialog opened (null: a new rule).
-type RuleEdit = { edit: EditBase<IamPermission, string | null> | null } | null;
+type RuleEdit = { edit: EditBase<IamPermission, RowRead | null> | null } | null;
 
 /** Settings › Users › one user: Account, Permissions, Groups, Delete. */
 export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { name: string }) {
@@ -615,7 +615,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
     await refresh();
   };
 
-  const ruleWrite: RowWrite<IamPermission, string | null> = {
+  const ruleWrite: RowWrite<IamPermission, RowRead | null> = {
     target: permissionsTarget(qc, 'user', user.id),
     noun: 'rule',
     changed: 'It changed in another tab or by another admin, so nothing was saved',
@@ -706,7 +706,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
     }
   };
 
-  const remove = async (h: Held<IamUser>) => {
+  const remove = async (h: Laned<IamUser>) => {
     await removeRow(qc, 'user', h);
     await invalidate();
     // Back must not land on the page of a deleted user.
@@ -760,7 +760,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
               leading={<Badge tone={deny ? 'bad' : 'ok'}>{deny ? 'Deny' : 'Allow'}</Badge>}
               title={<span className="kit-mono">{where}</span>}
               subtitle={ruleActionsText(p)}
-              onPress={() => ruleDialog.open({ edit: openRow(permissionsRead(user), bySlot(i), {}) })}
+              onPress={() => ruleDialog.open({ edit: openRow(permissionsRead(qc, 'user', user), bySlot(i), {}) })}
               isDisabled={readOnly}
             />
           );
@@ -810,7 +810,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
           edit={ruleEdit.edit}
           onCancel={ruleDialog.close}
           onSessionExpired={onSessionExpired}
-          onRemove={ruleEdit.edit ? () => void removeRule((ruleEdit.edit as EditBase<IamPermission, string | null>).origin.row) : undefined}
+          onRemove={ruleEdit.edit ? () => void removeRule((ruleEdit.edit as EditBase<IamPermission, RowRead | null>).origin.row) : undefined}
           save={async (rule, ticks) => {
             const ed = ruleEdit.edit;
             const claim = ruleDialog.claim();

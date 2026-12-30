@@ -11,6 +11,7 @@ import { DialogStatus, MergeParts, Note } from './DialogParts';
 import { useSubmit } from './rowDialog';
 import { useRowForm } from './rowTicks';
 import type { EditBase, Tick } from './settingWrite';
+import type { RowRead } from './heldRow';
 import { createGroupRequest, newGroupErrors, RENAME_FORM, renameError, type NewGroupForm } from './groupsView';
 import { fieldSentence } from './usersView';
 
@@ -71,7 +72,7 @@ export function NewGroupDialog({ groups, create, onClose, onSessionExpired }: {
 /** Rename Group: the page moves to the new name. */
 export function RenameGroupDialog({ edit, groups, rename, reread, onClose, onSessionExpired }: {
   /** What the rename merges onto: the read it opened with and the latest read. */
-  edit: EditBase<IamGroup, string | null>;
+  edit: EditBase<IamGroup, RowRead | null>;
   groups: IamGroup[];
   /** `draft`: the group that the rename saves; `ticks`: the fields whose value of yours replaces the other admin's. */
   rename: (name: string, draft: IamGroup, ticks: readonly Tick[]) => Promise<void>;

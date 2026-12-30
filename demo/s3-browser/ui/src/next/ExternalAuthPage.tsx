@@ -19,7 +19,7 @@ import { useAdminConfig, useIamMode } from '../queries/config';
 import { useExternalIdentities } from '../queries/externalIdentities';
 import { holdRow, iamRowRead, iamRowTarget, laneFor, removeRow, switchRow } from '../queries/rowWrites';
 import { HeldDialog } from './HeldDialog';
-import type { Held } from './heldRow';
+import type { Laned, RowRead } from './heldRow';
 import { useHeldRow } from './useHeldRow';
 import { useGroups } from '../queries/groups';
 import { qk } from '../queries/keys';
@@ -60,7 +60,7 @@ import { usePageWrites } from './useSettingWrite';
 import { WriteBanner } from './WriteBanner';
 
 // A dialog holds what Edit merges onto (null: a new item).
-type Edit<T extends object> = { edit: EditBase<T, string | null> | null } | null;
+type Edit<T extends object> = { edit: EditBase<T, RowRead | null> | null } | null;
 const IAM_CHANGED = 'It changed in another tab or by another admin, so nothing was saved';
 /** What a confirm press does to the held provider. */
 type ProviderAction = 'disable' | 'delete';
@@ -144,8 +144,8 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
   const callbackUrl = oauthCallbackUrl(config.data?.oauth_callback_url, window.location.origin);
 
   // A stale row is read again, so the dialog shows the stored values when it opens the next time.
-  const providerWrite = (id: number): RowWrite<AuthProvider, string | null> => ({ ...PROVIDER_MERGE, target: iamRowTarget(qc, 'provider', id), noun: 'provider', changed: IAM_CHANGED });
-  const ruleWrite = (id: number): RowWrite<MappingRule, string | null> => ({ target: iamRowTarget(qc, 'rule', id), noun: 'rule', changed: IAM_CHANGED });
+  const providerWrite = (id: number): RowWrite<AuthProvider, RowRead | null> => ({ ...PROVIDER_MERGE, target: iamRowTarget(qc, 'provider', id), noun: 'provider', changed: IAM_CHANGED });
+  const ruleWrite = (id: number): RowWrite<MappingRule, RowRead | null> => ({ target: iamRowTarget(qc, 'rule', id), noun: 'rule', changed: IAM_CHANGED });
 
   const testSaved = async (p: AuthProvider) => {
     try {
@@ -180,7 +180,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
     void refetch();
     toast(failureToast(message));
   };
-  const pressProvider = async (h: Held<AuthProvider>, action: ProviderAction) => {
+  const pressProvider = async (h: Laned<AuthProvider>, action: ProviderAction) => {
     try {
       if (action === 'disable') await switchRow(qc, 'provider', h, { enabled: false });
       else await removeRow(qc, 'provider', h);
@@ -189,7 +189,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
     }
     toast({ title: action === 'disable' ? `Sign-in with ${providerLabel(h.row)} disabled` : `Provider ${providerLabel(h.row)} deleted` });
   };
-  const pressRule = async (h: Held<MappingRule>) => {
+  const pressRule = async (h: Laned<MappingRule>) => {
     try {
       await removeRow(qc, 'rule', h);
     } finally {
@@ -228,7 +228,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
       ? [[{ id: 'test', label: 'Test Connection', onAction: () => void testSaved(p) }]]
       : [
           [
-            { id: 'edit', label: 'Edit Provider…', onAction: () => providerDialog.open({ edit: openRow(iamRowRead('provider', p), byId(p.id), {}) }) },
+            { id: 'edit', label: 'Edit Provider…', onAction: () => providerDialog.open({ edit: openRow(iamRowRead(qc, 'provider', p), byId(p.id), {}) }) },
             { id: 'test', label: 'Test Connection', onAction: () => void testSaved(p) },
           ],
           [p.enabled ? { id: 'disable', label: 'Disable Provider…', onAction: () => providerAsk.open(p, p.version, 'disable') } : { id: 'enable', label: 'Enable Provider', onAction: () => enable(p) }],
@@ -287,7 +287,7 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
                         label={`${row.title} Menu`}
                         icon="more"
                         sections={[[
-                          { id: 'edit', label: 'Edit Rule…', onAction: () => ruleDialog.open({ edit: openRow(iamRowRead('rule', r), byId(r.id), {}) }) },
+                          { id: 'edit', label: 'Edit Rule…', onAction: () => ruleDialog.open({ edit: openRow(iamRowRead(qc, 'rule', r), byId(r.id), {}) }) },
                           { id: 'delete', label: 'Delete Rule…', onAction: () => ruleAsk.open(r, r.version) },
                         ]]}
                       />

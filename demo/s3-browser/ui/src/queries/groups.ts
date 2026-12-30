@@ -21,7 +21,7 @@ import {
 } from '../adminApi';
 import type { RowRef } from '../adminApi';
 import type { IamPermission } from '../adminApi';
-import type { Held } from '../next/heldRow';
+import type { Laned } from '../next/heldRow';
 import { qk } from './keys';
 import { holdRow, deleteRowRef, duplicateGroup, saveGroup } from './rowWrites';
 import { useInvalidateIamLists } from './users';
@@ -76,7 +76,7 @@ export function useDeleteGroup() {
 
 interface CloneGroupVars {
   /** The group the dialog holds: its version (and its members, when copied) go with the request. */
-  group: Held<IamGroup>;
+  group: Laned<IamGroup>;
   name: string;
   copyMembers: boolean;
 }

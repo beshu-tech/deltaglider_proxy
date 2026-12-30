@@ -18,7 +18,7 @@ import {
   type UpdateUserRequest,
 } from '../adminApi';
 import type { RowRef } from '../adminApi';
-import type { Held } from '../next/heldRow';
+import type { Laned } from '../next/heldRow';
 import { qk } from './keys';
 import { holdRow, deleteRowRef, duplicateUser, saveUser } from './rowWrites';
 
@@ -89,7 +89,7 @@ export function useDeleteUser() {
 
 interface CloneUserVars {
   /** The user the dialog holds: its version and its groups go with the request. */
-  user: Held<IamUser>;
+  user: Laned<IamUser>;
   name: string;
 }
 

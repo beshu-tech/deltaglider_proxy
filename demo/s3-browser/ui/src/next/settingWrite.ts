@@ -3,7 +3,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { ConfigConflictError, getSectionVersioned, SectionRead, SectionVersionMissingError, type SectionApplyResponse, type SectionName } from '../adminApi';
 import { applySection, persistFailureText } from '../applySection';
 import { Refused } from './retryOffer';
-import { RowStale, type Change, type Held } from './heldRow';
+import { RowRead, RowStale, type Change, type Held } from './heldRow';
 import { fieldSentence } from './usersView';
 import { LINKED_FIELDS, MERGE_UNITS, unitOf, WHOLE_FIELDS } from '../mergeUnits';
 import { inSentence } from '../utils';
@@ -344,7 +344,7 @@ export function changedSecrets(before: Prints, after: Prints): ReadonlySet<strin
   return new Set([...new Set([...before.keys(), ...after.keys()])].filter((k) => before.get(k) !== after.get(k)));
 }
 
-const sameVersion = (a: unknown, b: unknown) => (a instanceof SectionRead && b instanceof SectionRead ? a.sameVersion(b) : a === b);
+const sameVersion = (a: unknown, b: unknown) => (a instanceof SectionRead && b instanceof SectionRead ? a.sameVersion(b) : a instanceof RowRead ? a.sameVersion(b) : a === b);
 let reads = 0;
 
 /** Where the row of a dialog is in a read: its index, or -1 (removed). `prev`: the base the dialog holds now. */

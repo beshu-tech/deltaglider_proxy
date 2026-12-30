@@ -8,7 +8,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { QueryClient } from '@tanstack/react-query';
 import { expect, test } from 'vitest';
-import type { IamGroup, IamUser } from '../adminApi';
+import type { IamGroup, IamUser, RowRef } from '../adminApi';
+import type { Held } from '../next/heldRow';
 import { describeGroup, removeRow, saveGroup, saveUser, switchRow, switchUsers } from '../queries/rowWrites';
 
 const SRC = join(import.meta.dirname, '..');
@@ -35,6 +36,7 @@ test('a write takes a held row: a plain row does not type-check', () => {
   const qc = new QueryClient();
   const row = { id: 1, version: 'v1' };
   const [dana, eng] = [{} as IamUser, {} as IamGroup];
+  const unlaned = {} as Held<RowRef, string, null>;
   // Never called: `tsc` is the test, and each line below fails it when the `@ts-expect-error` has no error to expect.
   const never = () => {
     // @ts-expect-error a plain row has no lane mark
@@ -49,6 +51,8 @@ test('a write takes a held row: a plain row does not type-check', () => {
     void switchUsers(qc, [row], true);
     // @ts-expect-error a plain row has no lane mark
     void removeRow(qc, 'user', row);
+    // @ts-expect-error a held row with no lane (useHeldRow given none) has no lane mark
+    void saveUser(qc, unlaned, {});
   };
   expect(never).toBeTypeOf('function');
 });

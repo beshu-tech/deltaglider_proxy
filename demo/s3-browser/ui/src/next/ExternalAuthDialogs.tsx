@@ -12,6 +12,7 @@ import { DialogStatus, MergeParts } from './DialogParts';
 import { useSubmit } from './rowDialog';
 import { useRowForm } from './rowTicks';
 import type { EditBase, Tick } from './settingWrite';
+import type { RowRead } from './heldRow';
 import { failureSentence } from './errorText';
 import { fieldSentence } from './usersView';
 import {
@@ -47,7 +48,7 @@ type ProviderField = 'name' | 'issuerUrl' | 'clientId';
  */
 export function ProviderDialog({ edit, callbackUrl, save, reread, onClose, onSessionExpired }: {
   /** What Edit merges onto (the read it opened with and the latest read); null: a new provider. */
-  edit: EditBase<AuthProvider, string | null> | null;
+  edit: EditBase<AuthProvider, RowRead | null> | null;
   callbackUrl: string;
   /** `draft`: the provider that Edit saves (null for a new one); `ticks`: the fields whose value of yours replaces the other admin's. */
   save: (form: ProviderForm, draft: AuthProvider | null, ticks: readonly Tick[]) => Promise<void>;
@@ -182,7 +183,7 @@ type RuleField = 'matchField' | 'matchValue' | 'groupId';
 /** Add Rule and Edit Rule: who may sign in, and the group a match gets. */
 export function RuleDialog({ edit, groups, providers, save, reread, onClose, onSessionExpired }: {
   /** What Edit merges onto (the read it opened with and the latest read); null: a new rule. */
-  edit: EditBase<MappingRule, string | null> | null;
+  edit: EditBase<MappingRule, RowRead | null> | null;
   groups: IamGroup[];
   providers: AuthProvider[];
   /** `draft`: the rule that Edit saves (null for a new one); `ticks`: the fields whose value of yours replaces the other admin's. */
