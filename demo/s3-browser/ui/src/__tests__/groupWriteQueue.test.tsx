@@ -1,7 +1,7 @@
 // One group row, one write at a time: the page never refuses its own write as "another admin".
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import { RouterProvider } from 'react-aria-components';
 import { beforeEach, expect, test, vi } from 'vitest';
 import GroupsPanel from '../components/GroupsPanel';
@@ -155,6 +155,43 @@ test('user list: Duplicate User shows its result only after the groups list is r
   expect(screen.queryByRole('dialog', { name: 'User Duplicated' })).toBeNull();
   readGroups();
   expect(await screen.findByRole('dialog', { name: 'User Duplicated' })).toBeInTheDocument();
+});
+
+test('group page: a write queued behind another one and refused after the page was left shows its line in the global toast', async () => {
+  const user = userEvent.setup();
+  const WIDER = [{ id: 9, effect: 'Allow', actions: ['*'], resources: ['*'] }];
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  let first = true;
+  http.on('PUT', `${GROUPS}/1`, (req) => () => {
+    if (!first) return Promise.resolve(applyPut(req));
+    first = false;
+    // The description is stored; then another admin widens the group before the page's next write starts.
+    return gate.then(() => {
+      const answer = applyPut(req);
+      store.group = { ...store.group, permissions: WIDER, version: 'gx1' };
+      return answer;
+    });
+  });
+  const Page = () => {
+    const [shown, setShown] = useState(true);
+    return (
+      <>
+        <button onClick={() => setShown(false)}>Leave the page</button>
+        {shown && <GroupDetail name="engineering" navigate={vi.fn()} onSessionExpired={vi.fn()} />}
+      </>
+    );
+  };
+  screenOf(<Page />);
+  await user.type(await screen.findByRole('textbox', { name: 'Description' }), 'Build team{Enter}');
+  await waitFor(() => expect(groupPuts()).toHaveLength(1));
+  await user.click(screen.getByRole('button', { name: 'Remove ci-uploader' }));
+  await user.click(screen.getByRole('button', { name: 'Leave the page' }));
+  expect(screen.queryByRole('textbox', { name: 'Description' })).toBeNull();
+  release();
+  expect(await screen.findByText(/Another admin changed the group engineering \(.*permissions\) after this page showed it, so nothing was saved/)).toBeInTheDocument();
+  expect(groupPuts().map((c) => c.headers['if-match'])).toEqual(['"g1"', '"gm1"']);
+  expect(store.group.member_ids).toEqual([3]);
 });
 
 test('classic group form: Delete is off while the save is in flight', async () => {

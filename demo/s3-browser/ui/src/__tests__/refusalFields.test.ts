@@ -29,7 +29,9 @@ test('the line of a refused group write names Members: a group version covers th
 test('the table of unversioned fields is the NOT_VERSIONED of the proxy rows', () => {
   const rust = readFileSync(join(import.meta.dirname, '../../../../../src/api/admin/row_version.rs'), 'utf8');
   const found = [...rust.matchAll(/impl VersionedRow for (\w+) \{\s*const KIND: &'static str = "([^"]+)";\s*const NOT_VERSIONED: &'static \[&'static str\] = &\[([^\]]*)\];/g)].map((m) => [m[2], [...m[3].matchAll(/"([^"]+)"/g)].map((f) => f[1])] as const);
-  const wanted = Object.fromEntries(found.filter(([, fields]) => fields.length > 0).map(([kind, fields]) => [kind === 'mapping rule' ? 'rule' : kind, fields]));
+  // `updated_at` is in META for every row, so the table does not repeat it.
+  const own = found.map(([kind, fields]) => [kind, fields.filter((f) => f !== 'updated_at')] as const);
+  const wanted = Object.fromEntries(own.filter(([, fields]) => fields.length > 0).map(([kind, fields]) => [kind === 'mapping rule' ? 'rule' : kind, fields]));
   // An external identity is no page row of this table.
   delete wanted['external identity'];
   expect(UNVERSIONED_FIELDS).toEqual(wanted);
