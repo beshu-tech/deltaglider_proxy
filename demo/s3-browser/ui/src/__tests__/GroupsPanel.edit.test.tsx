@@ -129,3 +129,26 @@ test('R18-4 classic: Save on a group deleted elsewhere names it, closes the form
   expect(await screen.findByText('This group no longer exists.')).toBeInTheDocument();
   expect(await screen.findByText('Create the first group')).toBeInTheDocument();
 });
+
+test('R53-1 classic: a save after another admin added bob is refused, and the banner names bob', async () => {
+  const server = storedGroup();
+  const user = userEvent.setup();
+  renderWithQuery(<GroupsPanel initialGroupId={7} />);
+  await user.type(await screen.findByPlaceholderText('Example: Development team access'), 'mine');
+  server.set({ member_ids: [1, 2], version: 'v5' });
+  await user.click(screen.getByTestId('group-save'));
+  expect(await screen.findByText('Another admin changed the group dev (members: bob joined) after you opened it, so nothing was saved')).toBeInTheDocument();
+  expect(server.get().description).toBe('');
+});
+
+test('R53-1 classic: a delete after another admin removed dana is refused, and the banner names dana', async () => {
+  const server = storedGroup();
+  http.on('DELETE', '/_/api/admin/groups/7', (req) => () => (req.headers['if-match'] === `"${server.get().version}"` ? new Response(null, { status: 204 }) : json({ error: 'stale_version', message: 'the group changed' }, 409)));
+  const user = userEvent.setup();
+  renderWithQuery(<GroupsPanel initialGroupId={7} />);
+  await screen.findByTestId('group-name');
+  server.set({ member_ids: [], version: 'v5' });
+  await user.click(screen.getByRole('button', { name: /Delete/ }));
+  await user.click(await screen.findByRole('button', { name: 'Delete' }));
+  expect(await screen.findByText('Another admin changed the group dev (members: dana left) after you opened it, so nothing was saved')).toBeInTheDocument();
+});

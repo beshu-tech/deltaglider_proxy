@@ -15,6 +15,7 @@ import { useCardStyles, SPACE } from './shared-styles';
 import { useFieldValidation } from '../validation';
 import { plainError, type PlainError } from '../plainError';
 import StaleRowAlert from './StaleRowAlert';
+import { useStaleRow } from './useStaleRow';
 import { goneText, isGone } from '../adminFailure';
 import PlainErrorAlert from './PlainErrorAlert';
 import FormField from './FormField';
@@ -86,7 +87,7 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
   const [name, setName] = useState(() => user?.name ?? '');
   const [accessKeyId, setAccessKeyId] = useState(() => user?.access_key_id ?? '');
   const [secretKey, setSecretKey] = useState('');
-  const [stale, setStale] = useState(false);
+  const staleRow = useStaleRow('user', user);
   // The version the fields came from: a list refetch must not move it under the edit.
   const [version, setVersion] = useState(() => user?.version ?? '');
   const [enabled, setEnabled] = useState(() => user?.enabled ?? true);
@@ -161,6 +162,7 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
         };
         const rotated = await updateUserMutation.mutateAsync({ row: { id: user.id, version }, patch: req });
         setVersion(rotated.version);
+        staleRow.saved(rotated);
         if (akChanged || skChanged) {
           const browserAk = getCredentials().accessKeyId;
           // Compare against both old AK and new AK to avoid self-lockout when user changes their own AK
@@ -194,7 +196,7 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
         // The user left the list: the form closes, so the sentence goes where it stays.
         message.error(goneText('user'));
         onDeleted?.();
-      } else if (isStaleVersion(e)) setStale(true);
+      } else if (isStaleVersion(e)) staleRow.refuse();
       else if (fieldError) {
         setServerNameError(fieldError);
         focusFirstInvalid();
@@ -215,7 +217,7 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
       if (isGone(e)) {
         message.error(goneText('user'));
         onDeleted?.();
-      } else if (isStaleVersion(e)) setStale(true);
+      } else if (isStaleVersion(e)) staleRow.refuse();
       else setError(plainError(e, 'The proxy could not delete the user.'));
     } finally {
       setDeleting(false);
@@ -307,7 +309,7 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
         />
       )}
 
-      {stale && <StaleRowAlert what="user" onReload={onReload} />}
+      {staleRow.stale && <StaleRowAlert what="user" changed={staleRow.stale.changed} onReload={onReload} />}
       {error && <PlainErrorAlert error={error} style={{ marginBottom: SPACE.md }} />}
 
       <FormField

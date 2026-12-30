@@ -82,3 +82,15 @@ test('a stale save is refused, and "Load current values" starts the form again f
   await waitFor(() => expect(stored.display_name).toBe('Theirs!'));
   expect(http.callsTo('PUT', `${PATH}/7`).map((c) => c.headers['if-match'])).toEqual(['"p1"', '"p2"']);
 });
+
+test('R53-1 classic: the banner of a refused save names the field that another admin changed, with the provider label', async () => {
+  const PATH = '/_/api/admin/ext-auth/providers';
+  let stored = { ...PROVIDER, version: 'p1' };
+  http.on('GET', PATH, () => json([stored]));
+  http.on('PUT', `${PATH}/7`, () => json({ error: 'stale_version', message: 'the provider changed' }, 409));
+  const user = await openProvider();
+  await user.type(screen.getByDisplayValue('Corp SSO'), ' mine');
+  stored = { ...stored, client_id: 'theirs', extra_config: { allow_local: true }, version: 'p2' };
+  await user.click(screen.getByRole('button', { name: /^Save/ }));
+  expect(await screen.findByText('Another admin changed the provider Corp SSO (client ID, network setting) after you opened it, so nothing was saved')).toBeInTheDocument();
+});

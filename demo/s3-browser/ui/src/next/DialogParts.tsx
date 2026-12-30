@@ -56,7 +56,7 @@ export function Callout({ id, children }: { id?: string; children: string }) {
   );
 }
 
-type TickConflict = { path: string; label: string; mix?: true };
+type TickConflict = { path: string; label: string; mix?: true; tick?: string };
 
 /** The fields that you and another admin changed in one setting: Save waits until each one is ticked. */
 function StaleTicks({ conflicts, ticked, onChange }: { conflicts: ReadonlyArray<TickConflict>; ticked: readonly string[]; onChange: (ticked: string[]) => void }) {
@@ -66,7 +66,7 @@ function StaleTicks({ conflicts, ticked, onChange }: { conflicts: ReadonlyArray<
       {conflicts.map((c) => (
         <CheckRow
           key={c.path}
-          title={c.mix ? `Save with their ${c.label}` : `Replace ${c.label}`}
+          title={c.tick ?? (c.mix ? `Save with their ${c.label}` : `Replace ${c.label}`)}
           isSelected={ticked.includes(c.path)}
           onChange={(on) => onChange(on ? [...ticked, c.path] : ticked.filter((p) => p !== c.path))}
         />

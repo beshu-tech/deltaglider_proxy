@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type SetStateAction } from 'react';
 import { useSubmit } from './rowDialog';
 import { useRowForm } from './rowTicks';
-import type { EditBase, Tick } from './settingWrite';
+import type { EditBase, MergeOptions, Tick } from './settingWrite';
 import type { IamGroup, IamPermission, IamUser } from '../adminApi';
 import { effectiveActions, isPrefixScoped, reconcileActionsForScope } from '../components/permissionActions';
 import { otherConditions, setConditionArray, setConditionValue } from '../components/permissionConditions';
@@ -45,6 +45,7 @@ import {
   secretCloseStep,
   type NewUserForm,
   type PermissionForm,
+  type RuleRow,
 } from './usersView';
 import { useCopy, useSaveText } from './useObjectActions';
 import { Callout, DialogStatus, MergeParts, Note } from './DialogParts';
@@ -372,12 +373,14 @@ function actionsOf(checked: string[]): string[] {
  * sentence of what it grants, and the conditions (collapsed). `save` writes
  * it; `onRemove` (edit only) removes it.
  */
-export function PermissionRuleDialog({ subject, edit, save, reread, onCancel, onRemove, onSessionExpired }: {
+export function PermissionRuleDialog({ subject, edit, merge, save, reread, onCancel, onRemove, onSessionExpired }: {
   subject: string;
   /** The rule's edit; null: a new rule. */
-  edit: EditBase<IamPermission, string | null> | null;
-  save: (rule: IamPermission, ticks: readonly Tick[]) => Promise<void>;
-  reread: (draft: IamPermission) => Promise<string | null>;
+  edit: EditBase<RuleRow, string | null> | null;
+  /** How the ticks name a field (a group's members). */
+  merge?: MergeOptions;
+  save: (rule: RuleRow, ticks: readonly Tick[]) => Promise<void>;
+  reread: (draft: RuleRow) => Promise<string | null>;
   onCancel: () => void;
   onRemove?: () => void;
   onSessionExpired: () => void;
@@ -388,7 +391,7 @@ export function PermissionRuleDialog({ subject, edit, save, reread, onCancel, on
   const buckets = useBucketNames();
   const initial = edit?.origin.row ?? null;
   // After a rebase: the form shows the rule that the save writes.
-  const { form, setForm, draft: rule, ticks } = useRowForm(edit, PERMISSION_FORM);
+  const { form, setForm, draft: rule, ticks } = useRowForm(edit, merge ? { ...PERMISSION_FORM, merge } : PERMISSION_FORM);
   const { effect, resources, actions, conditions, ipText, prefixes } = form;
   const field =
     <K extends keyof PermissionForm>(k: K) =>

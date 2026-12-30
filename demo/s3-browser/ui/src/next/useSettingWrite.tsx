@@ -17,8 +17,8 @@ interface WriteConflict {
 
 interface ListWriteOptions {
   failText: string;
-  /** The banner sentence while the edit waits: what changed elsewhere. */
-  conflictText: string;
+  /** The banner sentence while the edit waits: what changed elsewhere; a function reads it after the refusal's read. */
+  conflictText: string | (() => string);
   /** The toast when the edit no longer applies (its item is gone). */
   goneText?: string;
   /** Refetch what the page shows (after a write and after a conflict). */
@@ -114,7 +114,7 @@ export function usePageWrites(onSessionExpired: () => void, onGone?: () => void,
                 fail(err, opts.failText);
               }
             };
-            setConflict({ text: opts.conflictText, busy: false, reapply: () => void reapply(), discard: () => setConflict(null) });
+            setConflict({ text: typeof opts.conflictText === 'string' ? opts.conflictText : opts.conflictText(), busy: false, reapply: () => void reapply(), discard: () => setConflict(null) });
             await opts.done?.();
           } else if (e instanceof EditGoneError) {
             setConflict(null);

@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { showText } from '../displayText';
 import { Link } from 'react-aria-components';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { createGroup, type IamGroup, type IamPermission } from '../adminApi';
+import { createGroup, type IamGroup } from '../adminApi';
 import { BREAKPOINT } from '../components/shared-styles';
 import { isSessionExpired } from '../errorHandling';
 import { isGone } from '../adminFailure';
@@ -11,7 +11,7 @@ import { withParams } from '../nextUi';
 import { useIamMode } from '../queries/config';
 import { useCloneGroup, useGroups } from '../queries/groups';
 import { qk } from '../queries/keys';
-import { iamRowRead, iamRowTarget, permissionsRead, permissionsTarget, changeMembers, describeGroup, removeRow } from '../queries/rowWrites';
+import { iamRowRead, iamRowTarget, membersMoved, permissionsRead, permissionsTarget, ruleOf, changeMembers, describeGroup, removeRow } from '../queries/rowWrites';
 import { HeldDialog } from './HeldDialog';
 import { RowStale, type Held } from './heldRow';
 import { useHeldRow, type HeldRow } from './useHeldRow';
@@ -44,12 +44,12 @@ import {
 import { FilterField } from './ListParts';
 import { filterItems } from '../masterDetailFilter';
 import { IamReadOnlyBanner, IamSourceNote } from './IamReadOnlyBanner';
-import { byId, bySlot, openRow, readRowAgain, saveRow, type EditBase, type RowWrite } from './settingWrite';
+import { byId, bySlot, openRow, readRowAgain, saveRow, type EditBase, type FieldWords, type RowWrite } from './settingWrite';
 import { leafCaption, settingsHref } from './settingsNav';
 import { PermissionRuleDialog } from './UserDialogs';
 import { useRowDialog } from './rowDialog';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
-import { ruleActionsText, ruleIndex, sqliteUtc, withoutRule, withRule, withRuleAt } from './usersView';
+import { ruleActionsText, ruleIndex, sameRules, sqliteUtc, withoutRule, withRule, withRuleAt, type RuleRow } from './usersView';
 import { WriteBanner } from './WriteBanner';
 import TruncatedName from '../components/TruncatedName';
 
@@ -314,7 +314,7 @@ function DescriptionRow({ stored, setting, isDisabled, onStart, takeRefused }: {
 const CHANGED = 'It changed in another tab or by another admin, so nothing was saved';
 
 // A rule dialog: its edit, or null for a new rule.
-type RuleEdit = { edit: EditBase<IamPermission, string | null> | null } | null;
+type RuleEdit = { edit: EditBase<RuleRow, string | null> | null } | null;
 
 /** Settings › Groups › one group: Group, Permissions, Members, Delete. */
 export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { name: string }) {
@@ -411,11 +411,25 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   const done = () => refetchIam(qc);
   const target = permissionsTarget(qc, 'group', group.id);
   const seen = permissionsRead(group);
-  const ruleWrite: RowWrite<IamPermission, string | null> = { target, noun: 'rule', changed: CHANGED, write: (cur, base, merged) => withRule(cur, base.index, merged) };
+  // The rule dialog names a member change from the members it opened with.
+  const opened = ruleEdit?.edit?.origin.row.member_ids;
+  const describe = (path: string, base: object): FieldWords | undefined => {
+    const moves = path === 'member_ids' && opened ? membersMoved(qc, opened, (base as RuleRow).member_ids ?? []) : '';
+    return moves ? { label: `members: ${moves}`, owner: `group ${group.name}`, tick: `Save the rule for the new member set (${moves})` } : undefined;
+  };
+  const ruleWrite: RowWrite<RuleRow, string | null> = { target, noun: 'rule', changed: CHANGED, describe, write: (cur, base, merged) => withRule(cur, base.index, merged) };
   const renameWrite: RowWrite<IamGroup, string | null> = { target: iamRowTarget(qc, 'group', group.id), noun: 'group', changed: CHANGED };
-  const conflictText = `This change is not saved: the permission rules of ${group.name} changed in another tab or by another admin`;
+  // A rule list write that the proxy refused: what moved since the page read the group, from the read after the refusal.
+  const rulesRefused = (what: string, rulesOnly: string) => () => {
+    const now = qc.getQueryData<IamGroup[]>(qk.groups.list())?.find((g) => g.id === group.id);
+    const moves = now ? membersMoved(qc, group.member_ids, now.member_ids) : '';
+    if (!moves) return rulesOnly;
+    const rules = now && !sameRules(now.permissions, group.permissions) ? ' and its permission rules' : '';
+    return `${what}: the members of ${group.name}${rules} changed in another tab or by another admin (members: ${moves}). Reload and Apply saves it for the new member set`;
+  };
+  const conflictText = rulesRefused('This change is not saved', `This change is not saved: the permission rules of ${group.name} changed in another tab or by another admin`);
 
-  const removeRule = async (held: IamPermission) => {
+  const removeRule = async (held: RuleRow) => {
     ruleDialog.close();
     const index = ruleIndex(group.permissions, held);
     if (index === -1) {
@@ -432,9 +446,9 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
         undo: true,
         onAction: () =>
           void page
-            .list(target, { value: after, version: null }, (cur) => withRuleAt(cur, index, held), {
+            .list(target, { value: permissionsRead({ ...group, permissions: after }).value, version: null }, (cur) => withRuleAt(cur, index, held), {
               failText: 'The proxy did not restore the rule',
-              conflictText: `The permission rules of ${group.name} changed since the removal, so the rule is not restored yet`,
+              conflictText: rulesRefused('The rule is not restored yet', `The permission rules of ${group.name} changed since the removal, so the rule is not restored yet`),
               done,
             })
             .then((restored) => restored && toast({ title: 'Permission rule restored' })),
@@ -517,7 +531,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
               leading={<Badge tone={deny ? 'bad' : 'ok'}>{deny ? 'Deny' : 'Allow'}</Badge>}
               title={<span className="kit-mono">{where}</span>}
               subtitle={ruleActionsText(p)}
-              onPress={() => ruleDialog.open({ edit: openRow(seen, bySlot(i), {}) })}
+              onPress={() => ruleDialog.open({ edit: openRow(seen, bySlot(i, ruleOf), {}) })}
               isDisabled={readOnly}
             />
           );
@@ -568,7 +582,8 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
           edit={ruleEdit.edit}
           onCancel={ruleDialog.close}
           onSessionExpired={onSessionExpired}
-          onRemove={ruleEdit.edit ? () => void removeRule((ruleEdit.edit as EditBase<IamPermission, string | null>).origin.row) : undefined}
+          merge={{ describe }}
+          onRemove={ruleEdit.edit ? () => void removeRule((ruleEdit.edit as EditBase<RuleRow, string | null>).origin.row) : undefined}
           save={async (rule, ticks) => {
             const ed = ruleEdit.edit;
             const claim = ruleDialog.claim();

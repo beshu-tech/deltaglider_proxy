@@ -13,6 +13,7 @@ import { useCardStyles } from './shared-styles';
 import { useFormReload } from '../hooks/useFormReload';
 import { qk } from '../queries/keys';
 import StaleRowAlert from './StaleRowAlert';
+import { useStaleRow } from './useStaleRow';
 import FormField from './FormField';
 import { EmptyState } from './StatePlaceholders';
 import TruncatedName from './TruncatedName';
@@ -344,7 +345,7 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
     // its Add button emits).
     group ? permissionsToRows(group.permissions) : [{ _uiId: freshPermissionRowId(), effect: 'Allow', actions: [], resources: [] }],
   );
-  const [stale, setStale] = useState(false);
+  const staleRow = useStaleRow('group', group);
   // The version the fields came from: a list refetch must not move it under the edit.
   const [version, setVersion] = useState(() => group?.version ?? '');
   // The members as the form read them: a save sends the change against this
@@ -400,6 +401,7 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
           },
         });
         setVersion(saved.version);
+        staleRow.saved(saved);
         // The next save sends its member change against what this one stored.
         setStartMemberIds([...memberIds]);
         markClean();
@@ -431,7 +433,7 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
         // The group left the list: the form closes, so the sentence goes where it stays.
         message.error(goneText('group'));
         onDeleted?.();
-      } else if (isStaleVersion(e)) setStale(true);
+      } else if (isStaleVersion(e)) staleRow.refuse();
       else if (fieldError) {
         setServerNameError(fieldError);
         focusFirstInvalid();
@@ -451,7 +453,7 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
       if (isGone(e)) {
         message.error(goneText('group'));
         onDeleted?.();
-      } else if (isStaleVersion(e)) setStale(true);
+      } else if (isStaleVersion(e)) staleRow.refuse();
       else setError(plainError(e, 'The proxy could not delete the group.'));
     } finally {
       setDeleting(false);
@@ -476,7 +478,7 @@ function GroupForm({ group, users, readOnly = false, onSaved, onDeleted, onCance
         {isEdit ? `${readOnly ? 'View' : 'Edit'}: ${showText(group?.name ?? '')}` : 'New group'}
       </Title>
 
-      {stale && <StaleRowAlert what="group" onReload={onReload} />}
+      {staleRow.stale && <StaleRowAlert what="group" changed={staleRow.stale.changed} onReload={onReload} />}
       {error && <PlainErrorAlert error={error} style={{ marginBottom: 16 }} />}
 
       <FormField label="Name" helpText={readOnly ? undefined : IAM_NAME_HELP} error={nameError} style={{ marginBottom: 24 }}>

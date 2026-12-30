@@ -37,6 +37,7 @@ import {
   type RowRef,
 } from '../adminApi';
 import { RowStale, type Change, type Held } from '../next/heldRow';
+import type { RuleRow } from '../next/usersView';
 import { Refused } from '../next/retryOffer';
 import type { ListTarget } from '../next/settingWrite';
 import { PROVIDER_LABELS } from '../fieldLabels';
@@ -117,13 +118,21 @@ async function memberNames(qc: QueryClient, was: Shown, now: Shown | undefined):
   return namesOf((await afterRefusal(qc, getUsers, qk.users.list())) ?? cached);
 }
 
-/** "members: dana joined, bob left": who joined and who left between two member lists. */
-function membersLabel(was: unknown, now: unknown, userName: UserName): string {
+/** "dana joined, bob left": who joined and who left between two member lists; empty when none moved. */
+function memberMoves(was: unknown, now: unknown, userName: UserName): string {
   const [a, b] = [new Set(Array.isArray(was) ? (was as number[]) : []), new Set(Array.isArray(now) ? (now as number[]) : [])];
   const joined = [...b].filter((id) => !a.has(id)).map((id) => `${userName(id)} joined`);
   const left = [...a].filter((id) => !b.has(id)).map((id) => `${userName(id)} left`);
-  const parts = [...joined, ...left];
-  return parts.length > 0 ? `${fieldLabel('member_ids')}: ${parts.join(', ')}` : fieldLabel('member_ids');
+  return [...joined, ...left].join(', ');
+}
+
+/** `memberMoves` named from the cached users. */
+export const membersMoved = (qc: QueryClient, was: readonly number[], now: readonly number[]): string => memberMoves(was, now, namesOf(qc.getQueryData<IamUser[]>(qk.users.list()) ?? []));
+
+/** "members: dana joined, bob left": who joined and who left between two member lists. */
+function membersLabel(was: unknown, now: unknown, userName: UserName): string {
+  const moves = memberMoves(was, now, userName);
+  return moves ? `${fieldLabel('member_ids')}: ${moves}` : fieldLabel('member_ids');
 }
 
 /** The fields of a row that differ between two reads, with labels: only what a page shows; a new name is shown, as it is how the page finds the row. */
@@ -153,6 +162,13 @@ async function afterRefusal<T extends { id: number }>(qc: QueryClient, read: () 
   else void qc.invalidateQueries({ queryKey: key });
   return rows;
 }
+/** After a refused save of a classic form: the stored row read again, and the words for what changed since `read` ("the group dev (members: bob joined)"). */
+export async function staleChange(qc: QueryClient, kind: 'user' | 'provider' | 'group', read: Shown): Promise<string> {
+  const k = pressOf(kind);
+  const fresh = (await afterRefusal(qc, k.read, k.key))?.find((r) => r.id === read.id);
+  return changedRow(k.noun, read, fresh, fresh ? await memberNames(qc, read, fresh) : undefined);
+}
+
 const nowText = (rows: unknown, noun: string, again: string) => (rows ? `The page shows the stored ${noun} now: ${again}` : `The page could not read the stored ${noun}: reload the page, check it, and ${again}`);
 
 /**
@@ -340,21 +356,34 @@ export function iamRowTarget<N extends keyof IamKinds>(qc: QueryClient, kind: N,
 /** A permission rule as a dialog merges it: no id (the proxy gives new ids on each write), the default effect written out. */
 const ruleRow = (p: IamPermission): IamPermission => ({ id: 0, effect: p.effect ?? 'Allow', actions: p.actions, resources: p.resources, ...(p.conditions && Object.keys(p.conditions).length > 0 ? { conditions: p.conditions } : {}) });
 
-/** The read of the permission rules of a user or a group that a dialog opens on, as `permissionsTarget` reads it. */
-export const permissionsRead = (row: IamUser | IamGroup): { value: IamPermission[]; version: string | null } => ({ value: row.permissions.map(ruleRow), version: row.version ?? null });
+/** The read of the permission rules of a user or a group that a dialog opens on, as `permissionsTarget` reads it; a group's rules carry its members. */
+export const permissionsRead = (row: IamUser | IamGroup): { value: RuleRow[]; version: string | null } => {
+  const members = 'member_ids' in row ? { member_ids: [...row.member_ids].sort((a, b) => a - b) } : {};
+  return { value: row.permissions.map((p) => ({ ...ruleRow(p), ...members })), version: row.version ?? null };
+};
+
+/** The rule of a rule row, without the members it carries. */
+export const ruleOf = ({ member_ids: _m, ...rule }: RuleRow): IamPermission => rule;
 
 /** The permission rules of a user or a group, with the version of the row: a write replaces them all, with If-Match. */
-export function permissionsTarget(qc: QueryClient, kind: 'user' | 'group', id: number): ListTarget<IamPermission[], string | null> {
+export function permissionsTarget(qc: QueryClient, kind: 'user' | 'group', id: number): ListTarget<RuleRow[], string | null> {
   return {
     load: async () => {
       const rows: Array<IamUser | IamGroup> = kind === 'user' ? await getUsers() : await getGroups();
       const row = rows.find((r) => r.id === id);
       if (!row) throw new Error(`The ${kind} was deleted`);
+      if ('member_ids' in row) {
+        // The page and the line that names a member change read the stored group and its members.
+        qc.setQueryData(qk.groups.list(), rows);
+        const cached = qc.getQueryData<IamUser[]>(qk.users.list()) ?? [];
+        if (!row.member_ids.every((m) => cached.some((u) => u.id === m))) await afterRefusal(qc, getUsers, qk.users.list());
+      }
       return permissionsRead(row);
     },
-    put: async (permissions, version) => {
+    put: async (rules, version) => {
       if (!version) throw new Error(NO_VERSION);
       const row = { id, version };
+      const permissions = rules.map(ruleOf);
       await checked<unknown>(() => (kind === 'user' ? saveUser(qc, row, { permissions }) : saveGroup(qc, row, { permissions })));
     },
     same,

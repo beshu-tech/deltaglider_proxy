@@ -30,6 +30,8 @@ export const LINKED_FIELDS: ReadonlyArray<readonly [readonly string[], readonly 
   [['enabled'], ['type', 'url', 'channel', 'bot_token', 'headers']],
   // A provider that one admin turns on never trusts an issuer that the other admin chose.
   [['enabled'], ['issuer_url', 'client_id', 'client_secret', 'extra_config']],
+  // A group's rule never goes to members that the other admin chose.
+  [['effect', 'actions', 'resources', 'conditions'], ['member_ids']],
 ];
 
 /** Object fields that merge as one value, never by inner name: a request rule's condition and answer, a permission's conditions. */

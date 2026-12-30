@@ -41,10 +41,10 @@ beforeEach(() => {
   // The group PUT checks If-Match like the proxy: the version covers the members, so each change moves it.
   http.on('PUT', `${GROUPS}/1`, (req) => () => {
     if (req.headers['if-match'] !== `"${String(store.group.version)}"`) return STALE();
-    const b = req.body as { add_member_ids?: number[]; remove_member_ids?: number[]; description?: string };
+    const b = req.body as { add_member_ids?: number[]; remove_member_ids?: number[]; description?: string; permissions?: unknown[] };
     const members = new Set([...(store.group.member_ids as number[]), ...(b.add_member_ids ?? [])]);
     (b.remove_member_ids ?? []).forEach((id) => members.delete(id));
-    store.group = { ...store.group, ...(b.description !== undefined ? { description: b.description } : {}), member_ids: [...members].sort((x, y) => x - y), version: `gm${++serial}` };
+    store.group = { ...store.group, ...(b.description !== undefined ? { description: b.description } : {}), ...(b.permissions ? { permissions: b.permissions } : {}), member_ids: [...members].sort((x, y) => x - y), version: `gm${++serial}` };
     return json(store.group);
   });
   http.on('DELETE', `${GROUPS}/1`, (req) => () => (req.headers['if-match'] === `"${String(store.group.version)}"` ? new Response(null, { status: 204 }) : STALE()));
@@ -288,4 +288,42 @@ test('selection: when the answer lacks the new version of a changed user, no Und
   await user.click(await screen.findByRole('button', { name: 'Disable' }));
   expect(await screen.findByText('2 users disabled. Undo is not available; reload the page')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+});
+
+test('group page: a rule saved after another admin added dana is refused with a line that names dana; the save waits for a tick that the rule goes to the new member set', async () => {
+  const user = userEvent.setup();
+  screenOf(<GroupDetail name="engineering" navigate={vi.fn()} onSessionExpired={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: /^Allow/ }));
+  const dialog = await screen.findByRole('dialog', { name: 'Edit Permission Rule' });
+  await user.click(within(dialog).getByRole('checkbox', { name: /^Write/ }));
+  addDana();
+  await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
+  expect(await within(dialog).findByText(/^Another admin changed the group engineering after you opened this dialog, so nothing was saved\. Their change stays: members: dana joined\./)).toBeInTheDocument();
+  const tick = within(dialog).getByRole('checkbox', { name: 'Save the rule for the new member set (dana joined)' });
+  expect(within(dialog).getByRole('button', { name: 'Save Rule' })).toBeDisabled();
+  expect(groupPuts()).toHaveLength(1);
+  await user.click(tick);
+  await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
+  await waitFor(() => expect(groupPuts()).toHaveLength(2));
+  expect(groupPuts()[1].headers['if-match']).toBe('"gx1"');
+  expect(groupPuts()[1].body).toEqual({ permissions: [expect.objectContaining({ actions: ['read', 'write'], resources: ['*'] })] });
+  expect(JSON.stringify(groupPuts()[1].body)).not.toContain('member_ids');
+  expect(store.group.member_ids).toEqual([3, 4]);
+});
+
+test('group page: Add Rule after another admin added dana waits in the banner with a line that names dana, and Reload and Apply adds it', async () => {
+  const user = userEvent.setup();
+  screenOf(<GroupDetail name="engineering" navigate={vi.fn()} onSessionExpired={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: 'Add Permission Rule…' }));
+  const dialog = screen.getByRole('dialog', { name: 'Add Permission Rule' });
+  await user.type(within(dialog).getByRole('textbox', { name: 'Bucket and Prefix' }), 'releases/*');
+  await user.click(within(dialog).getByRole('checkbox', { name: /^Write/ }));
+  addDana();
+  await user.click(within(dialog).getByRole('button', { name: 'Add Rule' }));
+  expect(await screen.findByText('This change is not saved: the members of engineering changed in another tab or by another admin (members: dana joined). Reload and Apply saves it for the new member set')).toBeInTheDocument();
+  expect(groupPuts()).toHaveLength(1);
+  await user.click(screen.getByRole('button', { name: 'Reload and Apply' }));
+  await waitFor(() => expect(groupPuts()).toHaveLength(2));
+  expect(groupPuts()[1].headers['if-match']).toBe('"gx1"');
+  expect((store.group.permissions as unknown[]).length).toBe(2);
 });

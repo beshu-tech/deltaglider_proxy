@@ -26,6 +26,7 @@ import { NOT_A_REGEX, plainError } from '../plainError';
 import SectionHeader from './SectionHeader';
 import { useFormReload } from '../hooks/useFormReload';
 import StaleRowAlert from './StaleRowAlert';
+import { useStaleRow } from './useStaleRow';
 import FormField from './FormField';
 import IamSourceBanner from './IamSourceBanner';
 import MappingRuleRow from './MappingRuleRow';
@@ -611,7 +612,7 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
   const updateMutation = useUpdateAuthProvider();
   const deleteMutation = useDeleteAuthProvider();
 
-  const [stale, setStale] = useState(false);
+  const staleRow = useStaleRow('provider', provider);
   // The version the fields came from: a list refetch must not move it under the edit.
   const [version, setVersion] = useState(() => provider?.version ?? '');
   const [formName, setFormName] = useState(() => provider?.name ?? '');
@@ -697,6 +698,7 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
         if (formClientSecret) patch.client_secret = formClientSecret;
         const saved = await updateMutation.mutateAsync({ row: { id: provider.id, version }, patch });
         setVersion(saved.version);
+        staleRow.saved(saved);
         message.success('Provider updated');
       }
       // As in the user form: a typed secret goes with one save.
@@ -704,7 +706,7 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
       markClean({ ...values, formClientSecret: '' });
       onSaved();
     } catch (e) {
-      if (isStaleVersion(e)) setStale(true);
+      if (isStaleVersion(e)) staleRow.refuse();
       else if (e instanceof ApiError && e.status === 400 && serverConfigNameText('authentication provider', e.detail)) {
         setNameRefusal(serverConfigNameText('authentication provider', e.detail));
       } else if (e instanceof ApiError && (e.status === 400 || e.status === 422) && e.detail) setSaveRefusal(e.detail);
@@ -729,7 +731,7 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
       message.success('Provider deleted');
       onDeleted?.();
     } catch (e) {
-      if (isStaleVersion(e)) setStale(true);
+      if (isStaleVersion(e)) staleRow.refuse();
       else {
         message.error(plainError(e, 'The proxy could not delete the provider.').text);
         // Deleted elsewhere: the form goes with the sentence, as after a delete.
@@ -848,7 +850,7 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
         />
       </FormField>
 
-      {stale && <StaleRowAlert what="provider" onReload={onReload} />}
+      {staleRow.stale && <StaleRowAlert what="provider" changed={staleRow.stale.changed} onReload={onReload} />}
       {saveRefusal && (
         <Alert
           type="error"

@@ -13,6 +13,9 @@ import { quantity as plural } from '../utils';
 import { parseRowsArray, type PrefixRow } from '../conditionPrefixRows';
 import type { RowForm } from './settingWrite';
 
+/** A permission rule as its dialog merges it; a group's rule also carries the group's members, as a write gives the rule to them. */
+export type RuleRow = IamPermission & { member_ids?: number[] };
+
 type Conditions = NonNullable<IamPermission['conditions']>;
 
 /** A single sentence as a field message: no final period (a trailing "..", as in ". or ..", stays). */
@@ -316,7 +319,7 @@ export interface PermissionForm {
 }
 
 /** The form of Add Permission Rule and Edit Permission Rule. */
-export const PERMISSION_FORM: RowForm<IamPermission, PermissionForm> = {
+export const PERMISSION_FORM: RowForm<RuleRow, PermissionForm> = {
   formOf: (r) => ({
     effect: r?.effect === 'Deny' ? 'Deny' : 'Allow',
     resources: r && r.resources.length > 0 ? r.resources : [''],
@@ -325,5 +328,12 @@ export const PERMISSION_FORM: RowForm<IamPermission, PermissionForm> = {
     ipText: getConditionValue(r?.conditions, 'IpAddress', 'aws:SourceIp'),
     prefixes: parseRowsArray(getConditionArray(r?.conditions, 'StringLike', 's3:prefix')),
   }),
-  rowOf: (f) => ({ id: 0, effect: f.effect, actions: f.actions, resources: f.resources, ...(f.conditions && Object.keys(f.conditions).length > 0 ? { conditions: f.conditions } : {}) }),
+  rowOf: (f, from) => ({
+    id: 0,
+    effect: f.effect,
+    actions: f.actions,
+    resources: f.resources,
+    ...(f.conditions && Object.keys(f.conditions).length > 0 ? { conditions: f.conditions } : {}),
+    ...(from?.member_ids ? { member_ids: from.member_ids } : {}),
+  }),
 };

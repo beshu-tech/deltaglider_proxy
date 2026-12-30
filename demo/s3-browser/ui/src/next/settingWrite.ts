@@ -176,6 +176,17 @@ export interface MergeOptions {
   derived?: readonly string[];
   /** Paths that an earlier rebase took from the other admin into a unit or linked set with your change (`EditBase.mixed`). */
   mixed?: readonly string[];
+  /** The words for a field from the base: its label, the row that owns it, and its tick line (default: the field's label, this row). */
+  describe?: (path: string, base: object) => FieldWords | undefined;
+}
+
+/** How a sentence names a field that a row carries from another row (a group's members in its rule). */
+export interface FieldWords {
+  label: string;
+  /** The row that owns the field: "group engineering". */
+  owner?: string;
+  /** The tick line while their value goes with your change. */
+  tick?: string;
 }
 
 export interface Conflict {
@@ -187,6 +198,8 @@ export interface Conflict {
   maybe?: true;
   /** A secret whose change no fingerprint shows. */
   unseen?: true;
+  /** The tick line (`FieldWords.tick`). */
+  tick?: string;
 }
 
 export interface Merge<R> {
@@ -235,7 +248,7 @@ export function mergeEdit<R extends object>(origin: R, base: R, draft: R, opts: 
     else merged[top] = { ...(merged[top] as Record<string, unknown> | undefined), [sub]: v };
   };
   const isSecret = (path: string) => opts.isSecret?.(path) ?? false;
-  const label = (path: string) => (isSecret(path) ? `${labelOf(path, labels)} (a secret)` : labelOf(path, labels));
+  const label = (path: string) => opts.describe?.(path, base)?.label ?? (isSecret(path) ? `${labelOf(path, labels)} (a secret)` : labelOf(path, labels));
   const yours = (path: string) => !same(d.get(path), o.get(path));
   const theirs = (path: string) => !same(b.get(path), o.get(path)) || (isSecret(path) && (opts.secretsChanged ? opts.secretsChanged.has(path) : o.has(path) || b.has(path)));
   const top = (path: string) => path.split('\u0000')[0];
@@ -315,7 +328,11 @@ export function mergeEdit<R extends object>(origin: R, base: R, draft: R, opts: 
     const bundle = bundleOf(top(path));
     if (paths.some((p) => bundle.has(top(p)) && yours(p))) conflicts.push({ path, label: label(path), mix: true });
   }
-  return { merged: merged as R, conflicts, kept, adopted, mixed };
+  const ticks = conflicts.map((c) => {
+    const tick = opts.describe?.(c.path, base)?.tick;
+    return tick ? { ...c, tick } : c;
+  });
+  return { merged: merged as R, conflicts: ticks, kept, adopted, mixed };
 }
 
 /** The fingerprints of a row's secrets, by field path; null when the proxy gave none. */
@@ -342,15 +359,16 @@ export const byId =
   <R extends { id: number }>(id: number): Locate<R> =>
   (list) =>
     list.findIndex((r) => r.id === id);
-/** A row with no name (a permission rule): the same rule anywhere, else its slot while every other rule is as it was; else removed. */
+/** A row with no name (a permission rule): the same rule anywhere, else its slot while every other rule is as it was; else removed. `own`: the part of a row that is the rule. */
 export const bySlot =
-  <R>(at: number): Locate<R> =>
+  <R>(at: number, own: (row: R) => unknown = (row) => row): Locate<R> =>
   (list, prev) => {
     if (!prev) return at < list.length ? at : -1;
-    const kept = list.findIndex((r) => same(r, prev.row));
+    const eq = (a: R, b: R) => same(own(a), own(b));
+    const kept = list.findIndex((r) => eq(r, prev.row));
     if (kept !== -1) return kept;
     const was = prev.list.value;
-    return list.length === was.length && list.every((r, j) => j === prev.index || same(r, was[j])) ? prev.index : -1;
+    return list.length === was.length && list.every((r, j) => j === prev.index || eq(r, was[j])) ? prev.index : -1;
   };
 
 /** THE base of a row dialog: ONE read gives the row, the list with its version and the prints probed with it; `of` is the only maker. */
@@ -494,7 +512,8 @@ export async function rebaseOnto<R extends object, K>(
   // The lines that the dialog asks ticks for next: the sentence names the same fields.
   const asked = judgeEdit(next, m.merged, [], opts).pending;
   if (m.kept.length === 0 && asked.length === 0) return { edit: next, text: `${changed}. Your changes are kept: save again to add them to the stored ${noun}` };
-  const parts = [`Another admin changed the ${noun}${name} after you opened this dialog, so nothing was saved`];
+  const owners = [...new Set([...m.adopted, ...asked.map((c) => c.path)].map((path) => opts.describe?.(path, base.row)?.owner ?? `${noun}${name}`))];
+  const parts = [`Another admin changed the ${owners.join(' and the ')} after you opened this dialog, so nothing was saved`];
   if (m.kept.length > 0) parts.push(`Their change stays: ${m.kept.join(', ')}`);
   const labels = (cs: Conflict[]) => cs.map((c) => c.label).join(', ');
   const [sure, unseenOnes, yoursOnes, mixOnes] = [asked.filter((c) => !c.maybe && !c.unseen && !c.mix), asked.filter((c) => c.unseen), asked.filter((c) => c.maybe && !c.unseen), asked.filter((c) => c.mix)];
