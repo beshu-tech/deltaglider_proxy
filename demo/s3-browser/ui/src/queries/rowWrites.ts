@@ -39,6 +39,7 @@ import {
 import { RowStale, type Change, type Held } from '../next/heldRow';
 import { Refused } from '../next/retryOffer';
 import type { ListTarget } from '../next/settingWrite';
+import { inSentence } from '../utils';
 import { qk } from './keys';
 
 type Patch<F extends (row: RowRef, patch: never) => unknown> = Parameters<F>[1];
@@ -100,7 +101,7 @@ const PRESSES = {
 type Press = { read: () => Promise<Shown[]>; save: (qc: QueryClient, row: RowRef, patch: Record<string, unknown>) => Promise<unknown>; remove: (row: RowRef) => Promise<void>; key: readonly unknown[]; noun: string };
 const pressOf = (kind: keyof typeof PRESSES) => PRESSES[kind] as unknown as Press;
 const FIELD_LABELS: Record<string, string> = { issuer_url: 'Issuer URL', client_id: 'Client ID', client_secret: 'Client secret', extra_config: 'Network setting', access_key_id: 'Access key ID', group_ids: 'Groups', member_ids: 'Members', display_name: 'Display name' };
-const fieldLabel = (f: string) => FIELD_LABELS[f] ?? f.charAt(0).toUpperCase() + f.slice(1).replace(/_/g, ' ');
+const fieldLabel = (f: string) => inSentence(FIELD_LABELS[f] ?? f.replace(/_/g, ' '));
 
 /** The fields of a row that differ between two reads, with labels: only what a page shows; a new name is shown, as it is how the page finds the row. */
 function changedFields(shown: object, fresh: object): Change[] {

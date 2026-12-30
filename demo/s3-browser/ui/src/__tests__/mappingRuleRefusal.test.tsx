@@ -66,25 +66,25 @@ const chosen = (dialog: HTMLElement, name: string) => select(dialog, name).selec
 
 test('the other admin changes the Group: the form shows their group, the line names only their change, and the tick writes their group with my value', async () => {
   const { user, dialog } = await refusedEdit({ group_id: 4 });
-  expect(dialog.textContent).toMatch(/Their change stays: Group id/);
+  expect(dialog.textContent).toMatch(/Their change stays: group id/);
   expect(dialog.textContent).not.toMatch(/You both changed/);
   expect(chosen(dialog, 'Group')).toBe('g2');
   expect(within(dialog).getByRole('textbox', { name: 'Value' })).toHaveValue('mine.org');
-  expect(within(dialog).queryByRole('checkbox', { name: 'Replace Group id' })).toBeNull();
+  expect(within(dialog).queryByRole('checkbox', { name: 'Replace group id' })).toBeNull();
   expect(within(dialog).queryByRole('checkbox', { name: /Match value/ })).toBeNull();
   // One unit: their group with my value is a combination neither chose, so Save waits for a named tick.
   expect(within(dialog).getByRole('button', { name: 'Save Rule' })).toBeDisabled();
-  await user.click(within(dialog).getByRole('checkbox', { name: 'Save with their Group id' }));
+  await user.click(within(dialog).getByRole('checkbox', { name: 'Save with their group id' }));
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
   await waitFor(() => expect(rule).toMatchObject({ match_value: 'mine.org', group_id: 4 }));
 });
 
 test('the other admin sets All providers: the form shows it and the tick never writes the old provider', async () => {
   const { user, dialog } = await refusedEdit({ provider_id: null });
-  expect(dialog.textContent).toMatch(/Their change stays: Provider id/);
+  expect(dialog.textContent).toMatch(/Their change stays: provider id/);
   expect(dialog.textContent).not.toMatch(/You both changed/);
   expect(chosen(dialog, 'Provider')).toBe('All providers');
-  await user.click(within(dialog).getByRole('checkbox', { name: 'Save with their Provider id' }));
+  await user.click(within(dialog).getByRole('checkbox', { name: 'Save with their provider id' }));
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
   await waitFor(() => expect(rule).toMatchObject({ match_value: 'mine.org', provider_id: null, group_id: 3 }));
 });
@@ -92,7 +92,7 @@ test('the other admin sets All providers: the form shows it and the tick never w
 test('after the refusal I choose the old group myself: the form shows it, and the save writes it with no other value of mine lost', async () => {
   const { user, dialog } = await refusedEdit({ group_id: 4 });
   await user.selectOptions(select(dialog, 'Group'), 'g1');
-  await waitFor(() => expect(within(dialog).queryByRole('checkbox', { name: 'Save with their Group id' })).toBeNull());
+  await waitFor(() => expect(within(dialog).queryByRole('checkbox', { name: 'Save with their group id' })).toBeNull());
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
   await waitFor(() => expect(rule).toMatchObject({ match_value: 'mine.org', group_id: 3 }));
 });

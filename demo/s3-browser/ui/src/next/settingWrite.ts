@@ -6,6 +6,7 @@ import { Refused } from './retryOffer';
 import { RowStale, type Change, type Held } from './heldRow';
 import { fieldSentence } from './usersView';
 import { LINKED_FIELDS, MERGE_UNITS, unitOf, WHOLE_FIELDS } from '../mergeUnits';
+import { inSentence } from '../utils';
 
 /** What a write may answer: the facts of a section PUT. An IAM write answers none of them. */
 export type WriteAnswer = Partial<Pick<SectionApplyResponse, 'ok' | 'error' | 'warnings' | 'requires_restart' | 'restart_reasons' | 'persist_error'>>;
@@ -203,7 +204,7 @@ export interface Merge<R> {
 
 const labelOf = (path: string, labels: Record<string, string>) => {
   const [top, sub] = path.split('\u0000');
-  const name = labels[top] ?? top.charAt(0).toUpperCase() + top.slice(1).replace(/_/g, ' ');
+  const name = inSentence(labels[top] ?? top.replace(/_/g, ' '));
   return sub === undefined ? name : `${name} ${sub}`;
 };
 

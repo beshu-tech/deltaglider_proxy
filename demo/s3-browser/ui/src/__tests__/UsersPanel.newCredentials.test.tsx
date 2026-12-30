@@ -103,7 +103,7 @@ test('R51-2: classic Duplicate after another admin changed the source user names
   await screen.findByRole('button', { name: 'Duplicate user' });
   users = [{ ...users[0], permissions: [{ id: 9, effect: 'Allow', actions: ['*'], resources: ['*'] }], version: 'u1x' }];
   await user.click(screen.getByRole('button', { name: 'Duplicate user' }));
-  expect(await screen.findByText(/Another admin changed the user dana \(Permissions\)/)).toBeInTheDocument();
+  expect(await screen.findByText(/Another admin changed the user dana \(permissions\)/)).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Duplicate user' }));
   await expectSecretModal(user, 'AKCLONE');
   expect(http.callsTo('POST', '/_/api/admin/users/1/clone').map((c) => c.headers['if-match'])).toEqual(['"u1"', '"u1x"']);

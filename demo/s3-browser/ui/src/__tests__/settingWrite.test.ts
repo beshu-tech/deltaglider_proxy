@@ -130,20 +130,27 @@ describe('mergeEdit and rebaseOnto: the base of a dialog after a refused save', 
     const server = { ...origin, events: ['A', 'B'] };
     const m = mergeEdit(origin, server, { ...origin, name: 'd3' }, opts);
     expect(m.merged).toEqual({ name: 'd3', url: '__redacted__', events: ['A', 'B'], headers: { 'X-Alpha': '__redacted__' } });
-    expect(m.kept).toEqual(['Events']);
+    expect(m.kept).toEqual(['events']);
     expect(m.conflicts).toEqual([]);
   });
 
   test('the headers merge with the receiver as one unit: their new header stays with yours, named, and asks a tick', () => {
     const server = { ...origin, headers: { 'X-Alpha': '__redacted__', 'X-Beta': '__redacted__' } };
     const m = mergeEdit(origin, server, draft, { ...opts, secretsChanged: new Set(['headers\u0000X-Beta']) });
-    expect(m.conflicts).toEqual([{ path: 'headers\u0000X-Beta', label: 'Headers X-Beta (a secret)', mix: true }]);
+    expect(m.conflicts).toEqual([{ path: 'headers\u0000X-Beta', label: 'headers X-Beta (a secret)', mix: true }]);
     expect(m.merged.headers).toEqual({ 'X-Alpha': '__redacted__', 'X-Beta': '__redacted__', 'X-Gamma': 'g' });
+  });
+
+  test('a field name is plain lowercase text in a sentence, except an initialism', () => {
+    const labels = { url: 'URL', select: 'Object filter', bot_token: 'Bot token', access_key_id: 'Access Key ID' };
+    const o = { select: { prefix: 'a' }, url: 'u', bot_token: 'b', access_key_id: 'k', max_size: 1 };
+    const m = mergeEdit(o, { ...o, select: { prefix: 'b' }, url: 'v', bot_token: 'c', access_key_id: 'l', max_size: 2 }, { ...o, select: { prefix: 'c' }, url: 'w', bot_token: 'd', access_key_id: 'm', max_size: 3 }, { labels });
+    expect(m.conflicts.map((c) => c.label)).toEqual(expect.arrayContaining(['object filter prefix', 'URL', 'bot token', 'access key ID', 'max size']));
   });
 
   test('a field that both changed to different values is a conflict, and the merge holds your value', () => {
     const m = mergeEdit(origin, { ...origin, events: ['B'] }, { ...origin, events: ['C'] }, opts);
-    expect(m.conflicts).toEqual([{ path: 'events', label: 'Events' }]);
+    expect(m.conflicts).toEqual([{ path: 'events', label: 'events' }]);
     expect(m.merged.events).toEqual(['C']);
     expect(mergeEdit(origin, { ...origin, events: ['B'] }, { ...origin, events: ['B'] }, opts).conflicts).toEqual([]);
   });
@@ -154,7 +161,7 @@ describe('mergeEdit and rebaseOnto: the base of a dialog after a refused save', 
     expect(mergeEdit(origin, origin, typed, { ...opts, secretsChanged: new Set(['url']) }).conflicts).toEqual([{ path: 'url', label: 'URL (a secret)' }]);
     expect(mergeEdit(origin, origin, typed, { ...opts, secretsChanged: null }).conflicts).toEqual([
       { path: 'url', label: 'URL (a secret)', maybe: true, unseen: true },
-      { path: 'headers\u0000X-Alpha', label: 'Headers X-Alpha (a secret)', maybe: true, unseen: true },
+      { path: 'headers\u0000X-Alpha', label: 'headers X-Alpha (a secret)', maybe: true, unseen: true },
     ]);
     const untouched = mergeEdit(origin, origin, { ...origin, name: 'd3' }, { ...opts, secretsChanged: new Set(['url']) });
     expect(untouched.conflicts).toEqual([]);
@@ -168,7 +175,7 @@ describe('mergeEdit and rebaseOnto: the base of a dialog after a refused save', 
     expect(r?.edit.base?.row).toEqual(server);
     expect(r?.edit.base?.list.version).toBe('v2');
     expect(r?.edit.secretsChanged).toEqual(new Set(['url']));
-    expect(r?.text).toBe('Another admin changed the destination d2 after you opened this dialog, so nothing was saved. Their change stays: URL (a secret), Events. Their change and yours are parts of one setting, so the save writes them together: URL (a secret). Tick each one to save the values that the form shows, then save again');
+    expect(r?.text).toBe('Another admin changed the destination d2 after you opened this dialog, so nothing was saved. Their change stays: URL (a secret), events. Their change and yours are parts of one setting, so the save writes them together: URL (a secret). Tick each one to save the values that the form shows, then save again');
   });
 
   test('a read that moved only the version (or set a field back) is still the next base, with the caller sentence', async () => {

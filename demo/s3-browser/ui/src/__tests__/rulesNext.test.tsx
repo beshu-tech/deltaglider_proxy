@@ -139,7 +139,7 @@ test('Delete Rule of a rule that changed elsewhere sends no delete, names the ch
   stored = { body: { replication: { enabled: true, rules: [{ ...R1, interval: '2h' }] } }, version: 2 };
   const dialog = await screen.findByRole('alertdialog');
   await user.click(within(dialog).getByRole('button', { name: 'Delete Rule' }));
-  expect(await within(dialog).findByText(/Another admin changed the rule r1 \(Interval\) after this dialog opened, so nothing was saved\. The dialog shows the stored rule now: press again/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Another admin changed the rule r1 \(interval\) after this dialog opened, so nothing was saved\. The dialog shows the stored rule now: press again/)).toBeInTheDocument();
   expect(deletes()).toHaveLength(0);
   await user.click(within(dialog).getByRole('button', { name: 'Delete Rule' }));
   await waitFor(() => expect(deletes()).toHaveLength(1));
@@ -308,7 +308,7 @@ const r1 = () => (stored.body.replication as { rules: ReplicationRuleConfig[] })
 
 test('after a refused save of a rule that changed elsewhere the dialog takes the stored rule as its base, keeps the draft, and the next save adds it to the other admin change', async () => {
   const { user, dialog } = await editThenOther({ interval: '12h' });
-  expect(await within(dialog).findByText(/Another admin changed the rule r1 after you opened this dialog, so nothing was saved\. Their change stays: Interval\. Your changes are kept/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Another admin changed the rule r1 after you opened this dialog, so nothing was saved\. Their change stays: interval\. Your changes are kept/)).toBeInTheDocument();
   expect(within(dialog).getByRole('switch', { name: 'Delete on Destination' })).toBeChecked();
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
   await waitFor(() => expect(r1().replicate_deletes).toBe(true));
@@ -323,10 +323,10 @@ test('a field that both admins changed asks a tick before the save replaces the 
     await u.clear(interval);
     await u.type(interval, '6h');
   });
-  expect(await within(dialog).findByText(/You both changed: Interval\. Tick each one that your value must replace/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/You both changed: interval\. Tick each one that your value must replace/)).toBeInTheDocument();
   const save = within(dialog).getByRole('button', { name: 'Save Rule' });
   expect(save).toBeDisabled();
-  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace Interval' }));
+  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace interval' }));
   await user.click(save);
   await waitFor(() => expect(r1().interval).toBe('6h'));
   expect(r1().replicate_deletes).toBe(true);
@@ -377,6 +377,30 @@ test('Stop Run names the run of the row, and a run on another instance names tha
   }
   const sent = http.calls.filter((c) => c.method === 'POST' && c.path.includes('/kill')).map((c) => c.path.split('?')[1]);
   expect(sent).toEqual(['run_id=9', 'run_id=3&instance=i-2']);
+});
+
+test.each(['replication', 'lifecycle'] as const)('Stop Run of a run that the other admin already stopped closes with a toast (%s)', async (kind) => {
+  const name = kind === 'replication' ? 'r1' : 'l1';
+  http.on('GET', '/_/api/admin/jobs', () => json({ workers: {}, jobs: [row(kind, name, { status: 'running', run_id: 4 } as Partial<JobRow>)] }));
+  http.on('POST', `/_/api/admin/jobs/${kind}%3A${name}/kill`, json({ error: `run 4 of rule '${name}' is not running` }, 409));
+  const user = userEvent.setup();
+  view(kind);
+  await user.click(within(await openMenu(name)).getByRole('menuitem', { name: 'Stop Run…' }));
+  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Stop Run' }));
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  expect(await screen.findByText(/is not running/i)).toBeInTheDocument();
+  expect(http.calls.filter((c) => c.path.includes('/kill'))).toHaveLength(1);
+});
+
+test('Pause of a running rule that the proxy refuses with a 409 closes with a toast', async () => {
+  http.on('GET', '/_/api/admin/jobs', () => json({ workers: {}, jobs: [row('replication', 'r1', { status: 'running', run_id: 4 } as Partial<JobRow>)] }));
+  http.on('POST', '/_/api/admin/jobs/replication%3Ar1/pause', json({ error: "rule 'r1' cannot be paused now" }, 409));
+  const user = userEvent.setup();
+  view('replication');
+  await user.click(within(await openMenu('r1')).getByRole('menuitem', { name: 'Pause' }));
+  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Pause' }));
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  expect(await screen.findByText(/cannot be paused now/i)).toBeInTheDocument();
 });
 
 test('Resume of a paused rule with deletes asks first', async () => {
@@ -545,12 +569,12 @@ test('a tick kept from the first refusal must not cover a new value of the same 
     await u.clear(interval);
     await u.type(interval, '6h');
   });
-  expect(await within(dialog).findByText(/You both changed: Interval/)).toBeInTheDocument();
-  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace Interval' }));
+  expect(await within(dialog).findByText(/You both changed: interval/)).toBeInTheDocument();
+  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace interval' }));
   // Admin C writes the same field after the tick: the second Save is refused and rebased.
   stored = { body: { ...stored.body, replication: { ...(stored.body.replication as object), rules: [{ ...R1, interval: '48h' }] } }, version: 3 };
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
-  expect(await within(dialog).findByText(/You both changed: Interval/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/You both changed: interval/)).toBeInTheDocument();
   // Invariant: C's value needs a fresh tick, so Save waits.
   expect(within(dialog).getByRole('button', { name: 'Save Rule' })).toBeDisabled();
 });
@@ -561,8 +585,8 @@ test('a third admin who sets a field back to the opened value must not make the 
     await u.clear(interval);
     await u.type(interval, '6h');
   });
-  expect(await within(dialog).findByText(/You both changed: Interval/)).toBeInTheDocument();
-  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace Interval' }));
+  expect(await within(dialog).findByText(/You both changed: interval/)).toBeInTheDocument();
+  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace interval' }));
   stored = { body: { ...stored.body, replication: { ...(stored.body.replication as object), rules: [{ ...R1 }] } }, version: 3 };
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
   await screen.findByText(/storage settings changed/);
@@ -581,7 +605,7 @@ test('after a rebase the effect note describes the merged rule that the save wri
     await u.clear(interval);
     await u.type(interval, '2h');
   });
-  expect(await within(dialog).findByText(/Their change stays: Destination bucket/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Their change stays: destination bucket/)).toBeInTheDocument();
   expect(within(dialog).queryByText(/stay there: the proxy does not delete them/)).toBeNull();
 });
 

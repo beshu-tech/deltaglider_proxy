@@ -32,6 +32,6 @@ test('the objects of an event destination (select) merge as one unit: their buck
   const base = { ...origin, select: { bucket: 'b', prefix: '' } };
   const draft = { ...origin, select: { bucket: 'a', prefix: 'x/' } };
   const m = mergeEdit(origin, base, draft);
-  expect(m.conflicts).toEqual([{ path: 'select\u0000bucket', label: 'Select bucket', mix: true }]);
+  expect(m.conflicts).toEqual([{ path: 'select\u0000bucket', label: 'select bucket', mix: true }]);
   expect(m.merged.select).toEqual({ bucket: 'b', prefix: 'x/' });
 });

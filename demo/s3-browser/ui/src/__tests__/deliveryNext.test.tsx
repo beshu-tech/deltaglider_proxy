@@ -148,7 +148,7 @@ const hook = () => (stored.body.event_delivery as { destinations: Array<Record<s
 
 test('after a refused save the dialog takes the stored destination as its base, keeps the draft, and the next save adds it to the other admin change', async () => {
   const { user, dialog } = await editThenOther({ events: ['ObjectDeleted'] }, async (d, u) => u.type(within(d).getByRole('textbox', { name: 'Prefix' }), 'app/'));
-  expect(await within(dialog).findByText(/Another admin changed the destination ci-hook after you opened this dialog, so nothing was saved\. Their change stays: Events\. Your changes are kept/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Another admin changed the destination ci-hook after you opened this dialog, so nothing was saved\. Their change stays: events\. Your changes are kept/)).toBeInTheDocument();
   expect(within(dialog).getByRole('textbox', { name: 'Prefix' })).toHaveValue('app/');
   await user.click(within(dialog).getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -160,10 +160,10 @@ test('after a refused save the dialog takes the stored destination as its base, 
 
 test('a field that both admins changed asks a tick before the save replaces the other admin value', async () => {
   const { user, dialog } = await editThenOther({ select: { prefix: 'other/' } }, async (d, u) => u.type(within(d).getByRole('textbox', { name: 'Prefix' }), 'app/'));
-  expect(await within(dialog).findByText(/You both changed: Which objects prefix\. Tick each one that your value must replace/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/You both changed: object filter prefix\. Tick each one that your value must replace/)).toBeInTheDocument();
   const save = within(dialog).getByRole('button', { name: 'Save' });
   expect(save).toBeDisabled();
-  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace Which objects prefix' }));
+  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace object filter prefix' }));
   expect(save).toBeEnabled();
   await user.click(save);
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -177,7 +177,7 @@ test('a secret that another admin changed is named by its fingerprint; an untouc
   });
   expect(await within(dialog).findByText(/Their change stays: URL \(a secret\)/)).toBeInTheDocument();
   expect(dialog.textContent).not.toMatch(/fp:|9999/);
-  // Which objects and the receiver are linked: your prefix goes to their URL only after a tick.
+  // The object filter and the receiver are linked: your prefix goes to their URL only after a tick.
   expect(within(dialog).getByRole('button', { name: 'Save' })).toBeDisabled();
   await user.click(within(dialog).getByRole('checkbox', { name: 'Save with their URL (a secret)' }));
   await user.click(within(dialog).getByRole('button', { name: 'Save' }));
@@ -577,7 +577,7 @@ test('a secret rotated after the refusal read its prints is not overwritten by a
     await u.type(within(d).getByLabelText('URL'), 'https://new.example/in');
   }, { name: 'ci-hook', type: 'webhook', url: MASK });
   // Their events and your URL are one link: their events stay, named, and wait for a tick.
-  expect(await within(dialog).findByText(/Their change stays: Events/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Their change stays: events/)).toBeInTheDocument();
   expect(dialog.textContent).not.toMatch(/You both changed: [^.]*Events/);
   for (const box of within(dialog).getAllByRole('checkbox', { name: /^(Replace|Save with their) / })) await user.click(box);
   await user.click(within(dialog).getByRole('button', { name: 'Save' }));
@@ -597,7 +597,7 @@ test('a refusal whose fresh read fails leaves no base: Save waits, Read Again re
   expect(within(dialog).getByRole('button', { name: 'Save' })).toBeDisabled();
   down = false;
   await user.click(within(dialog).getByRole('button', { name: 'Read Again' }));
-  expect(await within(dialog).findByText(/Their change stays: Events/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Their change stays: events/)).toBeInTheDocument();
   expect(within(dialog).getByRole('textbox', { name: 'Prefix' })).toHaveValue('app/');
   await user.click(within(dialog).getByRole('button', { name: 'Save' }));
   await waitFor(() => expect((hook().select as { prefix?: string }).prefix).toBe('app/'));
@@ -607,8 +607,8 @@ test('a refusal whose fresh read fails leaves no base: Save waits, Read Again re
 
 test('after a rebase the effect note describes the merged destination that the save writes', async () => {
   const { dialog } = await editThenOther({ events: ['ObjectDeleted'] }, async (d, u) => u.type(within(d).getByRole('textbox', { name: 'Prefix' }), 'app/'));
-  expect(await within(dialog).findByText(/Their change stays: Events/)).toBeInTheDocument();
-  expect(within(dialog).getByText(/From now it gets object deleted for objects under app\//)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Their change stays: events/)).toBeInTheDocument();
+  expect(within(dialog).getByText(/From now it gets events of kind object deleted for objects under app\//)).toBeInTheDocument();
 });
 
 
@@ -676,11 +676,11 @@ test('R51-1: Turn On after another admin changed the scope names it, shows their
   expect(ask).toHaveTextContent('objects in nb2/mine/');
   otherAdmin([{ ...OFF_HOOK, select: { bucket: 'nb2', prefix: 'other/' } }, BOT]);
   await user.click(within(ask).getByRole('button', { name: 'Turn On' }));
-  expect(await within(ask).findByText(/Another admin changed the destination ci-hook \(Which objects prefix\) after this dialog opened, so nothing was saved/)).toBeInTheDocument();
+  expect(await within(ask).findByText(/Another admin changed the destination ci-hook \(object filter prefix\) after this dialog opened, so nothing was saved/)).toBeInTheDocument();
   expect(ask).toHaveTextContent('objects in nb2/other/');
   expect(ask).not.toHaveTextContent('nb2/mine/');
   expect(within(ask).getByRole('button', { name: 'Turn On' })).toBeDisabled();
-  await user.click(within(ask).getByRole('checkbox', { name: 'Turn On with their Which objects prefix' }));
+  await user.click(within(ask).getByRole('checkbox', { name: 'Turn On with their object filter prefix' }));
   await user.click(within(ask).getByRole('button', { name: 'Turn On' }));
   await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   expect(puts().map((p) => p.headers['if-match'])).toEqual(['"v1"', '"v2"']);
@@ -725,7 +725,7 @@ test('R51-1: Turn Off and Delete refused for a change elsewhere stay open, and t
   const del = await screen.findByRole('alertdialog', { name: 'Delete Destination ops-bot?' });
   otherAdmin([{ ...HOOK, enabled: false }, { ...BOT, channel: '#all' }]);
   await user.click(within(del).getByRole('button', { name: 'Delete' }));
-  expect(await within(del).findByText(/Another admin changed the destination ops-bot \(Channel\)/)).toBeInTheDocument();
+  expect(await within(del).findByText(/Another admin changed the destination ops-bot \(channel\)/)).toBeInTheDocument();
   await user.click(within(del).getByRole('button', { name: 'Delete' }));
   await waitFor(() => expect(delivery().destinations).toEqual([{ ...HOOK, enabled: false }]));
 });

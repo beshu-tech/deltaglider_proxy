@@ -88,7 +88,7 @@ test('Duplicate User after another admin widened a group of the user is refused,
   const dialog = await openDuplicateUser(user);
   store.groups = [{ ...g(1, 'Engineering', [3]), permissions: WIDER, version: 'g1x' }, g(2, 'Ops', [])];
   await user.click(within(dialog).getByRole('button', { name: 'Duplicate User' }));
-  expect(await within(dialog).findByText(/Another admin changed the group Engineering \(Permissions\) after this page showed it, so nothing was saved\. The page shows the stored users and groups now: press Duplicate again/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Another admin changed the group Engineering \(permissions\) after this page showed it, so nothing was saved\. The page shows the stored users and groups now: press Duplicate again/)).toBeInTheDocument();
   expect(screen.queryByRole('dialog', { name: 'User Duplicated' })).toBeNull();
   expect(userClones()).toHaveLength(1);
   await user.click(within(dialog).getByRole('button', { name: 'Duplicate User' }));
@@ -105,7 +105,7 @@ test('Duplicate User after another admin added the user to a group is refused an
   store.users = [{ ...CI, group_ids: [1, 2] }, DANA];
   store.groups = [g(1, 'Engineering', [3]), g(2, 'Ops', [3])];
   await user.click(within(dialog).getByRole('button', { name: 'Duplicate User' }));
-  expect(await within(dialog).findByText(/Another admin changed the group Ops \(Members\) after this page showed it, so nothing was saved/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Another admin changed the group Ops \(members\) after this page showed it, so nothing was saved/)).toBeInTheDocument();
   await user.click(within(dialog).getByRole('button', { name: 'Duplicate User' }));
   await screen.findByRole('dialog', { name: 'User Duplicated' });
   expect(userClones()[1].body).toEqual({ name: 'ci-uploader-copy', groups: [{ id: 1, version: 'g1' }, { id: 2, version: 'g2' }] });
@@ -119,7 +119,7 @@ test('Duplicate User after another admin changed the source user names the chang
   const dialog = await openDuplicateUser(user);
   store.users = [{ ...CI, permissions: WIDER, version: 'u3x' }, DANA];
   await user.click(within(dialog).getByRole('button', { name: 'Duplicate User' }));
-  expect(await within(dialog).findByText(/Another admin changed the user ci-uploader \(Permissions\) after this page showed it, so nothing was saved\. The page shows the stored users and groups now: press Duplicate again/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Another admin changed the user ci-uploader \(permissions\) after this page showed it, so nothing was saved\. The page shows the stored users and groups now: press Duplicate again/)).toBeInTheDocument();
 });
 
 test('Duplicate Group after another admin renamed the group names the new name', async () => {
@@ -130,7 +130,7 @@ test('Duplicate Group after another admin renamed the group names the new name',
   const dialog = await screen.findByRole('dialog', { name: 'Duplicate Group Engineering' });
   store.groups = [{ ...g(1, 'Platform', [3]), version: 'g1x' }, g(2, 'Ops', [])];
   await user.click(within(dialog).getByRole('button', { name: 'Duplicate Group' }));
-  expect(await within(dialog).findByText(/Another admin changed the group Engineering \(Name: now Platform\) after this page showed it/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Another admin changed the group Engineering \(name: now Platform\) after this page showed it/)).toBeInTheDocument();
 });
 
 test('Duplicate Group sends the version of the group and the members the page shows; a widened group is refused and named', async () => {
@@ -142,7 +142,7 @@ test('Duplicate Group sends the version of the group and the members the page sh
   await user.click(within(dialog).getByRole('checkbox', { name: 'Copy the 1 member into the new group' }));
   store.groups = [{ ...g(1, 'Engineering', [3]), permissions: WIDER, version: 'g1x' }, g(2, 'Ops', [])];
   await user.click(within(dialog).getByRole('button', { name: 'Duplicate Group' }));
-  expect(await within(dialog).findByText(/Another admin changed the group Engineering \(Permissions\) after this page showed it, so nothing was saved\. The page shows the stored group now: press Duplicate again/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Another admin changed the group Engineering \(permissions\) after this page showed it, so nothing was saved\. The page shows the stored group now: press Duplicate again/)).toBeInTheDocument();
   expect(groupClones().map((c) => [c.headers['if-match'], c.body])).toEqual([['"g1"', { name: 'Engineering-copy', member_ids: [3] }]]);
   await user.click(within(dialog).getByRole('button', { name: 'Duplicate Group' }));
   await waitFor(() => expect(navigate).toHaveBeenCalledWith('/_/admin/access/groups/Engineering-copy?ui=next'));
@@ -170,7 +170,7 @@ test('R51-1: Delete User after another admin changed the user names it, and the 
   const dialog = await screen.findByRole('alertdialog', { name: 'Delete User dana?' });
   store.users = [CI, { ...DANA, enabled: false, version: 'u4x' }];
   await user.click(within(dialog).getByRole('button', { name: 'Delete User' }));
-  expect(await within(dialog).findByText(/Another admin changed the user dana \(Enabled\) after this page showed it, so nothing was saved/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Another admin changed the user dana \(enabled\) after this page showed it, so nothing was saved/)).toBeInTheDocument();
   await user.click(within(dialog).getByRole('button', { name: 'Delete User' }));
   await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   expect(http.callsTo('DELETE', `${USERS}/4`).map((c) => c.headers['if-match'])).toEqual(['"u4"', '"u4x"']);
@@ -185,7 +185,7 @@ test('R51-1: Delete Group after another admin changed the group names it, and th
   const dialog = await screen.findByRole('alertdialog', { name: 'Delete Group Ops?' });
   store.groups = [g(1, 'Engineering', [3]), { ...g(2, 'Ops', [4]), version: 'g2x' }];
   await user.click(within(dialog).getByRole('button', { name: 'Delete Group' }));
-  expect(await within(dialog).findByText(/Another admin changed the group Ops \(Members\)/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Another admin changed the group Ops \(members\)/)).toBeInTheDocument();
   // The words follow the stored group: it has a member now.
   expect(dialog).toHaveTextContent(/1 member/);
   await user.click(within(dialog).getByRole('button', { name: 'Delete Group' }));

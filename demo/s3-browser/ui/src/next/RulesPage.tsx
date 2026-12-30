@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ConfigConflictError, getJob, getJobRuns, getSectionVersioned, killRun, runJobAction, SectionVersionMissingError, type LifecycleRuleConfig, type ReplicationRuleConfig, type SectionRead, type StorageSectionBody } from '../adminApi';
 import { applySection } from '../applySection';
 import { ApiError, isSessionExpired } from '../errorHandling';
-import { isGone } from '../adminFailure';
+import { isGone, isStateChanged } from '../adminFailure';
 import type { JobRow, PeerRun } from '../jobsView';
 import { useBucketOrigins } from '../queries/backends';
 import { useJobs } from '../queries/jobs';
@@ -270,8 +270,8 @@ function RulesView({ kind, search, navigate, onSessionExpired }: { kind: RuleKin
         onSessionExpired();
         return null;
       }
-      // Deleted elsewhere: the sentence, the dialog closes, the row goes.
-      if (isGone(e)) {
+      // Changed elsewhere (gone, or a 409): the sentence, the dialog closes, the rows read again. THE rule of Pause, Resume and Stop.
+      if (isStateChanged(e)) {
         await done();
         toast(failureToast(failureSentence(e, failText)));
         return null;

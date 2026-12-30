@@ -209,7 +209,7 @@ test('a rule changed elsewhere since the dialog opened is not overwritten', asyn
   const dialog = await screen.findByRole('dialog', { name: 'Edit Rule' });
   stored = { blocks: [BAD_IPS, { ...MAINT, match: { bucket: 'nightly' } }, ZIPS], version: 2 };
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
-  expect(await within(dialog).findByText(/nothing was saved\. Their change stays: When a request matches\. Your changes are kept/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/nothing was saved\. Their change stays: when a request matches\. Your changes are kept/)).toBeInTheDocument();
   expect(within(dialog).getByRole('textbox', { name: 'Bucket' })).toHaveValue('nightly');
   expect(stored.blocks[1]).toEqual({ ...MAINT, match: { bucket: 'nightly' } });
 });

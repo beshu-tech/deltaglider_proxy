@@ -113,7 +113,7 @@ describe('each row dialog family: after a refusal their change stays in the form
   test('group rename: their description stays, my name is mine, no tick', async () => {
     const seed = { id: 3, name: 'eng', description: 'Build', permissions: [], member_ids: [], created_at: '', version: 'g1' } as unknown as IamGroup;
     const out = await refused(RENAME_FORM, seed, (r) => ({ ...r, description: 'Theirs' }), () => 'platform');
-    expect(out.text).toMatch(/Their change stays: Description/);
+    expect(out.text).toMatch(/Their change stays: description/);
     expect(out.judged.waits).toBe(false);
     expect(out.form).toBe('platform');
     expect(out.written).toMatchObject({ name: 'platform', description: 'Theirs' });
@@ -132,7 +132,7 @@ describe('the tick of their value', () => {
     const form = binding.formOf(edit.shown, out.form);
     expect(form.groupId).toBe('5');
     const j = judgeEdit(edit, binding.rowOf(form, edit.from), out.ticks);
-    expect(j.pending).toEqual([{ path: 'group_id', label: 'Group id', mix: true }]);
+    expect(j.pending).toEqual([{ path: 'group_id', label: 'group id', mix: true }]);
     expect(j.merge!.merged).toMatchObject({ group_id: 5, match_value: 'mine.org' });
   });
 

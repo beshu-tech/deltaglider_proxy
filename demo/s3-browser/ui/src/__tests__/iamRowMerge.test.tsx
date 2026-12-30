@@ -72,7 +72,7 @@ test('provider: a field only the other admin changed is kept, named, and the nex
   await user.type(within(dialog).getByRole('textbox', { name: 'Display Name' }), '!');
   other('provider', { scopes: 'openid email groups' });
   await user.click(within(dialog).getByRole('button', { name: 'Save' }));
-  expect(await within(dialog).findByText(/Their change stays: Scopes\. Your changes are kept: save again/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Their change stays: scopes\. Your changes are kept: save again/)).toBeInTheDocument();
   expect(within(dialog).getByRole('textbox', { name: 'Scopes' })).toHaveValue('openid email groups');
   await user.click(within(dialog).getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(http.callsTo('PUT', `${EXT}/providers/1`)).toHaveLength(2));
@@ -88,12 +88,12 @@ test('provider: a field both admins changed keeps the draft, names the field and
   await user.type(within(dialog).getByRole('textbox', { name: 'Display Name' }), '!');
   other('provider', { display_name: 'Theirs', scopes: 'openid' });
   await user.click(within(dialog).getByRole('button', { name: 'Save' }));
-  expect(await within(dialog).findByText(/Another admin changed the provider google after you opened this dialog, so nothing was saved\. Their change stays: Scopes\. You both changed: Display name/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Another admin changed the provider google after you opened this dialog, so nothing was saved\. Their change stays: scopes\. You both changed: display name/)).toBeInTheDocument();
   expect(within(dialog).getByRole('textbox', { name: 'Display Name' })).toHaveValue('Google!');
   expect(http.callsTo('PUT', `${EXT}/providers/1`)).toHaveLength(1);
   const save = within(dialog).getByRole('button', { name: 'Save' });
   expect(save).toBeDisabled();
-  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace Display name' }));
+  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace display name' }));
   await user.click(save);
   await waitFor(() => expect(store.provider.display_name).toBe('Google!'));
   expect(store.provider.scopes).toBe('openid');
@@ -107,10 +107,10 @@ test('provider: a typed client secret asks a tick when the row changed, and no v
   await user.type(within(dialog).getByLabelText('Client Secret'), 'typed-s3cret');
   other('provider', { scopes: 'openid' });
   await user.click(within(dialog).getByRole('button', { name: 'Save' }));
-  expect(await within(dialog).findByText(/The proxy cannot show if another admin changed: Client secret \(a secret\)\. Tick each one/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/The proxy cannot show if another admin changed: client secret \(a secret\)\. Tick each one/)).toBeInTheDocument();
   expect(dialog.textContent).not.toContain('typed-s3cret');
   expect(http.callsTo('PUT', `${EXT}/providers/1`)).toHaveLength(1);
-  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace Client secret (a secret)' }));
+  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace client secret (a secret)' }));
   await user.click(within(dialog).getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(bodies(`${EXT}/providers/1`)).toHaveLength(2));
   expect(bodies(`${EXT}/providers/1`)[1]).toEqual({ client_secret: 'typed-s3cret' });
@@ -124,7 +124,7 @@ test('mapping rule: a change on another field merges; the same field asks a tick
   await user.type(within(dialog).getByRole('textbox', { name: 'Value' }), 'x');
   other('rule', { priority: 7 });
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
-  expect(await within(dialog).findByText(/Their change stays: Priority\. Your changes are kept: save again/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Their change stays: priority\. Your changes are kept: save again/)).toBeInTheDocument();
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
   await waitFor(() => expect(store.rule.match_value).toBe('*@co.comx'));
   expect(store.rule.priority).toBe(7);
@@ -135,10 +135,10 @@ test('mapping rule: a change on another field merges; the same field asks a tick
   await user.type(within(dialog).getByRole('textbox', { name: 'Value' }), 'y');
   other('rule', { match_value: '*@theirs.com' });
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
-  expect(await within(dialog).findByText(/You both changed: Match value/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/You both changed: match value/)).toBeInTheDocument();
   expect(within(dialog).getByRole('textbox', { name: 'Value' })).toHaveValue('*@co.comxy');
   expect(within(dialog).getByRole('button', { name: 'Save Rule' })).toBeDisabled();
-  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace Match value' }));
+  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace match value' }));
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
   await waitFor(() => expect(store.rule.match_value).toBe('*@co.comxy'));
 });
@@ -153,11 +153,11 @@ test('mapping rule: one admin changes the match, the other the group: the form s
   await user.type(value, '*');
   other('rule', { group_id: 4 });
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
-  expect(await within(dialog).findByText(/Their change stays: Group id/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Their change stays: group id/)).toBeInTheDocument();
   expect(dialog.textContent).not.toMatch(/You both changed/);
   expect(within(dialog).getByRole('button', { name: 'Save Rule' })).toBeDisabled();
   expect(store.rule).toMatchObject({ match_value: '*@co.com', group_id: 4 });
-  await user.click(within(dialog).getByRole('checkbox', { name: 'Save with their Group id' }));
+  await user.click(within(dialog).getByRole('checkbox', { name: 'Save with their group id' }));
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
   await waitFor(() => expect(store.rule).toMatchObject({ match_value: '*', group_id: 4 }));
 });
@@ -177,7 +177,7 @@ test('group rename: a field only the other admin changed is kept and the next re
   const dialog = await renameDialog(user, 'platform');
   other('group', { description: 'Theirs' });
   await user.click(within(dialog).getByRole('button', { name: 'Rename' }));
-  expect(await within(dialog).findByText(/Their change stays: Description\. Your changes are kept: save again/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Their change stays: description\. Your changes are kept: save again/)).toBeInTheDocument();
   await user.click(within(dialog).getByRole('button', { name: 'Rename' }));
   await waitFor(() => expect(store.group).toMatchObject({ name: 'platform', description: 'Theirs' }));
   expect(http.callsTo('PUT', `${GROUPS}/3`)).toHaveLength(2);
@@ -188,10 +188,10 @@ test('group rename: another admin renamed the group too, so the draft is kept an
   const dialog = await renameDialog(user, 'mine');
   other('group', { name: 'theirs' });
   await user.click(within(dialog).getByRole('button', { name: 'Rename' }));
-  expect(await within(dialog).findByText(/You both changed: Name/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/You both changed: name/)).toBeInTheDocument();
   expect(within(dialog).getByRole('textbox', { name: 'Name' })).toHaveValue('mine');
   expect(within(dialog).getByRole('button', { name: 'Rename' })).toBeDisabled();
-  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace Name' }));
+  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace name' }));
   await user.click(within(dialog).getByRole('button', { name: 'Rename' }));
   await waitFor(() => expect(store.group.name).toBe('mine'));
 });
@@ -204,8 +204,8 @@ test('a tick given for one admin value must not replace a third admin value writ
   await user.type(within(dialog).getByRole('textbox', { name: 'Value' }), 'y');
   other('rule', { match_value: '*@b.com' });
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
-  expect(await within(dialog).findByText(/You both changed: Match value/)).toBeInTheDocument();
-  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace Match value' }));
+  expect(await within(dialog).findByText(/You both changed: match value/)).toBeInTheDocument();
+  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace match value' }));
   // Admin C writes the same field after the tick and before the second Save.
   other('rule', { match_value: '*@c.com' });
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
@@ -223,12 +223,12 @@ test('mapping rule: the match type, claim name and value merge as one predicate,
   await user.type(within(dialog).getByRole('textbox', { name: 'Value' }), 'x');
   other('rule', { match_type: 'email_domain' });
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
-  expect(await within(dialog).findByText(/Their change stays: Match type/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Their change stays: match type/)).toBeInTheDocument();
   expect(dialog.textContent).not.toMatch(/You both changed/);
   expect(store.rule).toMatchObject({ match_type: 'email_domain', match_value: '*@co.com' });
   expect(within(dialog).getByRole('combobox', { name: 'Match' })).toHaveValue('email_domain');
   expect(within(dialog).getByRole('button', { name: 'Save Rule' })).toBeDisabled();
-  await user.click(within(dialog).getByRole('checkbox', { name: 'Save with their Match type' }));
+  await user.click(within(dialog).getByRole('checkbox', { name: 'Save with their match type' }));
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
   await waitFor(() => expect(store.rule).toMatchObject({ match_type: 'email_domain', match_value: '*@co.comx' }));
 });
@@ -254,7 +254,7 @@ test('provider Enable sends the version the page shows; a newer row is named, sh
   const items = await menu('Google');
   other('provider', { issuer_url: 'https://idp.other.example' });
   await user.click(within(items).getByRole('menuitem', { name: 'Enable Provider' }));
-  expect(await screen.findByText(/Another admin changed the provider Google \(Issuer URL\) after this page showed it, so nothing was saved\. The page shows the stored provider now: press again/)).toBeInTheDocument();
+  expect(await screen.findByText(/Another admin changed the provider Google \(issuer URL\) after this page showed it, so nothing was saved\. The page shows the stored provider now: press again/)).toBeInTheDocument();
   expect(store.provider.enabled).toBe(false);
   expect(http.callsTo('PUT', `${EXT}/providers/1`)).toHaveLength(1);
   expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
@@ -270,7 +270,7 @@ test('provider Disable: a newer row keeps the dialog open with the sentence; the
   const dialog = await screen.findByRole('alertdialog', { name: 'Disable Google?' });
   other('provider', { client_id: 'cid-2' });
   await user.click(within(dialog).getByRole('button', { name: 'Disable Provider' }));
-  expect(await screen.findByText(/Another admin changed the provider Google \(Client ID\) after this page showed it, so nothing was saved/)).toBeInTheDocument();
+  expect(await screen.findByText(/Another admin changed the provider Google \(client ID\) after this page showed it, so nothing was saved/)).toBeInTheDocument();
   expect(store.provider).toMatchObject({ enabled: true, client_id: 'cid-2' });
   await user.click(within(screen.getByRole('alertdialog', { name: 'Disable Google?' })).getByRole('button', { name: 'Disable Provider' }));
   await waitFor(() => expect(store.provider).toMatchObject({ enabled: false, client_id: 'cid-2' }));
@@ -285,7 +285,7 @@ test('user Enable in the list sends the version the page shows; a newer row is n
   const items = await screen.findByRole('menu');
   box.user = { ...box.user, permissions: WIDER, version: 'ux' };
   await user.click(within(items).getByRole('menuitem', { name: 'Enable' }));
-  expect(await screen.findByText(/Another admin changed the user dana \(Permissions\) after this page showed it, so nothing was saved/)).toBeInTheDocument();
+  expect(await screen.findByText(/Another admin changed the user dana \(permissions\) after this page showed it, so nothing was saved/)).toBeInTheDocument();
   expect(box.user.enabled).toBe(false);
   expect(http.callsTo('PUT', '/_/api/admin/users/4')).toHaveLength(1);
 });
@@ -297,7 +297,7 @@ test('user Enabled switch sends the version the page shows; a newer row is named
   const sw = await screen.findByRole('switch', { name: /Enabled/ });
   box.user = { ...box.user, permissions: WIDER, version: 'ux' };
   await user.click(sw);
-  expect(await screen.findByText(/Another admin changed the user dana \(Permissions\) after this page showed it, so nothing was saved/)).toBeInTheDocument();
+  expect(await screen.findByText(/Another admin changed the user dana \(permissions\) after this page showed it, so nothing was saved/)).toBeInTheDocument();
   expect(box.user.enabled).toBe(false);
   await waitFor(() => expect(screen.getByRole('switch', { name: /Enabled/ })).not.toBeChecked());
   expect(http.callsTo('PUT', '/_/api/admin/users/4')).toHaveLength(1);

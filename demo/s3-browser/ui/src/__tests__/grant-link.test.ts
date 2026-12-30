@@ -8,7 +8,7 @@ const rule = (actions: string[], resources: string[], extra: Partial<P> = {}): P
 test('permission rule: one admin widens the actions, the other the resources: the write holds both, named, and waits for a tick', () => {
   const m = mergeEdit(rule(['s3:GetObject'], ['logs/*']), rule(['s3:GetObject'], ['*']), rule(['*'], ['logs/*']));
   expect(m.merged).toEqual(rule(['*'], ['*']));
-  expect(m.conflicts).toEqual([{ path: 'resources', label: 'Resources', mix: true }]);
+  expect(m.conflicts).toEqual([{ path: 'resources', label: 'resources', mix: true }]);
 });
 
 test('permission rule: one admin changes the effect, the other the resources: two edits of one rule need a tick', () => {
@@ -37,27 +37,27 @@ test('permission rule: a rule only the other admin changed keeps theirs whole', 
 test('destination: one admin widens the objects, the other changes the receiver: a tick', () => {
   const d = (select: object, channel: string) => ({ name: 'd', type: 'slack', channel, events: ['object_created'], select });
   const m = mergeEdit(d({ bucket: 'logs' }, '#ops'), d({ bucket: 'logs' }, '#public'), d({ bucket: '*' }, '#ops'));
-  expect(m.conflicts).toEqual([{ path: 'channel', label: 'Channel', mix: true }]);
+  expect(m.conflicts).toEqual([{ path: 'channel', label: 'channel', mix: true }]);
   expect(m.merged).toMatchObject({ channel: '#public', select: { bucket: '*' } });
 });
 
 test('backend: one admin moves the endpoint, the other changes the key id: a tick', () => {
   const b = (endpoint: string, access_key_id: string) => ({ name: 'b', endpoint, region: 'eu', access_key_id, secret_access_key: null });
   const m = mergeEdit(b('https://a', 'K1'), b('https://a', 'K2'), b('https://b', 'K1'));
-  expect(m.conflicts).toEqual([{ path: 'access_key_id', label: 'Access key id', mix: true }]);
+  expect(m.conflicts).toEqual([{ path: 'access_key_id', label: 'access key id', mix: true }]);
   expect(m.merged).toMatchObject({ endpoint: 'https://b', access_key_id: 'K2' });
 });
 
 test('provider: one admin turns it on, the other changes the issuer: a tick', () => {
   const p = (enabled: boolean, issuer_url: string) => ({ id: 1, enabled, issuer_url, client_id: 'c', scopes: 'openid' });
   const m = mergeEdit(p(false, 'https://idp-a'), p(false, 'https://idp-b'), p(true, 'https://idp-a'));
-  expect(m.conflicts).toEqual([{ path: 'issuer_url', label: 'Issuer url', mix: true }]);
+  expect(m.conflicts).toEqual([{ path: 'issuer_url', label: 'issuer url', mix: true }]);
   expect(m.merged).toMatchObject({ enabled: true, issuer_url: 'https://idp-b' });
 });
 
 test('replication: one admin sets the conflict policy, the other moves the destination: a tick', () => {
   const r = (conflict: string, bucket: string) => ({ name: 'r', conflict, source: { bucket: 's', prefix: '' }, destination: { bucket, prefix: '' } });
   const m = mergeEdit(r('skip-if-dest-exists', 'mirror'), r('skip-if-dest-exists', 'prod'), r('source-wins', 'mirror'));
-  expect(m.conflicts).toEqual([{ path: 'destination\u0000bucket', label: 'Destination bucket', mix: true }]);
+  expect(m.conflicts).toEqual([{ path: 'destination\u0000bucket', label: 'destination bucket', mix: true }]);
   expect(m.merged).toMatchObject({ conflict: 'source-wins', destination: { bucket: 'prod' } });
 });

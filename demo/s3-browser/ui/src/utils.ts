@@ -65,6 +65,11 @@ export function downloadBlob(blob: Blob, filename: string, said: () => void): vo
   said();
 }
 
+/** A field name as plain text in a sentence: lowercase, except an initialism such as URL or ID. */
+export function inSentence(name: string): string {
+  return name.split(' ').map((w) => (/[A-Z]{2}/.test(w) ? w : w.toLowerCase())).join(' ');
+}
+
 /** "1 item" / "3 items" — count-aware pluralisation. */
 export function pluralize(count: number, singular: string, plural = singular + 's'): string {
   return quantity(count, singular, plural);

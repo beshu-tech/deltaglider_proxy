@@ -83,7 +83,7 @@ export function hasTarget(d: Destination): boolean {
 }
 
 /** The names of the destination fields in the merge lines and the ticks of a dialog. */
-export const MERGE_LABELS = { url: 'URL', bot_token: 'Bot token', icon_emoji: 'Icon emoji', select: 'Which objects', enabled: 'On or off' };
+export const MERGE_LABELS = { url: 'URL', bot_token: 'Bot token', icon_emoji: 'Icon emoji', select: 'Object filter', enabled: 'On or off' };
 
 export const isOn = (d: Destination) => d.enabled !== false;
 /** A destination that gets events: on, with a receiver. */
@@ -152,6 +152,15 @@ function kindsText(events: readonly string[] | undefined): string {
   const list = EVENT_KINDS.filter((k) => (events ?? []).includes(k));
   return list.length === 0 ? 'Every kind of event' : list.map((k) => KIND_TEXT[k]).join(', ');
 }
+
+/** The kinds in the middle of a sentence: "every kind", "kind object created", "kinds object created, object deleted". */
+function kindsClause(events: readonly string[] | undefined): string {
+  const list = EVENT_KINDS.filter((k) => (events ?? []).includes(k));
+  return list.length === 0 ? 'every kind' : `${list.length === 1 ? 'kind' : 'kinds'} ${list.map((k) => KIND_TEXT[k].toLowerCase()).join(', ')}`;
+}
+
+/** The first letter in lowercase: a bucket or prefix further in the text keeps its case. */
+const lowerFirst = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
 
 function objectsText(sel: Destination['select']): string {
   const s = sel ?? {};
@@ -512,7 +521,7 @@ export function destinationEffect(held: Destination | null, next: Destination, c
   const others = ctx.settings.destinations.filter((d) => d.name !== (held?.name ?? next.name));
   const twin = receiverKey(next) && others.find((d) => isOn(d) && receiverKey(d) === receiverKey(next));
   if (held === null) {
-    out.push(`Events that wait in the event log now and new events of ${kindsText(next.events).toLowerCase()} for ${objectsText(next.select).toLowerCase()} go to ${receiverText(next)}`, PAYLOAD);
+    out.push(`Events that wait in the event log now and new events of ${kindsClause(next.events)} for ${lowerFirst(objectsText(next.select))} go to ${receiverText(next)}`, PAYLOAD);
     warn = true;
   } else {
     const moved = receiverText(held) !== receiverText(next) || (next.type === 'webhook' && (held.url ?? '').trim() !== (next.url ?? '').trim()) || (next.type === 'slack' && next.url !== undefined && next.url !== SECRET_MASK);
@@ -526,7 +535,7 @@ export function destinationEffect(held: Destination | null, next: Destination, c
     }
     const selection = !same(kindsOf(held), kindsOf(next)) || !same(sel(held), sel(next));
     if (selection) {
-      out.push(`From now it gets ${kindsText(next.events).toLowerCase()} for ${objectsText(next.select).toLowerCase()}`);
+      out.push(`From now it gets events of ${kindsClause(next.events)} for ${lowerFirst(objectsText(next.select))}`);
       if (!selectsNoMore(held, next)) {
         out.push('This can send events of more objects or kinds than before');
         warn = true;
@@ -559,7 +568,7 @@ export function toggleEffect(held: Destination, on: boolean, ctx: DeliveryContex
   if (!on) {
     return goneEffect(held, ctx, `No event goes to ${held.name} while it is off, and none is kept for it. Events that wait for it now are not sent to it`);
   }
-  const lines = [`Events that wait in the event log now and new events of ${kindsText(held.events).toLowerCase()} for ${objectsText(held.select).toLowerCase()} go to ${receiverText(held)}`, PAYLOAD];
+  const lines = [`Events that wait in the event log now and new events of ${kindsClause(held.events)} for ${lowerFirst(objectsText(held.select))} go to ${receiverText(held)}`, PAYLOAD];
   return { lines: ctx.settings.enabled ? lines : [...lines, OFF], warn: true, destructive: false };
 }
 

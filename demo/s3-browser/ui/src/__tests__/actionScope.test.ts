@@ -23,9 +23,9 @@ test('a linked conflict: the write takes their scope with your delete time, name
   const base = { ...origin, bucket: 'prod' };
   const draft = { ...origin, expire_after: '1d', batch_size: 50 };
   const m = mergeEdit<Record<string, unknown>>(origin, base, draft);
-  expect(m.conflicts).toEqual([{ path: 'bucket', label: 'Bucket', mix: true }]);
+  expect(m.conflicts).toEqual([{ path: 'bucket', label: 'bucket', mix: true }]);
   expect(m.merged).toMatchObject({ bucket: 'prod', expire_after: '1d', batch_size: 50 });
-  expect(m.kept).toEqual(['Bucket']);
+  expect(m.kept).toEqual(['bucket']);
 });
 
 test('the parts of a lifecycle action merge as one unit', () => {

@@ -56,7 +56,7 @@ const screenOf = (ui: ReactElement) =>
     </RouterProvider>,
   );
 const groupPuts = () => http.callsTo('PUT', `${GROUPS}/1`);
-const NAMED = /Another admin changed the group engineering \(Permissions\) after this page showed it, so nothing was saved/;
+const NAMED = /Another admin changed the group engineering \(permissions\) after this page showed it, so nothing was saved/;
 
 test('group page: remove, Undo and Add Members send the version of the group the page shows, never *', async () => {
   const user = userEvent.setup();
@@ -97,7 +97,7 @@ test('group page: Add Members after another admin renamed the group stays on the
   await user.click(within(dialog).getByRole('checkbox', { name: /^dana/ }));
   store.group = { ...store.group, name: 'platform', version: 'gx1' };
   await user.click(within(dialog).getByRole('button', { name: 'Add Member' }));
-  expect(await within(dialog).findByText(/Another admin changed the group engineering \(Name: now platform\) after this page showed it, so nothing was saved/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Another admin changed the group engineering \(name: now platform\) after this page showed it, so nothing was saved/)).toBeInTheDocument();
   expect(screen.queryByText(/No Group Named/)).toBeNull();
   expect(navigate).not.toHaveBeenCalled();
   await user.click(within(dialog).getByRole('button', { name: 'Add Member' }));

@@ -81,13 +81,13 @@ test('R49-1 Edit Connection: a field both admins changed asks a tick, a field on
   await user.type(region, 'eu-central-1');
   store.other({ backends: [MAIN, { ...BK, region: 'us-east-2', force_path_style: false }], default_backend: 'main' });
   await user.click(within(dialog).getByRole('button', { name: 'Save' }));
-  expect(await within(dialog).findByText(/Their change stays: Path-Style URLs\. You both changed: Region/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/Their change stays: path-style URLs\. You both changed: region/)).toBeInTheDocument();
   expect(within(dialog).getByRole('textbox', { name: 'Region' })).toHaveValue('eu-central-1');
   expect(within(dialog).getByRole('switch', { name: /Path-Style URLs/ })).not.toBeChecked();
   const save = within(dialog).getByRole('button', { name: 'Save' });
   expect(save).toBeDisabled();
   expect((store.s.body.backends as Array<typeof BK>)[1]).toMatchObject({ region: 'us-east-2', force_path_style: false });
-  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace Region' }));
+  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace region' }));
   await user.click(save);
   await waitFor(() => expect((store.s.body.backends as Array<typeof BK>)[1]).toMatchObject({ region: 'eu-central-1', force_path_style: false }));
 });
@@ -132,7 +132,7 @@ test('R49-2 Edit Provider: a failed read after the refusal turns Save off and of
   await readFailsAfterRefusal(dialog, 'Save', `${EXT}/providers`, 'Display Name', 'Google!');
   http.on('GET', `${EXT}/providers`, () => json([provider.s.row]));
   await user.click(within(dialog).getByRole('button', { name: 'Read Again' }));
-  expect(await within(dialog).findByRole('checkbox', { name: 'Replace Display name' })).toBeInTheDocument();
+  expect(await within(dialog).findByRole('checkbox', { name: 'Replace display name' })).toBeInTheDocument();
 });
 
 test('R49-2 Edit mapping Rule: a failed read after the refusal turns Save off and offers Read Again', async () => {
@@ -171,12 +171,12 @@ test('R49-3 group Edit Permission Rule: the same rule changed by both keeps the 
   await user.click(within(dialog).getByRole('checkbox', { name: /^Write/ }));
   group.other({ permissions: [{ id: 6, effect: 'Allow', actions: ['read', 'list'], resources: ['*'] }] });
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
-  expect(await within(dialog).findByText(/You both changed: Actions/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/You both changed: actions/)).toBeInTheDocument();
   expect(within(dialog).getByRole('checkbox', { name: /^Write/ })).toBeChecked();
   expect(dialog.textContent).not.toMatch(/or was removed/);
   const save = within(dialog).getByRole('button', { name: 'Save Rule' });
   expect(save).toBeDisabled();
-  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace Actions' }));
+  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace actions' }));
   await user.click(save);
   await waitFor(() => expect((group.s.row.permissions as Array<{ actions: string[] }>)[0].actions).toEqual(['read', 'write']));
 });
@@ -192,8 +192,8 @@ test('R49-3 user Edit Permission Rule: the same rule changed by both keeps the d
   await user.click(within(dialog).getByRole('checkbox', { name: /^Write/ }));
   row.other({ permissions: [{ id: 6, effect: 'Allow', actions: ['read', 'list'], resources: ['releases/*'] }] });
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
-  expect(await within(dialog).findByText(/You both changed: Actions/)).toBeInTheDocument();
-  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace Actions' }));
+  expect(await within(dialog).findByText(/You both changed: actions/)).toBeInTheDocument();
+  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace actions' }));
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
   await waitFor(() => expect((row.s.row.permissions as Array<{ actions: string[] }>)[0].actions).toEqual(['read', 'write']));
 });
@@ -212,9 +212,9 @@ test('R49-3 Request rules Edit Rule: the same rule changed by both keeps the dra
   await user.type(status, '429');
   store.other({ blocks: [OTHER, { ...MAINT, action: { type: 'reject', status: 500 } }] });
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
-  expect(await within(dialog).findByText(/You both changed: Then/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/You both changed: then/)).toBeInTheDocument();
   expect(within(dialog).getByRole('textbox', { name: 'Status Code' })).toHaveValue('429');
-  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace Then' }));
+  await user.click(within(dialog).getByRole('checkbox', { name: 'Replace then' }));
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
   await waitFor(() => expect(store.s.body.blocks).toEqual([OTHER, { ...MAINT, action: { type: 'reject', status: 429 } }]));
 });
@@ -239,7 +239,7 @@ test('R49-5 after a refusal the dialog shows the value of a field that only the 
   await user.type(batch, '50');
   store.other({ replication: { enabled: true, tick_interval: '30s', rules: [{ ...R, interval: '12h' }] } });
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));
-  await waitFor(() => expect(dialog.textContent).toMatch(/Their change stays: Interval/));
+  await waitFor(() => expect(dialog.textContent).toMatch(/Their change stays: interval/));
   expect(within(dialog).getByRole('textbox', { name: 'Interval' })).toHaveValue('12h');
   expect(within(dialog).getByRole('textbox', { name: 'Batch Size' })).toHaveValue('50');
   await user.click(within(dialog).getByRole('button', { name: 'Save Rule' }));

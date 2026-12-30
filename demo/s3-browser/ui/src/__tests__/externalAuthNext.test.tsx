@@ -301,7 +301,7 @@ test('R51-1: Delete Rule after another admin changed the rule names it, shows th
   const ask = await screen.findByRole('alertdialog', { name: 'Delete Rule?' });
   rule = { ...RULE, match_value: '*@corp.com', version: 'r2' };
   await user.click(within(ask).getByRole('button', { name: 'Delete Rule' }));
-  expect(await within(ask).findByText(/Another admin changed the rule \(Match value\) after this page showed it, so nothing was saved/)).toBeInTheDocument();
+  expect(await within(ask).findByText(/Another admin changed the rule \(match value\) after this page showed it, so nothing was saved/)).toBeInTheDocument();
   expect(ask).toHaveTextContent('Rule "email matches *@corp.com"');
   await user.click(within(ask).getByRole('button', { name: 'Delete Rule' }));
   await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
