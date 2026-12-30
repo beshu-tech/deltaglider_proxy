@@ -122,6 +122,11 @@ test('review facts: the conversion, the versioning note once, the restart', () =
 test('applied and refusal texts', () => {
   expect(appliedText('hetzner-fsn1', [])).toBe('Encryption of hetzner-fsn1 updated');
   expect(appliedText('hetzner-fsn1', [{ bucket: 'releases' }, { bucket: 'db-archive' }])).toContain('releases, db-archive');
+  // A window with no job is never reported as a running job.
+  const busy = appliedText('hetzner-fsn1', [], [{ bucket: 'releases', run: 'ab', reused: false, versioned: false, kind: 'active_job', reason: 'another job became active on the bucket during the apply' }]);
+  expect(busy).not.toMatch(/Re-encrypt jobs encrypt/);
+  expect(busy).toContain('No re-encrypt job started for releases: another job became active');
+  expect(busy).toContain('When the other job ends, start the re-encrypt with Resume');
   expect(refusalText(undefined)).toMatch(/Nothing changed/);
 });
 

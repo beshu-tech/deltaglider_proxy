@@ -1,5 +1,5 @@
 // Pure rules and words of the encryption changes of a backend and of a bucket on the new interface (the dialogs and the status rows).
-import type { BackendCapabilityVerdict, BackendEncryptionMode, BackendEncryptionSummary, ConfirmHeaders, ConversionPreview, EffectiveEncryption, SectionApplyResponse } from '../adminApi';
+import type { BackendCapabilityVerdict, BackendEncryptionMode, BackendEncryptionSummary, ConfirmHeaders, ConversionPreview, ConversionWithoutJob, EffectiveEncryption, SectionApplyResponse } from '../adminApi';
 import { atomicWrites, needsAtomicWrites } from '../atomicWrites';
 import { aesKeyPatch, type EncryptionPatch } from '../backendEncryptionPayload';
 import {
@@ -13,7 +13,7 @@ import {
   type BucketEncryptionChange,
   type BucketEncryptionChoice,
 } from '../bucketEncryption';
-import { conversionCountText, conversionPhrase, offersPurge, sentence, versionedWarnings, withoutVersionedNotes, type ConversionRowState } from '../conversionView';
+import { conversionCountText, conversionPhrase, noJobText, offersPurge, sentence, versionedWarnings, withoutVersionedNotes, type ConversionRowState } from '../conversionView';
 import { fieldSentence } from './usersView';
 
 /** The legacy slot holds an older key: the server refuses a change of the key or the mode (section_level.rs). */
@@ -278,11 +278,12 @@ export function reviewFacts(plan: Pick<SectionApplyResponse, 'conversion_preview
 /** The sentence that the review shows when the change starts no conversion and encrypts: only new writes change. */
 export const ONLY_NEW_WRITES = 'Only new writes change. Objects already in the bucket stay as they are until the re-encrypt job rewrites them. After you apply, the proxy offers that job';
 
-/** The toast after an apply: what was applied, and that the conversions run in the background. */
-export function appliedText(target: string, started: ReadonlyArray<{ bucket: string }>): string {
-  return started.length > 0
-    ? `Encryption of ${target} updated. Re-encrypt jobs encrypt the existing objects of ${started.map((c) => c.bucket).join(', ')} in the background`
-    : `Encryption of ${target} updated`;
+/** The toast after an apply: what was applied, the conversions that run in the background, and the ones with no job. */
+export function appliedText(target: string, started: ReadonlyArray<{ bucket: string }>, withoutJob: readonly ConversionWithoutJob[] = []): string {
+  const parts = [`Encryption of ${target} updated`];
+  if (started.length > 0) parts.push(`Re-encrypt jobs encrypt the existing objects of ${started.map((c) => c.bucket).join(', ')} in the background`);
+  parts.push(...withoutJob.map(noJobText));
+  return parts.join('. ');
 }
 
 /** The refusal of a validate or an apply in the dialog's words. */

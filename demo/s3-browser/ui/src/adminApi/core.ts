@@ -359,18 +359,30 @@ export interface ConversionPreview {
   versioned: boolean;
 }
 
-/** A conversion that an apply started. */
+/** A conversion that an apply started, with its re-encrypt job. */
 interface ConversionStarted {
   bucket: string;
   /** The run id of the conversion marker (hex). */
   run: string;
   /** The marker was there before the apply. */
   reused: boolean;
-  /** The re-encrypt job on this node; null when none was queued. */
-  job_id: number | null;
+  /** The re-encrypt job on this node. */
+  job_id: number;
   versioned: boolean;
   /** The queued job deletes the noncurrent plaintext versions. */
   purge_plaintext_versions: boolean;
+}
+
+/** A conversion whose window an apply opened, with no re-encrypt job. */
+export interface ConversionWithoutJob {
+  bucket: string;
+  run: string;
+  reused: boolean;
+  versioned: boolean;
+  /** Why no job was queued, for the advice. */
+  kind: 'pending' | 'active_job' | 'not_atomic' | 'failed' | 'not_encrypting';
+  /** The server's reason. */
+  reason: string;
 }
 
 export interface BackendInfo {
@@ -817,6 +829,8 @@ export interface SectionApplyResponse extends StorageRefusal {
   conversion_preview?: ConversionPreview[];
   /** Apply: the conversions the apply started, with their jobs. */
   conversions?: ConversionStarted[];
+  /** Apply: the conversions whose window opened with no job. */
+  conversions_without_job?: ConversionWithoutJob[];
 }
 
 /**

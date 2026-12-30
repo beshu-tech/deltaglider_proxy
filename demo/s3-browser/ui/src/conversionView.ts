@@ -6,8 +6,24 @@
  * history until the job closes the window. React-free, so the unit
  * tests read the exact words.
  */
-import type { ConversionPreview, ConversionView } from './adminApi';
+import type { ConversionPreview, ConversionView, ConversionWithoutJob } from './adminApi';
 import { formatDateTime } from './dateTime';
+
+/** What to do about a conversion window that an apply opened with no job; the advice follows the reason. */
+export function noJobText(c: ConversionWithoutJob): string {
+  const head = `No re-encrypt job started for ${c.bucket}: ${c.reason.replace(/[.]$/, '')}`;
+  switch (c.kind) {
+    case 'active_job':
+      return `${head}. When the other job ends, start the re-encrypt with Resume on the bucket card`;
+    case 'not_atomic':
+      return `${head}. Move the bucket to a backend with atomic writes`;
+    case 'not_encrypting':
+      return `${head}. The conversion window closes at its deadline`;
+    case 'pending':
+    case 'failed':
+      return `${head}. Start the re-encrypt with Resume on the bucket card`;
+  }
+}
 
 /** "The 1 object" / "The 1,204 objects" / "More than 10,000 objects". */
 function objectsText(n: number, more: boolean): string {

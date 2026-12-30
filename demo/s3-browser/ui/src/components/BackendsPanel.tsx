@@ -11,7 +11,7 @@ import { message } from '../toast';
 import { ErrorState, LoadingState } from './StatePlaceholders';
 import { PlusOutlined, DeleteOutlined, DatabaseOutlined, CheckCircleOutlined, ApiOutlined } from '@ant-design/icons';
 import type { BackendEncryptionMode, BackendHealthEntry, BackendInfo, ConfirmHeaders, ConversionView, CreateBackendRequest, SectionRead } from '../adminApi';
-import { conversionCountText, offersPurge, versionedWarnings } from '../conversionView';
+import { conversionCountText, noJobText, offersPurge, versionedWarnings } from '../conversionView';
 import PurgeVersionsBox from './PurgeVersionsBox';
 import { confirmDialog } from '../confirmDialog';
 import { isGone } from '../adminFailure';
@@ -488,6 +488,7 @@ export default function BackendsPanel({ onSessionExpired }: Props) {
           started.length > 0
             ? `Re-encrypt jobs encrypt the existing objects of ${started.map((c) => c.bucket).join(', ')} in the background`
             : null,
+          ...(result.conversions_without_job ?? []).map(noJobText),
           persistFailureText(result),
         ]
           .filter(Boolean)

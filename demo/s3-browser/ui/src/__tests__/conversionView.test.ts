@@ -16,6 +16,7 @@ import {
   conversionPollMs,
   conversionRowState,
   deadlineText,
+  noJobText,
   sentence,
   versionedWarnings,
   withoutVersionedNotes,
@@ -174,4 +175,14 @@ test('no UI source names the removed read-policy field', () => {
     if (readFileSync(file, 'utf8').includes(removed)) bad.push(relative(SRC, file));
   }
   assert.deepEqual(bad, [], 'the server refuses a config with the field; the conversion window replaces it');
+});
+
+test('a window without a job gives the advice of its reason, never "Resume" while another job runs', () => {
+  const at = (kind: Parameters<typeof noJobText>[0]['kind'], reason: string) =>
+    noJobText({ bucket: 'releases', run: 'ab', reused: false, versioned: false, kind, reason });
+  const busy = at('active_job', 'another job became active on the bucket during the apply');
+  assert.equal(busy, 'No re-encrypt job started for releases: another job became active on the bucket during the apply. When the other job ends, start the re-encrypt with Resume on the bucket card');
+  assert.match(at('not_atomic', 'no atomic writes.'), /: no atomic writes\. Move the bucket to a backend with atomic writes$/);
+  assert.match(at('not_encrypting', 'the live configuration no longer encrypts it'), /closes at its deadline$/);
+  assert.match(at('failed', 'the job could not be created: disk'), /Start the re-encrypt with Resume on the bucket card$/);
 });

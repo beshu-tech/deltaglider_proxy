@@ -270,11 +270,11 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
     const before = origins.data?.buckets ?? [];
     setEncrypting(null);
     page.report(a.answer);
-    toast({ title: appliedText(b.name, a.started) });
+    toast({ title: appliedText(b.name, a.started, a.withoutJob) });
     await refresh();
     const after = (await origins.refetch()).data?.buckets ?? [];
     // A bucket whose conversion the apply started has its job already.
-    const converting = new Set(a.started.map((c) => c.bucket));
+    const converting = new Set([...a.started, ...a.withoutJob].map((c) => c.bucket));
     const changed = bucketsWhoseEncryptionChanged(before, after).filter((c) => !converting.has(c.bucket));
     if (changed.length > 0) setProposal({ transition: dominantTransition(changed), buckets: changed.map((c) => c.bucket) });
   };

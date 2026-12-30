@@ -557,7 +557,7 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
     const before = eff;
     setEncrypting(null);
     page.report(a.answer);
-    toast({ title: appliedText(name, a.started) });
+    toast({ title: appliedText(name, a.started, a.withoutJob) });
     await refetchBuckets(qc);
     const after = qc.getQueryData<{ buckets: Array<{ name: string; effective_encryption?: typeof eff }> }>(qk.backends.origins())?.buckets.find((o) => o.name === name)?.effective_encryption ?? null;
     // The apply started the conversion (window and job): nothing to offer. The answer says so; a refetch cannot, because a small conversion can end before it.

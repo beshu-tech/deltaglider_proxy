@@ -63,6 +63,8 @@ type Conversions = NonNullable<SectionApplyResponse['conversions']>;
 /** What a dialog reports after the write: the conversions it started and the server's answer. */
 export interface Applied {
   started: Conversions;
+  /** The conversions whose window opened with no job. */
+  withoutJob: NonNullable<SectionApplyResponse['conversions_without_job']>;
   /** The server's answer: the page banner keeps its facts (restart, file, warnings). */
   answer: SectionApplyResponse;
 }
@@ -230,7 +232,7 @@ export function BackendEncryptionDialog({ backend, intent, onClose, onApplied, o
           variant: downgrade ? 'destructive' : 'suggested',
           isDisabled: noChanges(plan),
           isPending: flow.busy,
-          onPress: () => void flow.apply((answer) => onApplied({ started: answer.conversions ?? [], answer })),
+          onPress: () => void flow.apply((answer) => onApplied({ started: answer.conversions ?? [], withoutJob: answer.conversions_without_job ?? [], answer })),
         }}
         status={<DialogStatus busy={flow.busy} busyText="Applying the change…" error={flow.error} />}
       >
@@ -419,7 +421,8 @@ export function BucketEncryptionDialog({ bucket, eff, capability, intent, onClos
   };
   const done = (answer: SectionApplyResponse) => {
     const started = answer.conversions ?? [];
-    onApplied({ started, answer, converting: started.some((c) => c.bucket === bucket) });
+    const withoutJob = answer.conversions_without_job ?? [];
+    onApplied({ started, withoutJob, answer, converting: [...started, ...withoutJob].some((c) => c.bucket === bucket) });
   };
   const problem = !change ? (selected === 'sse-kms' && !rotating ? 'Enter the KMS key ARN or alias' : proxyKey ? Object.values(bucketKeyProblems(input, used))[0] ?? null : 'Choose another setting') : null;
   /** Review: the body, the version and the confirmations of this moment are frozen with the plan. */

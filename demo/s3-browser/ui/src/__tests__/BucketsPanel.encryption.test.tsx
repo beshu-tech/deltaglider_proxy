@@ -158,6 +158,29 @@ test('a conversion that the apply started and that already closed: no re-encrypt
   expect(screen.queryByText('Encrypt existing objects?')).toBeNull();
 });
 
+/** A window that the apply opened with no job: the message says why, and offers no running job. */
+test('a conversion without a job: the message gives the reason and the advice', async () => {
+  http.on('PUT', SECTION, () => {
+    applied = true;
+    return json({
+      ok: true,
+      conversions_without_job: [
+        { bucket: 'db-archive', run: 'a'.repeat(32), reused: false, versioned: false, kind: 'active_job', reason: 'another job became active on the bucket during the apply' },
+      ],
+    });
+  });
+  renderWithQuery(<BucketsPanel />);
+  const user = await expand('db-archive');
+  await user.click(await screen.findByText('Encrypt with a bucket key'));
+  const key = (screen.getByLabelText('Generated key') as HTMLTextAreaElement).value;
+  await user.type(screen.getByLabelText('Last 6 characters of the key'), key.slice(-6));
+  await user.click(screen.getByRole('button', { name: 'Review & apply' }));
+  const dialog = await screen.findByRole('dialog');
+  await user.click(within(dialog).getByRole('button', { name: /Apply/ }));
+  expect(await screen.findByText(/No re-encrypt job started for db-archive: another job became active/)).toHaveTextContent('When the other job ends');
+  expect(screen.queryByText(/A re-encrypt job encrypts its existing objects/)).toBeNull();
+});
+
 /** Review P2, defect 4: an open editor cannot apply while staged edits wait. */
 test('review & apply waits for staged edits', async () => {
   renderWithQuery(<BucketsPanel />);

@@ -61,7 +61,7 @@ import ApplyDialog from './ApplyDialog';
 import BucketKeySetup, { type BucketKeyValue } from './BucketKeySetup';
 import LegacyKeyBanner from './LegacyKeyBanner';
 import { ConversionStatusInline } from './ConversionStatus';
-import { conversionCountText, conversionRowState, offersPurge, versionedWarnings, withoutVersionedNotes } from '../conversionView';
+import { conversionCountText, conversionRowState, noJobText, offersPurge, versionedWarnings, withoutVersionedNotes } from '../conversionView';
 import PurgeVersionsBox from './PurgeVersionsBox';
 import { formRow } from './ruleEditorHelpers';
 import { SPACE } from './shared-styles';
@@ -270,12 +270,14 @@ export default function BucketEncryptionGroup({
         return false;
       }
       const lost = persistFailureText(resp);
+      const noJob = (resp.conversions_without_job ?? []).map(noJobText);
       if (lost) message.warning(lost, 10);
+      else if (noJob.length) message.warning(`Encryption of ${bucket} updated. ${noJob.join('. ')}.`, 10);
       else if (resp.conversions?.length)
         message.success(`Encryption of ${bucket} updated. A re-encrypt job encrypts its existing objects in the background.`);
       else message.success(`Encryption of ${bucket} updated`);
       cancel();
-      onApplied(before, (resp.conversions ?? []).some((c) => c.bucket === bucket));
+      onApplied(before, [...(resp.conversions ?? []), ...(resp.conversions_without_job ?? [])].some((c) => c.bucket === bucket));
       return true;
     } catch (e) {
       // A version conflict has its own sentence; any other failure is plain words.
