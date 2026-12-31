@@ -99,6 +99,14 @@ fn an_import_that_changes_only_the_issuer_adds_a_link() {
         "`B/` and `B` are one link"
     );
     assert_eq!(count_links(&db), 2);
+    let spaced: DeclarativeExternalIdentity =
+        serde_yaml::from_str(&link_yaml(Some(&format!(" {B} ")))).unwrap();
+    let spaced = import_with(&db, vec![spaced]);
+    assert_eq!(
+        spaced.external_identities_applied, 0,
+        "` B ` and `B` are one link"
+    );
+    assert_eq!(count_links(&db), 2);
     let round_trip = import_with(
         &db,
         export_as_declarative_inner(&db, true)

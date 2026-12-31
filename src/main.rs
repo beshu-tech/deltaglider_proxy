@@ -1138,7 +1138,7 @@ async fn async_main(
     // --- External auth (OAuth/OIDC) ---
     let external_auth = {
         use deltaglider_proxy::iam::external_auth::ExternalAuthManager;
-        let manager = Arc::new(ExternalAuthManager::new());
+        let manager = Arc::new(ExternalAuthManager::new(session_store.clone()));
         if let Some(ref db_mutex) = config_db {
             let db = db_mutex.lock().await;
             let providers = db.load_auth_providers().unwrap_or_default();

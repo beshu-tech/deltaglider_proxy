@@ -2868,7 +2868,7 @@ mod tests {
         let iam: SharedIamState = Arc::new(arc_swap::ArcSwap::from_pointee(
             crate::iam::IamState::Disabled,
         ));
-        let ext = Arc::new(ExternalAuthManager::new());
+        let ext = Arc::new(ExternalAuthManager::new(Default::default()));
         // Below the 10 s request timeout of the discovery, which would end a
         // rebuild that waits for it.
         tokio::time::timeout(

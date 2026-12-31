@@ -1246,3 +1246,96 @@ async fn a_sign_in_follows_the_current_stored_provider_row() {
     let why = list[0]["sign_in_blocked"].as_str().unwrap_or_default();
     assert!(why.contains("client secret"), "{list}");
 }
+
+/// A declarative node that applies a YAML issuer change ends the provider's
+/// sessions: the links of the old issuer no longer act.
+#[tokio::test]
+async fn a_declarative_issuer_change_ends_the_providers_sessions() {
+    let (issuer, ca_pem) = start_idp().await;
+    let dir = tempfile::tempdir().unwrap();
+    let ca_path = dir.path().join("idp-ca.pem");
+    std::fs::write(&ca_path, &ca_pem).unwrap();
+    let access = format!(
+        "iam_mode: declarative\n\
+         auth_providers:\n\
+         \x20 - name: corp\n\
+         \x20   provider_type: oidc\n\
+         \x20   client_id: {CLIENT_ID}\n\
+         \x20   client_secret: {CLIENT_SECRET}\n\
+         \x20   issuer_url: \"{issuer}\"\n\
+         \x20   scopes: openid email profile\n\
+         \x20   extra_config:\n\
+         \x20     allow_local: true\n\
+         \x20     ca_cert_path: \"{}\"\n\
+         \x20     provision_unmapped: true\n",
+        ca_path.display()
+    );
+    let server = TestServer::builder()
+        .extra_yaml_section("access", &access)
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let browser = reqwest::Client::builder()
+        .cookie_store(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .add_root_certificate(reqwest::Certificate::from_pem(ca_pem.as_bytes()).unwrap())
+        .build()
+        .unwrap();
+    let (status, _, body) = oauth_login(&browser, &ep, &issuer).await;
+    assert_eq!(status, 302, "callback: {body}");
+    let session_status = || async {
+        let r = browser.get(format!("{ep}/_/api/admin/session")).send();
+        r.await.unwrap().status().as_u16()
+    };
+    assert_eq!(session_status().await, 200);
+    let users = || async {
+        let r = admin.get(format!("{ep}/_/api/admin/users")).send().await;
+        r.unwrap().json::<Vec<Value>>().await.unwrap()
+    };
+    let alice = users()
+        .await
+        .into_iter()
+        .find(|u| u["auth_source"] == "external");
+    let alice = alice.expect("the login made a user");
+    let (name, key) = (
+        alice["name"].as_str().unwrap(),
+        alice["access_key_id"].as_str().unwrap(),
+    );
+
+    // The YAML keeps the user (an absent one is dropped) and moves the issuer.
+    let yaml = std::fs::read_to_string(server.config_path()).unwrap();
+    let moved = format!("{issuer}/moved");
+    let mut edited = String::new();
+    for line in yaml.lines() {
+        if let Some((indent, _)) = line.split_once("issuer_url:") {
+            edited.push_str(&format!("{indent}issuer_url: \"{moved}\"\n"));
+            continue;
+        }
+        if let Some((indent, _)) = line.split_once("iam_mode:") {
+            edited.push_str(&format!(
+                "{indent}iam_users:\n{indent}- name: {name}\n{indent}  access_key_id: {key}\n"
+            ));
+        }
+        edited.push_str(line);
+        edited.push('\n');
+    }
+    assert!(edited.contains(&moved) && edited.contains(key), "{yaml}");
+    let r = admin
+        .post(format!("{ep}/_/api/admin/config/apply"))
+        .json(&json!({ "yaml": edited }))
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        r.status().is_success(),
+        "apply: {}",
+        r.text().await.unwrap()
+    );
+    assert!(
+        users().await.iter().any(|u| u["name"] == name),
+        "the apply dropped the user"
+    );
+
+    assert_eq!(session_status().await, 401, "the old session still acts");
+}

@@ -1117,7 +1117,7 @@ fn diff_iam_unchecked(yaml: &DeclarativeIam, db: &CurrentIam) -> Result<IamDiff,
     let db_provider_names: HashSet<&str> =
         db.auth_providers.iter().map(|p| p.name.as_str()).collect();
     for ident in &yaml.external_identities {
-        if IssuerId::parse(ident.issuer.trim()).as_str().is_empty() {
+        if IssuerId::parse(&ident.issuer).as_str().is_empty() {
             return Err(format!(
                 "external identity '{}' of user '{}' has no issuer — set `issuer` to \
                  the issuer URL that made the sign-in link",

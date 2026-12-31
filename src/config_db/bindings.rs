@@ -150,7 +150,7 @@ impl ConfigDb {
     }
 
     /// The binding of the user `user_id` as this transaction sees it now.
-    pub fn read_binding(&self, user_id: i64) -> Result<Option<ReadBinding>, ConfigDbError> {
+    pub(crate) fn read_binding(&self, user_id: i64) -> Result<Option<ReadBinding>, ConfigDbError> {
         let row = self
             .conn
             .query_row(
@@ -337,15 +337,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("c.db");
         {
-            let db = ConfigDb::open_or_create(&path, "pw").unwrap();
-            db.create_user("a", "AKA0000000000001", SECRET, true, &[])
+            let old = ConfigDb::create_v29_for_test(&path, "pw");
+            old.create_user("a", "AKA0000000000001", SECRET, true, &[])
                 .unwrap();
-            db.conn
-                .execute_batch(
-                    "DROP TRIGGER trg_users_bind_insert; DROP TRIGGER trg_users_bind_update; \
-                     DROP TABLE user_bindings; PRAGMA user_version = 32;",
-                )
-                .unwrap();
+            crate::config_db::step_v29_to_v30(&old.conn).unwrap();
+            crate::config_db::step_v30_to_v31(&old.conn).unwrap();
+            crate::config_db::step_v31_to_v32(&old.conn).unwrap();
+            old.conn.pragma_update(None, "user_version", 32).unwrap();
         }
         let db = ConfigDb::open_or_create(&path, "pw").unwrap();
         assert_eq!(count(&db), 1);

@@ -17,9 +17,9 @@ pub mod types;
 pub struct IssuerId(String);
 
 impl IssuerId {
-    /// The issuer of a URL (`https://idp/` and `https://idp` are one issuer).
+    /// The issuer of a URL (`https://idp/`, ` https://idp` and `https://idp` are one issuer).
     pub fn parse(url: &str) -> Self {
-        Self(url.trim_end_matches('/').to_string())
+        Self(url.trim().trim_end_matches('/').to_string())
     }
 
     pub fn as_str(&self) -> &str {
@@ -35,7 +35,7 @@ impl std::fmt::Display for IssuerId {
 
 use parking_lot::RwLock;
 use rand::RngExt;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -256,17 +256,52 @@ pub struct ExternalAuthManager {
     discovery_running: std::sync::atomic::AtomicBool,
     /// Wakes the running task after a rebuild swapped the providers.
     discovery_kick: tokio::sync::Notify,
+    /// The sessions that a provider's issuer change ends.
+    sessions: Arc<crate::session::SessionStore>,
+    /// Per row id (disabled rows too): its issuer at the last rebuild and every
+    /// name it had since its last issuer change (sessions carry the name).
+    issuers: RwLock<HashMap<i64, (BTreeSet<String>, IssuerId)>>,
 }
 
 impl ExternalAuthManager {
     /// Create a new manager with no providers configured.
-    pub fn new() -> Self {
+    pub fn new(sessions: Arc<crate::session::SessionStore>) -> Self {
         Self {
             providers: RwLock::new(HashMap::new()),
             pending: RwLock::new(HashMap::new()),
             pending_evicted: Default::default(),
             discovery_running: Default::default(),
             discovery_kick: Default::default(),
+            sessions,
+            issuers: RwLock::new(HashMap::new()),
+        }
+    }
+
+    /// End the sessions of every provider whose issuer changed since the last
+    /// rebuild (matched by row id and by name). Every provider writer reaches it.
+    fn end_sessions_of_changed_issuers(&self, configs: &[AuthProviderConfig]) {
+        let mut issuers = self.issuers.write();
+        let before = std::mem::take(&mut *issuers);
+        let mut ended = BTreeSet::new();
+        for c in configs {
+            let (name, issuer) = (c.name.to_string(), c.issuer());
+            let mut names = BTreeSet::from([name.clone()]);
+            let by_name = before.values().filter(|(n, _)| n.contains(&name));
+            let mut changed = false;
+            for (old_names, old_issuer) in before.get(&c.id).into_iter().chain(by_name) {
+                names.extend(old_names.iter().cloned());
+                changed |= *old_issuer != issuer;
+            }
+            if changed {
+                ended.append(&mut names);
+                names.insert(name);
+            }
+            issuers.insert(c.id, (names, issuer));
+        }
+        drop(issuers);
+        for name in ended {
+            let n = self.sessions.revoke_external_provider(&name);
+            tracing::info!("Provider '{name}': issuer changed, {n} session(s) ended");
         }
     }
 
@@ -274,6 +309,7 @@ impl ExternalAuthManager {
     /// [`SignInSpec::from_row`] admits. Called at boot and after every
     /// provider write; a sign-in still checks the current row ([`admit_sign_in`]).
     pub fn rebuild(&self, configs: &[AuthProviderConfig]) {
+        self.end_sessions_of_changed_issuers(configs);
         let mut providers = HashMap::new();
         for config in configs {
             match SignInSpec::from_row(config) {
@@ -482,12 +518,6 @@ impl ExternalAuthManager {
     }
 }
 
-impl Default for ExternalAuthManager {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -527,7 +557,7 @@ mod tests {
     /// one) is not built, as when it has none.
     #[test]
     fn a_provider_with_a_blank_client_secret_is_skipped() {
-        let mgr = ExternalAuthManager::new();
+        let mgr = ExternalAuthManager::new(Default::default());
         for secret in [None, Some(""), Some("  ")] {
             let mut p = make_provider_config("corp", true);
             p.client_secret = secret.map(str::to_string);
@@ -542,7 +572,7 @@ mod tests {
     /// provider built from exactly that row.
     #[test]
     fn the_sign_in_gate_follows_the_current_row() {
-        let mgr = ExternalAuthManager::new();
+        let mgr = ExternalAuthManager::new(Default::default());
         let row = make_provider_config("corp", true);
         mgr.rebuild(std::slice::from_ref(&row));
         let loaded = mgr.get_provider("corp").expect("built");
@@ -666,6 +696,52 @@ mod tests {
         config
     }
 
+    /// A rebuild ends the sessions of a provider whose issuer changed, under
+    /// its old and its new name; a rename or another field keeps them.
+    #[test]
+    fn a_rebuild_ends_the_sessions_of_a_changed_issuer() {
+        use crate::session::{AuthMethod, SessionKind, SessionStore};
+        let sessions = Arc::new(SessionStore::new());
+        let mgr = ExternalAuthManager::new(sessions.clone());
+        let login = |provider: &str| {
+            sessions.create_session(
+                None,
+                AuthMethod::External {
+                    provider_name: provider.into(),
+                    user: crate::iam::user_ref::UserRef::bound_for_tests(1),
+                },
+                SessionKind::S3BrowserLift,
+            )
+        };
+        let live = |t: &str| sessions.validate(t, None);
+        let mut corp = make_provider_config("corp", true);
+        let (a, b) = (login("corp"), login("other"));
+        mgr.rebuild(std::slice::from_ref(&corp));
+        assert!(live(&a) && live(&b), "the first rebuild ends nothing");
+
+        corp.name = "corp2".parse().unwrap();
+        corp.scopes = "openid".into();
+        mgr.rebuild(std::slice::from_ref(&corp));
+        assert!(live(&a), "a rename keeps the sessions");
+
+        let c = login("corp2");
+        corp.issuer_url = Some("https://accounts.google.com/".into());
+        mgr.rebuild(std::slice::from_ref(&corp));
+        assert!(live(&a) && live(&c), "`x/` and `x` are one issuer");
+
+        corp.name = "corp3".parse().unwrap();
+        corp.issuer_url = Some("https://idp.example.com".into());
+        mgr.rebuild(std::slice::from_ref(&corp));
+        assert!(!live(&c), "the old name's session ends");
+        assert!(!live(&a), "so does a session of a name before a rename");
+        assert!(live(&b), "another provider keeps its sessions");
+        let d = login("corp3");
+        corp.issuer_url = Some("https://idp-b.example.com".into());
+        corp.id = 9;
+        mgr.rebuild(std::slice::from_ref(&corp));
+        assert!(!live(&d), "a new id with the same name is matched by name");
+    }
+
     use crate::test_wait::until;
 
     /// Single flight: calls while the task runs start no second task; the
@@ -677,7 +753,7 @@ mod tests {
         use std::sync::atomic::Ordering::SeqCst;
         let (issuer_a, hits_a) = not_found_idp();
         let (issuer_b, hits_b) = not_found_idp();
-        let mgr = Arc::new(ExternalAuthManager::new());
+        let mgr = Arc::new(ExternalAuthManager::new(Default::default()));
 
         mgr.rebuild(&[local_provider("corp", &issuer_a)]);
         for _ in 0..3 {
@@ -723,7 +799,7 @@ mod tests {
     /// bound; the oldest flow goes first, the newest survive.
     #[test]
     fn pending_auth_map_is_bounded_and_evicts_the_oldest() {
-        let mgr = ExternalAuthManager::new();
+        let mgr = ExternalAuthManager::new(Default::default());
         let t0 = std::time::Instant::now();
         for i in 0..MAX_PENDING_AUTH + 5 {
             mgr.insert_pending(
@@ -740,14 +816,14 @@ mod tests {
 
     #[test]
     fn test_new_manager_has_no_providers() {
-        let mgr = ExternalAuthManager::new();
+        let mgr = ExternalAuthManager::new(Default::default());
         assert!(!mgr.has_providers());
         assert!(mgr.provider_names().is_empty());
     }
 
     #[test]
     fn test_rebuild_with_enabled_provider() {
-        let mgr = ExternalAuthManager::new();
+        let mgr = ExternalAuthManager::new(Default::default());
         mgr.rebuild(&[make_provider_config("google", true)]);
         assert!(mgr.has_providers());
         assert_eq!(mgr.provider_names().len(), 1);
@@ -756,7 +832,7 @@ mod tests {
 
     #[test]
     fn test_rebuild_skips_disabled_providers() {
-        let mgr = ExternalAuthManager::new();
+        let mgr = ExternalAuthManager::new(Default::default());
         mgr.rebuild(&[make_provider_config("google", false)]);
         assert!(!mgr.has_providers());
         assert!(mgr.get_provider("google").is_none());
@@ -764,7 +840,7 @@ mod tests {
 
     #[test]
     fn test_rebuild_skips_incomplete_providers() {
-        let mgr = ExternalAuthManager::new();
+        let mgr = ExternalAuthManager::new(Default::default());
         let mut config = make_provider_config("broken", true);
         config.client_id = None; // Missing required field
         mgr.rebuild(&[config]);
@@ -773,13 +849,13 @@ mod tests {
 
     #[test]
     fn test_get_provider_unknown() {
-        let mgr = ExternalAuthManager::new();
+        let mgr = ExternalAuthManager::new(Default::default());
         assert!(mgr.get_provider("nonexistent").is_none());
     }
 
     #[test]
     fn test_consume_pending_removes_entry() {
-        let mgr = ExternalAuthManager::new();
+        let mgr = ExternalAuthManager::new(Default::default());
         // Manually insert a pending auth
         mgr.pending.write().insert(
             "state-123".into(),
@@ -801,7 +877,7 @@ mod tests {
 
     #[test]
     fn test_consume_pending_expired() {
-        let mgr = ExternalAuthManager::new();
+        let mgr = ExternalAuthManager::new(Default::default());
         mgr.pending.write().insert(
             "state-old".into(),
             make_pending_auth(
@@ -819,7 +895,7 @@ mod tests {
 
     #[test]
     fn test_cleanup_expired_pending() {
-        let mgr = ExternalAuthManager::new();
+        let mgr = ExternalAuthManager::new(Default::default());
 
         // Fresh entry
         mgr.pending.write().insert(
@@ -843,7 +919,7 @@ mod tests {
 
     #[test]
     fn test_consume_pending_unknown_state() {
-        let mgr = ExternalAuthManager::new();
+        let mgr = ExternalAuthManager::new(Default::default());
         let result = mgr.consume_pending("nonexistent");
         assert!(matches!(
             result,

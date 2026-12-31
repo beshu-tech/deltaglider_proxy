@@ -927,8 +927,6 @@ pub async fn create_provider(
 
 /// What a provider edit did to its issuer and sign-in links.
 struct IssuerEdit {
-    /// The provider name before the edit (its sessions carry it).
-    name: String,
     old: IssuerId,
     new: IssuerId,
     /// Links of the old issuer: moved when `kept`, else inactive.
@@ -987,7 +985,6 @@ async fn update_provider_row(
                 );
             }
             Some(IssuerEdit {
-                name: current.name.to_string(),
                 old,
                 new,
                 links,
@@ -1036,11 +1033,6 @@ pub async fn update_provider(
                 &req_headers,
             );
         }
-        // The links changed: no session of the old issuer acts on.
-        state.sessions.revoke_external_provider(&edit.name);
-        state
-            .sessions
-            .revoke_external_provider(updated.name.as_str());
     }
     // The row is durable: the peers get it also when the rebuild fails.
     trigger_config_sync(&state);
@@ -2089,7 +2081,9 @@ mod tests {
         };
         let dir = tempfile::tempdir().unwrap();
         let mut state = crate::api::admin::AdminState::for_tests(dir.path()).await;
-        let ext = Arc::new(crate::iam::external_auth::ExternalAuthManager::new());
+        let ext = Arc::new(crate::iam::external_auth::ExternalAuthManager::new(
+            Default::default(),
+        ));
         Arc::get_mut(&mut state).unwrap().external_auth = Some(ext.clone());
         let db = crate::config_db::ConfigDb::in_memory("gate-test").unwrap();
         let req: CreateAuthProviderRequest = serde_json::from_value(serde_json::json!({
@@ -2833,7 +2827,11 @@ mod issuer_edit_tests {
             db.create_external_identity(u.id, p, sub, None, None, None, true)
                 .unwrap();
         }
-        Arc::get_mut(&mut state).unwrap().config_db = Some(Arc::new(tokio::sync::Mutex::new(db)));
+        let ext = crate::iam::external_auth::ExternalAuthManager::new(state.sessions.clone());
+        ext.rebuild(&db.load_auth_providers().unwrap());
+        let s = Arc::get_mut(&mut state).unwrap();
+        s.external_auth = Some(Arc::new(ext));
+        s.config_db = Some(Arc::new(tokio::sync::Mutex::new(db)));
         let session = |provider: &str, id: i64| {
             state.sessions.create_session(
                 None,
