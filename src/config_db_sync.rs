@@ -952,7 +952,7 @@ impl ConfigDbSync {
     ///     send `If-Match: <etag>` so the PUT fails with 412 when a peer
     ///     changed the remote copy since we last saw it;
     ///   - if we've never seen the remote object (`last_etag` is `None`) and this
-    ///     node never synced ([`FirstCopy`]), send `If-None-Match: *` so the PUT fails
+    ///     node never synced (`FirstCopy`), send `If-None-Match: *` so the PUT fails
     ///     with 412 if a peer created it concurrently (instead of overwriting their copy);
     ///   - a node that synced before and knows no copy sends nothing: [`UploadError::NoCopyKnown`];
     ///   - a 404 to `If-Match` (copy gone) fails the upload: a new copy could undo a peer's rows.
