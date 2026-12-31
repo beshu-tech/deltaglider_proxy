@@ -380,8 +380,8 @@ async fn visible_key_under<L: Lister>(
 ///
 /// The client picks where the scan starts (`start-after`, a token, a V1
 /// `marker`), so the answer must not depend on the hidden keys after that
-/// point (review 2d: a bisection on `start-after` recovered hidden names
-/// from the answer). So:
+/// point (else a bisection on `start-after` recovers hidden names from the
+/// answer). So:
 ///
 /// - The scan reads engine pages of [`FILTERED_SCAN_PAGE_KEYS`] keys,
 ///   whatever `max_keys` is.
@@ -1182,13 +1182,13 @@ mod tests {
     /// A small scan budget, so a test passes it with few objects.
     const TEST_BUDGET: usize = 16;
 
-    /// Review-2 (S12): the refill scans at most TEST_BUDGET
+    /// The refill scans at most TEST_BUDGET
     /// engine pages and the token is the last VISIBLE key. More hidden
     /// entries than the budget between two visible ones make every later
     /// visible key unreachable: each follow-up restarts at the same token
     /// and fails.
     #[tokio::test]
-    async fn review2_filtered_list_reaches_visible_keys_past_the_scan_budget() {
+    async fn filtered_list_reaches_visible_keys_past_the_scan_budget() {
         use crate::iam::permissions::permission_to_iam_policy;
         use crate::iam::Permission;
         let dir = tempfile::tempdir().unwrap();
@@ -1911,7 +1911,7 @@ mod tests {
         panic!("listing did not end");
     }
 
-    /// The cost of a filtered page (review 2d). A filtered page is exact:
+    /// The cost of a filtered page. A filtered page is exact:
     /// it holds `max_keys` visible entries whenever that many exist, so its
     /// size never tells how many hidden keys sat in an engine window. To
     /// know that the page is truncated, the scan must see one visible
@@ -1941,8 +1941,8 @@ mod tests {
     }
 
     /// Hidden keys interleaved with visible ones, around every page
-    /// boundary: each truncated page is FULL (review 2d: a short page told
-    /// how many hidden keys followed `start-after`), its token is the last
+    /// boundary: each truncated page is FULL (a short page tells how many
+    /// hidden keys follow `start-after`), its token is the last
     /// visible key it shows, and the walk returns exactly the visible keys.
     #[tokio::test]
     async fn filtered_pages_are_exact_and_never_anchor_on_a_hidden_key() {
@@ -2258,7 +2258,7 @@ mod tests {
     }
 
     /// `start-after` is the client's. The answer for a start point must not
-    /// change at a hidden key (review 2d, re-review): the first page is the
+    /// change at a hidden key: the first page is the
     /// same for every start between visible entries, whatever hidden keys lie
     /// there, and the whole listing is the oracle's names after the start.
     #[tokio::test]

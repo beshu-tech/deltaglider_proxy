@@ -311,7 +311,7 @@ mod bucket_exists_tests {
         assert_eq!(head_buckets(&fake, "nope"), 2);
     }
 
-    /// Review 2d: when the shared HeadBucket fails, every waiter gets its
+    /// When the shared HeadBucket fails, every waiter gets its
     /// error. Before, each waiter then sent its own HeadBucket.
     #[tokio::test]
     async fn a_failed_cold_check_answers_all_its_waiters() {
@@ -329,7 +329,7 @@ mod bucket_exists_tests {
         assert_eq!(head_buckets(&fake, "zb"), 2);
     }
 
-    /// Review 2d: a check cancelled during its HeadBucket (the client went
+    /// A check cancelled during its HeadBucket (the client went
     /// away) leaves no flight behind. Before, each one stayed for good.
     #[tokio::test]
     async fn a_cancelled_cold_check_leaves_no_flight() {

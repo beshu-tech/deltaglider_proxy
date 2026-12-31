@@ -1037,7 +1037,7 @@ async fn test_reencrypt_resumes_after_graceful_shutdown() {
 
 // ── review second pass (failing tests for findings) ──────────────────────
 
-async fn review2_busy_bucket(bucket: &str) -> (TestServer, reqwest::Client) {
+async fn busy_bucket(bucket: &str) -> (TestServer, reqwest::Client) {
     let server = TestServer::builder()
         .bucket(bucket)
         .auth("gatekey", "gatesecret")
@@ -1067,13 +1067,13 @@ async fn review2_busy_bucket(bucket: &str) -> (TestServer, reqwest::Client) {
     (server, admin)
 }
 
-/// Review-2 (b003703d): an unsigned multipart form POST passes the SigV4
+/// An unsigned multipart form POST passes the SigV4
 /// middleware (it carries its policy in the body), so the maintenance gate
 /// answers it first: anonymous callers still learn which bucket is busy.
 #[tokio::test]
-async fn review2_form_post_does_not_reveal_gate_state_unauthenticated() {
+async fn form_post_does_not_reveal_gate_state_unauthenticated() {
     let bucket = "maintform";
-    let (server, admin) = review2_busy_bucket(bucket).await;
+    let (server, admin) = busy_bucket(bucket).await;
     let endpoint = server.endpoint();
     assert_bucket_busy(&admin, &endpoint, bucket).await;
     let resp = reqwest::Client::new()
@@ -1097,13 +1097,13 @@ async fn review2_form_post_does_not_reveal_gate_state_unauthenticated() {
     );
 }
 
-/// Review-2 (b003703d): the gate runs after identity RESOLUTION but before
+/// The gate runs after identity RESOLUTION but before
 /// s3s verifies the signature. A caller who knows only an access key id
 /// gets the gate 503 (and the job text) with a forged signature.
 #[tokio::test]
-async fn review2_forged_signature_fails_auth_before_the_gate() {
+async fn forged_signature_fails_auth_before_the_gate() {
     let bucket = "maintforge";
-    let (server, admin) = review2_busy_bucket(bucket).await;
+    let (server, admin) = busy_bucket(bucket).await;
     let endpoint = server.endpoint();
     let bad = server.s3_client_with_creds("gatekey", "WRONG-secret").await;
     // One attempt: a retry would reuse the signature and hit the replay guard.
@@ -1131,16 +1131,16 @@ async fn review2_forged_signature_fails_auth_before_the_gate() {
     );
 }
 
-/// Review-2 (b003703d): the gate now runs AFTER the SigV4 middleware, which
+/// The gate now runs AFTER the SigV4 middleware, which
 /// records the signature in the replay cache. An SDK retries a 503 SlowDown
 /// within the same signing second with a byte-identical signature, so the
 /// retry is refused as a replay (400 InvalidArgument, not retryable). A
 /// legitimate writer to a busy bucket gets a hard error instead of backoff.
 #[tokio::test]
-async fn review2_sdk_retry_of_a_gated_write_is_not_refused_as_replay() {
+async fn sdk_retry_of_a_gated_write_is_not_refused_as_replay() {
     crate::common::expect_server_errors("a maintenance write gate answers 503 (asserted)");
     let bucket = "maintretry";
-    let (server, admin) = review2_busy_bucket(bucket).await;
+    let (server, admin) = busy_bucket(bucket).await;
     let endpoint = server.endpoint();
     let s3 = server.s3_client().await;
     assert_bucket_busy(&admin, &endpoint, bucket).await;
@@ -1165,7 +1165,7 @@ async fn review2_sdk_retry_of_a_gated_write_is_not_refused_as_replay() {
     );
 }
 
-/// The gate moved after the form-POST policy check (review-2 #2). A
+/// The gate moved after the form-POST policy check. A
 /// correctly signed form POST to a busy bucket must still be gated.
 #[tokio::test]
 async fn test_signed_form_post_to_busy_bucket_is_gated() {
@@ -1178,7 +1178,7 @@ async fn test_signed_form_post_to_busy_bucket_is_gated() {
         mac.finalize().into_bytes().to_vec()
     }
     let bucket = "maintsignedform";
-    let (server, admin) = review2_busy_bucket(bucket).await;
+    let (server, admin) = busy_bucket(bucket).await;
     let endpoint = server.endpoint();
     let (amz_date, credential) = (
         "20260507T120000Z",

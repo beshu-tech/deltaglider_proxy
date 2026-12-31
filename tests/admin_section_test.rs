@@ -2033,7 +2033,7 @@ async fn bootstrap_credentials_are_removed_explicitly_and_never_leave_auth_off()
     assert_eq!(body["removed"], false, "{body}");
 }
 
-/// Review 4 config-2 (S7): a `${env:NAME}` that the boot file resolves may
+/// A `${env:NAME}` that the boot file resolves may
 /// be typed into ANY string field of an admin write, for example a bucket
 /// `alias`. Its VALUE must not come back in a warning, an error or the
 /// section diff, on any of the four config write/validate endpoints.

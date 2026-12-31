@@ -2130,7 +2130,7 @@ mod delegated_cost_tests {
         assert!(lists(&fake) < 12, "read the hidden keys: {}", lists(&fake));
     }
 
-    /// L1 re-review: keys below `.dg` whose names start with U+10FFFF sort at
+    /// Keys below `.dg` whose names start with U+10FFFF sort at
     /// the jump target. The three paging loops follow their token and end.
     #[tokio::test]
     async fn keys_that_sort_at_the_jump_target_do_not_loop() {

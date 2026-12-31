@@ -26,7 +26,7 @@ async fn test_nosuchbucket_xml_response() {
     assert_eq!(resp.status().as_u16(), 404);
 
     // GET on a key in a bucket that does not exist → NoSuchBucket, as on S3
-    // (review 4, s3surface-5; it answered NoSuchKey).
+    // (it once answered NoSuchKey).
     let url = format!("{}/nonexistent-bucket/file.txt", server.endpoint());
     let resp = client.get(&url).send().await.unwrap();
 

@@ -712,7 +712,7 @@ mod tests {
         );
     }
 
-    /// Review 4 coordination-2: two LIVE processes with one node id (docker
+    /// Two LIVE processes with one node id (docker
     /// `--network host` twins, a shared DGP_NODE_ID). Neither may take the
     /// other's live lease: each one's previous boot id is its own.
     #[test]

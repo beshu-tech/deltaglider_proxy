@@ -878,7 +878,7 @@ mod tests {
         assert!(!is_cleartext_to_remote("not-a-url")); // ditto
     }
 
-    /// Review 4 config-4: the schema describes the SECTIONED document (the
+    /// The schema describes the SECTIONED document (the
     /// canonical export, the persisted file and every doc example), not the
     /// flat runtime struct.
     #[test]
@@ -891,7 +891,7 @@ mod tests {
         assert!(!props.contains_key("listen_addr"), "flat key at the root");
     }
 
-    /// Review 4 config-5: lint refuses what `/config/apply` and
+    /// Lint refuses what `/config/apply` and
     /// `/config/validate` refuse (the replication gate).
     #[test]
     fn lint_refuses_duplicate_replication_rule_names() {

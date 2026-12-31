@@ -1141,7 +1141,7 @@ async fn test_lifecycle_preview_delete_without_expire_after_is_400_not_500() {
 
 // ── review second pass (failing tests for findings) ──────────────────────
 
-/// Review-2 (5333c4bc): the re-HEAD before delete compares `created_at`
+/// The re-HEAD before delete compares `created_at`
 /// from the LIST snapshot with `created_at` from a fresh HEAD. On S3 a
 /// passthrough key with a cold metadata cache keeps the lite LIST entry
 /// (`LastModified`, ms precision), while HEAD returns `dg-created-at` (µs).
@@ -1149,7 +1149,7 @@ async fn test_lifecycle_preview_delete_without_expire_after_is_400_not_500() {
 /// MinIO only (self-skips locally); the filesystem backend reads one xattr
 /// for both and cannot show it.
 #[tokio::test]
-async fn review2_lifecycle_s3_deletes_passthrough_object_with_cold_cache() {
+async fn lifecycle_s3_deletes_passthrough_object_with_cold_cache() {
     crate::skip_unless_minio!();
     let prefix = format!(
         "lc-cold-{}/",

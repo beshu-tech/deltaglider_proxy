@@ -161,7 +161,7 @@ test('a browser without remove() still gets the error', async () => {
   await assert.rejects(downloadZip('/zip', 'a.zip', deps), /ZIP download failed \(502\)/);
 });
 
-// review4 frontend-6: createWritable() can throw after a 2xx (permission
+// createWritable() can throw after a 2xx (permission
 // revoked, file locked). The response body must be cancelled and a new
 // empty file deleted, like the other failure paths.
 test('createWritable throws after a 2xx: the body is cancelled, the new file is deleted', async () => {

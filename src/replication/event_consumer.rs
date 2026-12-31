@@ -2865,12 +2865,12 @@ mod per_rule_cursor_tests {
 
     // ── review second pass (failing tests for findings) ──────────────────
 
-    /// Review-2: the drain reads DRAIN_BATCH rows from the SLOWEST rule's
+    /// The drain reads DRAIN_BATCH rows from the SLOWEST rule's
     /// cursor. Once a busy rule is one batch behind, every drain re-reads
     /// the same rows, all at or below the other rule's cursor, so the other
     /// rule stalls again: the head-of-line block, one batch later.
     #[tokio::test]
-    async fn review2_a_busy_rule_does_not_stall_another_rule_past_one_batch() {
+    async fn a_busy_rule_does_not_stall_another_rule_past_one_batch() {
         let (_d, db, config, engine) = fixture(vec![rule("a", "dst-a"), rule("b", "dst-b")]).await;
         for i in 0..DRAIN_BATCH {
             put(&db, &engine, &format!("k{i}.bin")).await;
@@ -2887,12 +2887,12 @@ mod per_rule_cursor_tests {
         assert!(cursor(&db, &rule_listener("b")).await >= late);
     }
 
-    /// Review-2: a destination outage makes EVERY key fail together, so every
+    /// A destination outage makes EVERY key fail together, so every
     /// key reaches MAX_EVENT_KEY_ATTEMPTS (about 2.5 min at the 30 s tick) and
     /// the rule gives up on all of them. Once the outage ends, nothing copies
     /// those events until the next reconcile run (default interval 24 h).
     #[tokio::test]
-    async fn review2_a_short_destination_outage_does_not_drop_events() {
+    async fn a_short_destination_outage_does_not_drop_events() {
         let (_d, db, config, engine) = fixture(vec![rule("a", "dst-late")]).await;
         put(&db, &engine, "k.bin").await;
         let lease = BusyFor("none");

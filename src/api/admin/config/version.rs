@@ -292,7 +292,7 @@ mod tests {
         assert_ne!(config_version(&a, None), config_version(&b, None));
     }
 
-    /// Review 4: `PUT /password` changes only the bootstrap hash, which no
+    /// `PUT /password` changes only the bootstrap hash, which no
     /// config editor can edit (apply and section PUT refuse a change). It
     /// must not turn every open tab's next apply into a 409.
     #[test]

@@ -1,4 +1,4 @@
-// review4 frontend-4: a thrown connection test (network error, 5xx) must
+// A thrown connection test (network error, 5xx) must
 // show an error, not stop the spinner silently with an unhandled rejection.
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';

@@ -821,7 +821,7 @@ fn parse_s3s_etag(etag: &str) -> s3s::S3Result<s3s::dto::ETag> {
 mod tests;
 
 #[cfg(test)]
-mod review2_tests;
+mod content_type_sandbox_tests;
 
 #[cfg(test)]
 mod delete_bucket_tests;

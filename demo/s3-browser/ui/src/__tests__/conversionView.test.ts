@@ -97,7 +97,7 @@ test('the row state of every conversion', () => {
     ended: 'failed',
     deadline: 9,
   });
-  // Cancelled is not a failure (review 2026-10-31, finding 6).
+  // Cancelled is not a failure.
   assert.deepEqual(conversionRowState(view({ job_on_this_node: { id: 4, status: 'cancelled', percent: 40 } })), {
     kind: 'resume',
     jobId: 4,
@@ -142,13 +142,13 @@ test('every state reads as a sentence-case sentence on its own', () => {
     sentence(conversionPhrase(states[6], true)),
     'The conversion stopped before it finished; objects under the old key stay readable while the legacy key is kept.',
   );
-  // No jargon (review 2026-10-31, finding 7).
+  // No jargon.
   for (const l of lines) assert.doesNotMatch(l, /window|cutoff|instance/);
 });
 
 const DEADLINE = 1_793_604_800;
 
-/** Review 2026-10-31, finding 5: 3 s only while a job runs; a conversion
+/** 3 s only while a job runs; a conversion
  *  that waits for Resume refetches once, just after its deadline. */
 test('the polling rule of the bucket list', () => {
   const row = (conversion?: ConversionView) => ({ effective_encryption: { conversion } });

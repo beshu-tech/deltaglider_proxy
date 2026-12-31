@@ -2,11 +2,11 @@
 
 use crate::config::*;
 
-/// Review-2 (S9): one ref into a typed field that serializes as a string
+/// One ref into a typed field that serializes as a string
 /// (`listen_addr: SocketAddr`) makes the value-tree round-trip fail, and
 /// the fallback clone writes EVERY ref-sourced secret in plaintext.
 #[test]
-fn review2_ref_in_typed_field_does_not_abort_reinsertion() {
+fn ref_in_typed_field_does_not_abort_reinsertion() {
     let tpl =
         "access:\n  secret_access_key: ${env:MYSECRET}\nadvanced:\n  listen_addr: ${env:LISTEN}\n";
     let env = |n: &str| match n {
@@ -23,11 +23,11 @@ fn review2_ref_in_typed_field_does_not_abort_reinsertion() {
     );
 }
 
-/// Review-2 (S9): the comment says `us-east-1` in several fields stays
+/// The comment says `us-east-1` in several fields stays
 /// materialized, but it is 9 bytes (>= SHARED_REF_MIN_LEN = 8), so every
 /// field that holds it is coupled to the env var.
 #[test]
-fn review2_region_value_in_two_fields_stays_uncoupled() {
+fn region_value_in_two_fields_stays_uncoupled() {
     let mut cfg = Config {
         access_key_id: Some("us-east-1".into()),
         secret_access_key: Some("us-east-1".into()),
@@ -45,12 +45,12 @@ fn review2_region_value_in_two_fields_stays_uncoupled() {
     );
 }
 
-/// Review-2 (S8): the non-TTY banner tells the operator to run
+/// The non-TTY banner tells the operator to run
 /// `deltaglider_proxy --set-bootstrap-password <pw>`. The flag is a bool
 /// that reads the password from stdin; the binary answers
 /// `error: unrecognized subcommand '<pw>'`.
 #[test]
-fn review2_first_run_banner_advises_a_command_that_parses() {
+fn first_run_banner_advises_a_command_that_parses() {
     let lines = first_run_banner(
         "pw",
         "hash",

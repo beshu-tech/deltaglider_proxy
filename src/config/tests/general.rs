@@ -262,7 +262,7 @@ fn classify_auth_config_missing_is_fatal() {
     );
 }
 
-/// Review 4 config-9: every registered variable has a row in the
+/// Every registered variable has a row in the
 /// configuration reference, so an operator can find what it does.
 #[test]
 fn every_registered_env_var_is_documented() {

@@ -431,13 +431,13 @@ function untilDate(seconds: number): string {
 
 /** Finding 1: an env var sets the key, so the encryption is read-only; a
  *  Resume is a job request, not a config write, and stays. */
-test('review 1: a bucket whose key comes from an env var keeps Resume', () => {
+test('a bucket whose key comes from an env var keeps Resume', () => {
   renderGroup(bucketKeyEff({ key_env: 'DGP_BUCKET_DB_ARCHIVE_KEY', conversion: view({ open: false }) }));
   expect(screen.getByTestId('conversion-status')).toHaveAttribute('data-state', 'stopped');
   expect(screen.getByRole('button', { name: /^Resume/ })).toBeInTheDocument();
 });
 
-test('review 1: a backend whose key comes from an env var keeps Resume', () => {
+test('a backend whose key comes from an env var keeps Resume', () => {
   renderWithQuery(
     <BackendEncryptionEditor
       backendName="hetzner-fsn1"
@@ -452,7 +452,7 @@ test('review 1: a backend whose key comes from an env var keeps Resume', () => {
 
 /** Finding 2: Resume of a versioned bucket asks about the old versions
  *  and sends the choice; elsewhere it stays one click. */
-test('review 2: Resume of a versioned bucket asks about the old versions and sends the choice', async () => {
+test('Resume of a versioned bucket asks about the old versions and sends the choice', async () => {
   const user = userEvent.setup();
   renderGroup(bucketKeyEff({ conversion: view({ versioned: true }) }));
   await user.click(screen.getByRole('button', { name: /^Resume/ }));
@@ -467,7 +467,7 @@ test('review 2: Resume of a versioned bucket asks about the old versions and sen
   expect(http.callsTo('POST', REENCRYPT)[0].body).toEqual({ kind: 'reencrypt', params: { buckets: ['db-archive'], purge_plaintext_versions: true, open_window: true } });
 });
 
-test('review 2: Resume of a bucket without versions is one click', async () => {
+test('Resume of a bucket without versions is one click', async () => {
   const user = userEvent.setup();
   renderGroup(bucketKeyEff({ conversion: view({ versioned: false }) }));
   await user.click(screen.getByRole('button', { name: /^Resume/ }));
@@ -492,7 +492,7 @@ test('a failed versioning read: Resume shows the error and asks about the old ve
 });
 
 /** Finding 4: the versioning note shows once, in plain words. */
-test('review 4: the bucket dialog shows the versioning note once, with no header name', async () => {
+test('the bucket dialog shows the versioning note once, with no header name', async () => {
   const server =
     "bucket 'db-archive' keeps old versions on its backend (versioning is enabled or suspended): the job converts the current objects, and their plaintext versions stay on the backend as noncurrent versions, unless the write asks the job to delete them (the header X-DGP-Purge-Plaintext-Versions: true, or the box in the admin UI's dialog). A deleted version cannot be restored";
   http.on('POST', VALIDATE, json({
@@ -518,14 +518,14 @@ test('review 4: the bucket dialog shows the versioning note once, with no header
 
 /** Finding 6: a cancelled job is not a failure; the count of objects
  *  stored after the start shows also when the job ran on another node. */
-test('review 6: a cancelled job reads as cancelled, not as failures', () => {
+test('a cancelled job reads as cancelled, not as failures', () => {
   renderGroup(bucketKeyEff({ conversion: view({ job_on_this_node: { id: 7, status: 'cancelled', percent: 40 } }) }));
   const row = screen.getByTestId('conversion-status');
   expect(row).toHaveTextContent(/re-encrypt job was cancelled/);
   expect(row).not.toHaveTextContent(/failures/);
 });
 
-test('review 6: objects stored after encryption started are counted when the job ran elsewhere', () => {
+test('objects stored after encryption started are counted when the job ran elsewhere', () => {
   renderGroup(bucketKeyEff({ conversion: view({ adopted_after_cutoff: 5 }) }));
   const row = screen.getByTestId('conversion-status');
   expect(row).toHaveTextContent('5 objects were stored after encryption started; they were encrypted too');
@@ -535,7 +535,7 @@ test('review 6: objects stored after encryption started are counted when the job
 
 /** Finding 7: unique names for per-bucket buttons, the date in the text,
  *  plain words, and the purge box's help tied to it. */
-test('review 7: per-bucket buttons on the backend card have unique accessible names', () => {
+test('per-bucket buttons on the backend card have unique accessible names', () => {
   renderWithQuery(
     <BackendEncryptionEditor
       backendName="hetzner-fsn1"
@@ -553,14 +553,14 @@ test('review 7: per-bucket buttons on the backend card have unique accessible na
   expect(screen.getByRole('button', { name: 'View run of downloads' })).toBeInTheDocument();
 });
 
-test('review 7: the deadline is in the visible text, with no jargon', () => {
+test('the deadline is in the visible text, with no jargon', () => {
   renderGroup(bucketKeyEff({ conversion: view() }));
   const row = screen.getByTestId('conversion-status');
   expect(row).toHaveTextContent(`unencrypted objects stay readable until ${untilDate(1_793_604_800)}`);
   expect(row).not.toHaveTextContent(/window|cutoff|this instance/);
 });
 
-test('review 7: the purge box help is its description', () => {
+test('the purge box help is its description', () => {
   renderWithQuery(<PurgeVersionsBox onChange={vi.fn()} />);
   const box = screen.getByRole('checkbox', { name: /^Also delete the old unencrypted versions/ });
   expect(box).toHaveAccessibleDescription(/This cannot be undone/);

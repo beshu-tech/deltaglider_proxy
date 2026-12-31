@@ -3407,11 +3407,11 @@ async fn test_percent_encoded_query_key_cannot_escape_prefix_deny() {
 
 // ── review second pass (failing tests for findings) ──────────────────────
 
-/// Review-2 (S19): ANY verified request resets the IP's failure counter, and
+/// S19: ANY verified request resets the IP's failure counter, and
 /// a presigned link is verified. So a wrong-secret loop that fetches one
 /// public presigned link every MAX-1 guesses is never throttled.
 #[tokio::test]
-async fn review2_presigned_hits_do_not_reset_a_wrong_secret_loop() {
+async fn presigned_hits_do_not_reset_a_wrong_secret_loop() {
     use aws_sdk_s3::presigning::PresigningConfig;
     let server = TestServer::builder()
         .auth("testkey", "testsecret")
@@ -3566,7 +3566,7 @@ impl aws_sdk_s3::config::Intercept for OnRetry {
 /// With the production replay window, an SDK retry after a server 5xx
 /// succeeds. The first PutObject fails in the storage backend (the key's
 /// directory is read-only) and the proxy answers 500. (A file where the
-/// directory must go is a 400 since review 4, so it cannot drive a 5xx.)
+/// directory must go is a 400, so it cannot drive a 5xx.)
 /// A failed mutation gives its replay-cache slot back (`replay_slot_kept`),
 /// so the SDK's byte-identical retry is served, not refused as a replay.
 #[tokio::test]
@@ -3881,7 +3881,7 @@ async fn lockout_answers_429_with_retry_after_and_a_reason() {
 }
 
 // ============================================================================
-// Review 4 (auth track)
+// Auth track
 // ============================================================================
 
 /// auth-2: `DGP_TRUST_PROXY_HEADERS=true` without `DGP_TRUSTED_PROXY_CIDRS`

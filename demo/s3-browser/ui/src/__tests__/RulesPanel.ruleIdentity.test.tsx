@@ -1,5 +1,5 @@
 /**
- * Review 2d, UI finding 1: the Jobs editor found a rule by its NAME. Typing
+ * The Jobs editor found a rule by its NAME. Typing
  * a new rule's name through an applied rule's name ("nightly" on the way to
  * "nightly-eu") moved the drawer onto the applied rule, and the next
  * keystrokes renamed IT, so Apply swapped the two definitions. A cleared

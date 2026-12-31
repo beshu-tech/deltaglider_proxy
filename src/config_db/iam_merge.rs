@@ -2505,7 +2505,7 @@ mod tests {
             .unwrap();
     }
 
-    /// Review 4 coordination-1: B's clock runs 6 min behind A's. B re-enables
+    /// B's clock runs 6 min behind A's. B re-enables
     /// u1 after A disabled it (real time) and creates u4, then uploads a copy
     /// that descends from A's. A must merge it: the order of copies comes
     /// from the upload generation, not from node clocks.
@@ -3084,7 +3084,7 @@ mod merge_identity_tests {
         );
     }
 
-    /// Review 4 coordination-3: one identity logs in on two nodes between
+    /// One identity logs in on two nodes between
     /// polls. That is not a conflict, and the newer login (with its claims)
     /// wins whichever side it is on.
     #[test]

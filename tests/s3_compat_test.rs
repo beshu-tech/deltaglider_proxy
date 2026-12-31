@@ -3848,7 +3848,7 @@ async fn test_scan_prefix_usage() {
 }
 
 // ============================================================================
-// Backend review 2026-09: LIST cursor + key encoding, metadata limit,
+// Backend: LIST cursor + key encoding, metadata limit,
 // conditional PUT atomicity
 // ============================================================================
 
@@ -4033,11 +4033,11 @@ async fn test_concurrent_if_none_match_star_admits_one_writer() {
 // Review second pass (failing tests for findings)
 // ============================================================================
 
-/// Review-2 (C4): the conditional check runs only in PutObject.
+/// The conditional check runs only in PutObject.
 /// CompleteMultipartUpload ignores If-None-Match, so a create-only multipart
 /// write (object_store PutMode::Create) silently overwrites.
 #[tokio::test]
-async fn review2_complete_multipart_honours_if_none_match_star() {
+async fn complete_multipart_honours_if_none_match_star() {
     use aws_sdk_s3::primitives::ByteStream;
     use aws_sdk_s3::types::{CompletedMultipartUpload, CompletedPart};
     let server = TestServer::filesystem().await;
@@ -4105,12 +4105,12 @@ async fn review2_complete_multipart_honours_if_none_match_star() {
     assert_eq!(&got[..], b"original");
 }
 
-/// Review-2 (C8): the 2 KB check counts raw bytes, but the filesystem
+/// The 2 KB check counts raw bytes, but the filesystem
 /// backend stores all metadata as ONE JSON xattr. JSON escaping doubles `"`,
 /// so 2047 quotes (within the S3 limit) exceed the ~4 KB ext4 xattr value
 /// limit and the PUT fails with a 5xx.
 #[tokio::test]
-async fn review2_user_metadata_at_limit_with_quotes_stores() {
+async fn user_metadata_at_limit_with_quotes_stores() {
     let server = TestServer::builder().build().await;
     let http = server.http();
     let url = format!("{}/{}/meta-quotes.txt", server.endpoint(), server.bucket());
@@ -4129,11 +4129,11 @@ async fn review2_user_metadata_at_limit_with_quotes_stores() {
     );
 }
 
-/// Review-2 (C2): with `encoding-type=url` <Key> is encoded, but
+/// With `encoding-type=url` <Key> is encoded, but
 /// <NextContinuationToken> is the raw key. A key with a control character
 /// (only NUL and `\` are refused) then makes the XML ill-formed.
 #[tokio::test]
-async fn review2_list_v2_next_token_stays_valid_xml() {
+async fn list_v2_next_token_stays_valid_xml() {
     let server = TestServer::builder().build().await;
     let http = server.http();
     for k in ["ctl/a%01b.txt", "ctl/c.txt"] {
@@ -4164,11 +4164,11 @@ async fn review2_list_v2_next_token_stays_valid_xml() {
     );
 }
 
-/// Review-2: the LIST XML post-processor (metadata=true) buffers at most
+/// The LIST XML post-processor (metadata=true) buffers at most
 /// 1 MiB; on overflow it returns an EMPTY body but keeps the status. 1000
 /// long keys exceed that, so the client gets a broken listing.
 #[tokio::test]
-async fn review2_large_metadata_listing_is_not_truncated_to_empty() {
+async fn large_metadata_listing_is_not_truncated_to_empty() {
     let server = TestServer::builder().build().await;
     let s3 = server.s3_client().await;
     let b = server.bucket();

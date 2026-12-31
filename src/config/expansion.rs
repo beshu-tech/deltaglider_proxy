@@ -556,8 +556,8 @@ fn expand_core(
         // Flush the literal run before this `$`.
         out.push_str(&input[cursor..i]);
         // A whole-line YAML comment is not config: a commented-out template
-        // line must not fail the load on its unset variable (review 4
-        // config-8). Copied verbatim, `$$` included.
+        // line must not fail the load on its unset variable. Copied
+        // verbatim, `$$` included.
         // A `#` line inside a block scalar is text, not a comment.
         if doc {
             let line_start = input[..i].rfind('\n').map_or(0, |p| p + 1);
@@ -746,7 +746,7 @@ mod tests {
         }
     }
 
-    /// Review 4 config-8: a commented-out template line with an unset
+    /// A commented-out template line with an unset
     /// variable failed the whole load with `MissingEnvVar`.
     #[test]
     fn a_ref_in_a_comment_line_is_not_expanded() {

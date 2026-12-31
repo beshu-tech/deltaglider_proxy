@@ -180,7 +180,7 @@ pub(super) fn rebuild_bucket_derived_snapshots(
     state.admission_chain.store(std::sync::Arc::new(new_chain));
 }
 
-/// S7 (review 4 config-2): an admin write may type a `${env:NAME}` that the
+/// S7: an admin write may type a `${env:NAME}` that the
 /// boot file resolves into ANY string field (a bucket alias, a rule name);
 /// the value then comes back in check warnings, errors and the section
 /// diff. Every config write response scrubs through it (see

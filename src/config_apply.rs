@@ -27,7 +27,7 @@ use crate::config::{Config, SharedConfig};
 use crate::deltaglider::DynEngine;
 
 /// Build an engine from `cfg` WITHOUT installing it. The admin transition
-/// builds in its pre-commit phase and installs last (review 4 config-1).
+/// builds in its pre-commit phase and installs last.
 pub async fn build_engine(app: &AppState, cfg: &Config) -> Result<DynEngine, String> {
     // The new engine shares the encryption-policy slots of the running
     // one, so the runs that drain on the old engine follow the per-bucket

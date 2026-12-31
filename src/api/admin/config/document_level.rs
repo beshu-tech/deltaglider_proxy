@@ -1504,10 +1504,10 @@ mod env_leak_tests {
 }
 
 #[cfg(test)]
-mod review2_tests {
+mod export_ref_tests {
     use super::*;
 
-    /// Review-2 (S7): an export keeps `${env:X}` refs. Importing it on a
+    /// An export keeps `${env:X}` refs. Importing it on a
     /// fresh/DR instance whose boot file does not use X fails, even when the
     /// operator exports X there (the documented IaC contract).
     ///
@@ -1515,16 +1515,16 @@ mod review2_tests {
     /// is then accepted as a whole value in a credential field only, never in
     /// a field that an export shows in clear.
     #[test]
-    fn review2_foreign_export_ref_resolves_when_target_sets_the_var() {
-        std::env::set_var("REVIEW2_S7_DR_SECRET", "dr-secret-value-0001");
-        let doc = "access:\n  access_key_id: AKADMIN\n  secret_access_key: admin-secret\nstorage:\n  backends:\n  - name: dr\n    type: s3\n    endpoint: https://s3.example.test\n    region: eu\n    secret_access_key: \"${env:REVIEW2_S7_DR_SECRET}\"\n";
-        let elsewhere = "advanced:\n  log_level: \"${env:REVIEW2_S7_DR_SECRET}\"\n";
+    fn foreign_export_ref_resolves_when_target_sets_the_var() {
+        std::env::set_var("EXPORT_REF_DR_SECRET", "dr-secret-value-0001");
+        let doc = "access:\n  access_key_id: AKADMIN\n  secret_access_key: admin-secret\nstorage:\n  backends:\n  - name: dr\n    type: s3\n    endpoint: https://s3.example.test\n    region: eu\n    secret_access_key: \"${env:EXPORT_REF_DR_SECRET}\"\n";
+        let elsewhere = "advanced:\n  log_level: \"${env:EXPORT_REF_DR_SECRET}\"\n";
         let refused = parse_and_validate_yaml(doc, &Default::default());
-        std::env::set_var(crate::config::CONFIG_ENV_ALLOWLIST_VAR, "REVIEW2_S7_*");
+        std::env::set_var(crate::config::CONFIG_ENV_ALLOWLIST_VAR, "EXPORT_REF_*");
         let r = parse_and_validate_yaml(doc, &Default::default());
         let misplaced = parse_and_validate_yaml(elsewhere, &Default::default());
         std::env::remove_var(crate::config::CONFIG_ENV_ALLOWLIST_VAR);
-        std::env::remove_var("REVIEW2_S7_DR_SECRET");
+        std::env::remove_var("EXPORT_REF_DR_SECRET");
         let err = refused.expect_err("S7: not allowlisted, not resolved");
         assert!(err.contains("refused"), "{err}");
         let (cfg, _) = r.expect("allowlisted, in a backend secret");
@@ -1542,7 +1542,7 @@ mod review2_tests {
                 .templates
                 .get("/backends/[dr]/secret_access_key")
                 .map(|t| t.render(crate::config::env_template::Escape::Minimal)),
-            Some("${env:REVIEW2_S7_DR_SECRET}".to_string()),
+            Some("${env:EXPORT_REF_DR_SECRET}".to_string()),
             "the file keeps the reference, never the value"
         );
         let err = misplaced.expect_err("an allowlisted name stays out of a clear field");

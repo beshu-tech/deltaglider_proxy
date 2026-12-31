@@ -1519,7 +1519,7 @@ mod tests {
     }
 
     /// Every variant has a producer in production code: a variant that
-    /// nothing constructs is dead vocabulary (review 4, theme 4). A use in
+    /// nothing constructs is dead vocabulary. A use in
     /// a match pattern (before `=>`, or in `matches!`) does not count.
     #[test]
     fn every_variant_is_constructed_somewhere() {

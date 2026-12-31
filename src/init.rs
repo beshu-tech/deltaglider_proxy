@@ -391,7 +391,7 @@ mod tests {
         );
     }
 
-    /// Review 4 config-3: every wizard output must boot. The default answer
+    /// Every wizard output must boot. The default answer
     /// to "Enable SigV4 authentication?" (no) wrote a file with no pair and
     /// no `authentication`, which `classify_auth_config` refuses.
     #[test]

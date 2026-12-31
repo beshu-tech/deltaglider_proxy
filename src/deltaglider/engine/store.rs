@@ -3486,17 +3486,17 @@ mod spool_singleton_tests {
 }
 
 #[cfg(test)]
-mod review2_tests {
+mod streaming_put_lock_tests {
     use super::*;
     use crate::config::Config;
     use crate::storage::FilesystemBackend;
 
-    /// Review-2 (7692271b): a streaming PUT no longer waits on its OWN body
+    /// A streaming PUT no longer waits on its OWN body
     /// spool, but two PUTs still wait on EACH OTHER's (hold-and-wait): both
     /// hold a body reservation and ask for a pair that only fits once the
     /// other releases. Both stall until DGP_SPOOL_ACQUIRE_TIMEOUT_SECS, then 503.
     #[tokio::test]
-    async fn review2_two_streaming_puts_do_not_deadlock_on_each_others_body_spool() {
+    async fn two_streaming_puts_do_not_deadlock_on_each_others_body_spool() {
         let tmp = tempfile::tempdir().unwrap();
         let backend = FilesystemBackend::new(tmp.path().join("data"))
             .await
@@ -4067,12 +4067,12 @@ mod review2_tests {
         }
     }
 
-    /// Review-2 (144b303b): the deltaspace lock is keyed by the VIRTUAL
+    /// The deltaspace lock is keyed by the VIRTUAL
     /// bucket. Two bucket names aliased onto one real bucket share one
     /// `reference.bin`, but take different locks, so two first PUTs can both
     /// create a baseline.
     #[tokio::test]
-    async fn review2_two_virtual_names_of_one_storage_share_the_deltaspace_lock() {
+    async fn two_virtual_names_of_one_storage_share_the_deltaspace_lock() {
         let tmp = tempfile::tempdir().unwrap();
         let yaml = format!(
             r#"

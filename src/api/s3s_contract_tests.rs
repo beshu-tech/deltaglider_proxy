@@ -2556,7 +2556,7 @@ async fn s3_op_names_the_operation_s3s_runs_for_every_routing_name() {
 /// `x-amz-copy-source` is authorized by the adapter, not the middleware, so
 /// the table above never sees it. The key the adapter authorizes must be
 /// the key the engine reads from s3s's parse of the header, or the engine
-/// must refuse that key (review 4: `b//k` once escaped a Deny on `b/k*`).
+/// must refuse that key.
 #[test]
 fn copy_source_authorized_key_is_the_key_the_engine_reads() {
     let headers = [

@@ -184,8 +184,8 @@ mod tests {
     /// Source guard: a single flight is this primitive, not a hand-rolled
     /// map of `OnceCell`s or of async mutexes. A hand-rolled one forgot to
     /// share a failed answer and to remove a cancelled caller's entry
-    /// (review 2d: the bucket check, the routing probe, then the reference
-    /// cache, a map of `tokio::sync::Mutex<()>`). The lifecycle preview
+    /// (the bucket check, the routing probe, then the reference cache, a map
+    /// of `tokio::sync::Mutex<()>`). The lifecycle preview
     /// cells are a cache with a TTL (they keep their answer past the flight
     /// by design), not a single flight. The deltaspace lock table
     /// (`engine/locking.rs`) is a lock, not a single flight: each holder

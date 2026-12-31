@@ -1,4 +1,4 @@
-// review4 frontend-3: a form control needs an accessible name. FormField
+// A form control needs an accessible name. FormField
 // wires its label to its single child; a control outside FormField must
 // carry aria-label, aria-labelledby or an id (for a <label htmlFor>). A
 // react-aria field names its Input from its own <Label> child.

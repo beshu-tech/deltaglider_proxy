@@ -3543,15 +3543,15 @@ storage:
 }
 
 #[cfg(test)]
-mod review2_tests {
+mod dr_restore_key_tests {
     use super::*;
 
-    /// Review-2 (D13): a DR restore hydrates the AES key from secrets.json,
+    /// A DR restore hydrates the AES key from secrets.json,
     /// then persists with the env-leak guard. When the DR host supplies the
     /// same key through its env var (the normal DR setup), the guard calls
     /// that a leak and the restore fails.
     #[test]
-    fn review2_dr_restore_with_key_supplied_by_env_is_not_refused() {
+    fn dr_restore_with_key_supplied_by_env_is_not_refused() {
         const K: &str = "4444444444444444444444444444444444444444444444444444444444444444";
         let yaml = format!(
             "storage:\n  backends:\n    - name: d13-dr-probe\n      type: filesystem\n      path: /tmp/d13r2\n      encryption:\n        mode: aes256-gcm-proxy\n        key: \"{K}\"\n"

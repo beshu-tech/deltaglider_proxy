@@ -1645,7 +1645,7 @@ mod tests {
     /// `overwrite_from_scan` (an operator's Rescan, which they can repeat)
     /// counts it twice, for display, but does not stamp the row: the quota
     /// gate trusts only a stamped row, and a double count must not hold a
-    /// bucket over its quota (review 2d: the Rescan stamped it). The quota
+    /// bucket over its quota. The quota
     /// scan's `overwrite_from_quiet_scan` writes nothing instead. One rule
     /// for both: only a quiet scan stamps.
     #[test]

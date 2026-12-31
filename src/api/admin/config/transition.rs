@@ -261,7 +261,7 @@ pub(super) fn engine_affecting_fields_changed(
 ///
 /// ## Contract: `Err` ⇒ no runtime state changed
 ///
-/// The helper runs in two phases (review 4 config-1):
+/// The helper runs in two phases:
 ///
 /// 1. **Pre-commit** — every fallible step, with no side effect: the
 ///    background-scope check, config-graph and capability/health gates, the
@@ -1396,7 +1396,7 @@ mod restart_chip_parity_tests {
     }
 }
 
-/// Review 4 config-1: `apply_config_transition` returns `Err` only before its
+/// `apply_config_transition` returns `Err` only before its
 /// first runtime publish, and the engine store and config swap are its last
 /// steps.
 #[cfg(test)]

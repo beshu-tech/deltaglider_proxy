@@ -1,4 +1,4 @@
-// The moved set of the first-match list merge (re-review 5): the same answer as the per-block LCS
+// The moved set of the first-match list merge: the same answer as the per-block LCS
 // definition, and a bounded number of steps for the largest list that the server accepts.
 import { describe, expect, test } from 'vitest';
 import { mergeSteps, movedBlocks, threeWay, type MergeSpec, type Rec } from '../draftMerge';

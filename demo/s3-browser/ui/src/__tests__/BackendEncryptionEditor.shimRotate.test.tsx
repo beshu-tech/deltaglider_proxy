@@ -1,4 +1,4 @@
-// review4 frontend-5: while the legacy (decrypt-only) slot holds a key, the
+// While the legacy (decrypt-only) slot holds a key, the
 // server refuses a rotation or a mode change (the current key has nowhere
 // to go). The editor must not offer them, and must say why.
 import { screen } from '@testing-library/react';

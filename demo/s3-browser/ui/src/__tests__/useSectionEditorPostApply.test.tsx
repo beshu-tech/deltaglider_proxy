@@ -1,5 +1,5 @@
 // After a successful apply, useSectionEditor re-reads the section. That read
-// must not overwrite an edit typed while it is in flight (review4 frontend-1).
+// must not overwrite an edit typed while it is in flight.
 import { act, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { useSectionEditor } from '../useSectionEditor';

@@ -1337,7 +1337,7 @@ async fn test_apply_refuses_asymmetric_sigv4_credentials_without_iam_users() {
     assert_eq!(cfg["access_key_id"], "ASYMK");
 }
 
-/// Review 4 config-1: an apply refused at the auth step must not leave the
+/// An apply refused at the auth step must not leave the
 /// engine it rebuilt serving. The document changes an engine field
 /// (`max_object_size`) AND removes the SigV4 pair: the auth refusal came
 /// after the engine store, so the 1 KiB limit went live over a config that
@@ -1689,11 +1689,11 @@ async fn password_change_refused_when_hash_comes_from_env() {
 
 // ── review second pass (failing tests for findings) ──────────────────────
 
-/// Review-2 (D15): the 409 must give a safe path. Since S8 the config DB key
+/// The 409 must give a safe path. Since S8 the config DB key
 /// does not depend on the bootstrap hash, so `--set-bootstrap-password` plus
 /// a new env hash is that path, and the IAM database is not affected.
 #[tokio::test]
-async fn review2_d15_refusal_gives_a_safe_path() {
+async fn d15_refusal_gives_a_safe_path() {
     let server = common::TestServer::builder()
         .env(
             "DGP_BOOTSTRAP_PASSWORD_HASH",

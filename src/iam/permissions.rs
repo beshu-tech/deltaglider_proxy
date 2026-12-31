@@ -1953,7 +1953,7 @@ mod tests {
         }
     }
 
-    /// Review3 #11: an Unrestricted listing is never filtered, so a Deny
+    /// An Unrestricted listing is never filtered, so a Deny
     /// that can hide a key under the requested prefix forces Filtered.
     #[test]
     fn a_deny_carve_out_is_not_unrestricted() {
@@ -1989,7 +1989,7 @@ mod tests {
         assert!(!has_unrestricted_allow_for_bucket_prefix(&perms, "b", ""));
     }
 
-    /// Review3 #11: the per-key filter hides a key a Deny on listing
+    /// The per-key filter hides a key a Deny on listing
     /// matches, although the bucket-ARN list grant admits every key.
     #[test]
     fn a_deny_carve_out_hides_the_key_in_the_per_key_filter() {
@@ -2325,7 +2325,7 @@ mod tests {
         assert!(!user_can_see_listed_key(&user, "b", "secret/x", &ctx));
     }
 
-    /// Review3 #10: a write-only grant shows no key, so it neither makes a
+    /// A write-only grant shows no key, so it neither makes a
     /// listing Unrestricted nor becomes a scan target.
     #[test]
     fn a_write_only_grant_is_neither_unrestricted_nor_visible() {

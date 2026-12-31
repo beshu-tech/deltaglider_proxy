@@ -1,4 +1,4 @@
-// FormField's label names the control it wraps (review4 frontend-3): a
+// FormField's label names the control it wraps: a
 // screen reader announces "Listen address", not "edit text".
 import { screen } from '@testing-library/react';
 import { Input, Switch } from 'antd';

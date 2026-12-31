@@ -602,7 +602,7 @@ async fn test_filtered_list_tokens_never_reveal_hidden_keys() {
     );
 }
 
-/// Review3: an Allow on the whole bucket with a Deny carve-out is classed
+/// An Allow on the whole bucket with a Deny carve-out is classed
 /// `ListScope::Unrestricted` (`has_unrestricted_allow_for_bucket_prefix`
 /// ignores Deny), so the handler never filters and the denied keys are
 /// listed. `iam-permissions.md` says the proxy skips the hidden keys.
@@ -684,7 +684,7 @@ async fn scan_budget_client(h: &ScopeHarness, hidden: usize) -> aws_sdk_s3::Clie
     h.user_client(&key, &secret).await
 }
 
-/// Review 2d: the scan reads engine pages of 1000 keys, whatever
+/// The scan reads engine pages of 1000 keys, whatever
 /// `max-keys` is, so the default budget (50) reads about 50,000 keys. A
 /// `max-keys=1` LIST behind 110 hidden keys failed with "use a narrower
 /// prefix" (two keys per engine page), and the point where it started to
@@ -708,7 +708,7 @@ async fn filtered_list_reads_engine_pages_of_1000_keys() {
     }
 }
 
-/// Review 2d: when the budget runs out inside a run of hidden keys, the
+/// When the budget runs out inside a run of hidden keys, the
 /// page is empty and truncated, and its token is the scan position SEALED:
 /// the client cannot read the hidden key in it, a changed token is refused
 /// with `InvalidArgument`, and the token reaches the visible key behind

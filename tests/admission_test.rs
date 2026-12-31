@@ -791,11 +791,11 @@ blocks:
 
 // ── review second pass (failing tests for findings) ──────────────────────
 
-/// Review-2 (ee7bbb98): admission uses the resolved client IP. A client
+/// Admission uses the resolved client IP. A client
 /// that is not a trusted proxy writes its own `X-Forwarded-For`, so one
 /// forged header must not escape a `source_ip` deny block.
 #[tokio::test]
-async fn review2_source_ip_deny_not_bypassed_by_forged_xff() {
+async fn source_ip_deny_not_bypassed_by_forged_xff() {
     let bucket = "xffdeny";
     let server = TestServer::builder()
         .bucket(bucket)

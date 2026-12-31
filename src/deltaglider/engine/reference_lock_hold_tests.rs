@@ -298,7 +298,7 @@ async fn fast_path_seed_holds_the_lock() {
         )
         .await
         .is_err());
-    // The same for a raw delta (review 4 coordination-5): outside the
+    // The same for a raw delta: outside the
     // lock it would be an unfenced write against an unheld reference.
     let delta_meta = FileMetadata::new_delta(
         "app.zip".into(),
@@ -424,14 +424,14 @@ impl crate::coordination::ReferenceLock for CasLock {
     }
 }
 
-/// Review-2 (2d4fd1ac): the heartbeat and `ensure_held` (Confirm path)
+/// The heartbeat and `ensure_held` (Confirm path)
 /// renew the SAME lock with the same owner. Confirm fires when the last
 /// confirmation is `renew_interval` old, i.e. exactly while the
 /// heartbeat's renew is in flight. Both PUT with If-Match on one etag;
 /// the loser's 412 reads as "lost", so the commit is refused and the
 /// hold is marked lost although the lock is still ours.
 #[tokio::test]
-async fn review2_commit_racing_the_heartbeat_renew_keeps_the_lock() {
+async fn commit_racing_the_heartbeat_renew_keeps_the_lock() {
     let lock = Arc::new(CasLock {
         state: parking_lot::Mutex::new((0, None)),
         rtt: Duration::from_millis(40),
@@ -444,7 +444,7 @@ async fn review2_commit_racing_the_heartbeat_renew_keeps_the_lock() {
     let engine = DeltaGliderEngine::new_with_backend(Arc::new(backend), &Config::default(), None)
         .with_reference_lock(Some(DynReferenceLock::from_arc(lock.clone())));
     let guard = engine
-        .acquire_reference_lock("review2-releases", "v1")
+        .acquire_reference_lock("heartbeat-releases", "v1")
         .await
         .unwrap();
     tokio::time::sleep(Duration::from_millis(110)).await;
@@ -539,12 +539,12 @@ async fn release_does_not_race_a_heartbeat_renew() {
     assert!(state.lock().1.is_none(), "the lock was never released");
 }
 
-/// Review-2 (b22f6ff8 incomplete): only the reclaim CHECK became
+/// Only the reclaim CHECK became
 /// best-effort. `delete_reference(..).await?` still fails the DELETE
 /// after the object itself is already gone (lost lock, transient error),
 /// so the client gets a 500 for a delete that happened.
 #[tokio::test]
-async fn review2_lost_lock_during_reclaim_does_not_fail_the_delete() {
+async fn lost_lock_during_reclaim_does_not_fail_the_delete() {
     let lock = ScriptedLock::new(true, Duration::ZERO); // every commit re-confirms
     let (_tmp, engine) = engine_with(lock.clone()).await;
     engine

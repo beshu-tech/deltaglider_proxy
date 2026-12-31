@@ -1141,7 +1141,7 @@ async fn fresh_bucket(tag: &str) -> String {
     bucket
 }
 
-/// Review3 C3: the facts live at the bucket ROOT under `.dg/facts/`, and
+/// The facts live at the bucket ROOT under `.dg/facts/`, and
 /// `.` sorts before every digit and letter. A delimiter-less LIST from the
 /// root (aws s3 sync, rclone, replication/lifecycle walks) reads every facts
 /// object before the first user key: one upstream page per 1000 facts, for
@@ -1192,7 +1192,7 @@ async fn a_root_listing_does_not_walk_the_facts_namespace() {
     );
 }
 
-/// Review3 C3: `.dg/facts/` is hidden only where its parent `.dg/` would be
+/// `.dg/facts/` is hidden only where its parent `.dg/` would be
 /// a CommonPrefix. A LIST of `.dg/` with a delimiter shows `.dg/facts/`.
 #[tokio::test]
 async fn the_facts_namespace_is_not_listed() {
@@ -1310,7 +1310,7 @@ async fn l1_a_key_below_dg_is_hidden_refused_and_removed_with_the_bucket() {
     );
 }
 
-/// Review3 C3: a plain (unencrypted) passthrough whose stored ETag is not
+/// A plain (unencrypted) passthrough whose stored ETag is not
 /// its logical ETag (a proxy-assembled multipart upload: MD5 stored, `-N`
 /// logical) gets a facts object on PUT, but the raw `delete_passthrough`
 /// queues no cleanup: the entry stays forever.

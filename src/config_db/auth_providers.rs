@@ -1259,7 +1259,7 @@ mod tests {
         assert_eq!(for_user.len(), 1);
     }
 
-    /// Review 4 coordination-3: a returning login that changes only the
+    /// A returning login that changes only the
     /// login-time columns needs no config sync upload.
     #[test]
     fn only_profile_changes_of_a_login_need_a_sync() {

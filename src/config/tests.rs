@@ -13,6 +13,8 @@ mod encryption_site_guard_tests;
 #[cfg(test)]
 mod env_copy_tests;
 #[cfg(test)]
+mod env_ref_reinsertion_tests;
+#[cfg(test)]
 mod env_ref_roundtrip_tests;
 #[cfg(test)]
 mod env_ref_typing_tests;
@@ -26,8 +28,6 @@ mod log_level_env_tests;
 mod prod_shape_tests;
 #[cfg(test)]
 mod replication_env_tests;
-#[cfg(test)]
-mod review2_tests;
 #[cfg(test)]
 mod storage_identity_pin_tests;
 #[cfg(test)]

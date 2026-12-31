@@ -2276,7 +2276,7 @@ mod slow_backend_tests {
 }
 
 #[cfg(test)]
-mod review2_tests {
+mod probe_endpoint_tests {
     use super::*;
 
     /// Whether a SigV4-signed request reaches `listener` within `wait`.
@@ -2305,14 +2305,14 @@ mod review2_tests {
         }
     }
 
-    /// Review-2 (S18 incomplete): the pre-commit health probe (and every
+    /// The pre-commit health probe (and every
     /// client built by `ConfigDbSync::build_client`: config sync, S3 leases,
     /// the reference lock, the capability probe) never runs the outbound-URL
     /// check or the SSRF resolver. The engine refuses the endpoint; the
     /// probe still sends a signed request to it.
     #[allow(clippy::await_holding_lock)]
     #[tokio::test]
-    async fn review2_probe_never_contacts_an_endpoint_the_backend_validator_refuses() {
+    async fn probe_never_contacts_an_endpoint_the_backend_validator_refuses() {
         // The tuning opt-in lets every builder accept a local endpoint, so the
         // premise (the engine refuses it) needs it off; the lock serialises
         // this with the tests that turn it on.

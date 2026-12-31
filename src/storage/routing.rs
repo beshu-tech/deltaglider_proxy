@@ -2739,7 +2739,7 @@ mod tests {
         assert_eq!(by_name["leftover"].backend_name.as_deref(), Some("archive"));
     }
 
-    /// Review 4 coordination-6: a route without an alias had the bare
+    /// A route without an alias had the bare
     /// bucket name as its identity, so its alias twin (`backend \0 name`)
     /// took another deltaspace lock for the same storage. Every route now
     /// has `backend \0 real bucket`; the old identity is named while it
@@ -3796,14 +3796,14 @@ mod tests {
         );
     }
 
-    /// Review-2 (37ed29f0, class not fixed): an unconfigured name must not
+    /// An unconfigured name must not
     /// resolve to a real bucket that another policy's alias owns. The fix
     /// skips such buckets on NON-default backends only. On the default
     /// backend, `realdr` (the storage of policy `dr`) is served under its real
     /// name, so every policy of `dr` (replication_target_only, quota, public
     /// prefixes, IAM resources `dr/*`) is bypassed by using the real name.
     #[tokio::test]
-    async fn review2_alias_storage_on_the_default_backend_is_not_reachable_by_its_real_name() {
+    async fn alias_storage_on_the_default_backend_is_not_reachable_by_its_real_name() {
         let primary = Arc::new(DynStorageBackend::new_box(TestBackend::with_buckets(&[
             "realdr",
         ])));
@@ -3960,7 +3960,7 @@ mod tests {
         );
     }
 
-    /// Review 2d: a HeadBucket of an unrouted bucket whose probe failed
+    /// A HeadBucket of an unrouted bucket whose probe failed
     /// answers the probe's error. Before, it sent a second HeadBucket to
     /// the same failing backend.
     #[tokio::test]
@@ -3972,7 +3972,7 @@ mod tests {
         assert_eq!(bucket_heads(&fake), 1, "{:?}", fake.requests());
     }
 
-    /// Review 2d: CreateBucket probes even while a resolution or a miss is
+    /// CreateBucket probes even while a resolution or a miss is
     /// fresh. A peer that moved or created the bucket on another backend
     /// meanwhile must not get a same-named twin on the default backend,
     /// which would hide the peer bucket's objects.
@@ -4014,7 +4014,7 @@ mod tests {
         }
     }
 
-    /// Review 2d: the capability hints of an unrouted bucket name the
+    /// The capability hints of an unrouted bucket name the
     /// backend that serves it (where it was found), not the default
     /// backend. While its home is not known and the backends disagree,
     /// they give the safe answer: the lite list is not authoritative, and

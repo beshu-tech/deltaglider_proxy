@@ -1,4 +1,4 @@
-// The first-match list merge against an independent oracle (re-review 4): random edits on each side,
+// The first-match list merge against an independent oracle: random edits on each side,
 // in two identity models, and every change that a result undoes must be named, with no false line.
 // Stress: DGP_MERGE_PROP_SEEDS=1,2,3 DGP_MERGE_PROP_N=10000 npx vitest run --project unit <this file>
 import { expect, test } from 'vitest';

@@ -1717,7 +1717,7 @@ async fn declarative_preview(state: &Arc<AdminState>, old: &Config, new: &Config
 
 // ── Response side ─────────────────────────────────────────────────────────
 
-/// S7 (review 4 config-2): a response body scrubs the resolved values of
+/// S7: a response body scrubs the resolved values of
 /// the recorded env refs out of every string it carries.
 pub(super) trait ScrubEnv {
     fn scrub_env(&mut self, refs: &ScrubMap);

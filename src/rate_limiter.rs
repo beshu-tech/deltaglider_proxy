@@ -3095,11 +3095,11 @@ mod tests {
 
     // ── review second pass (failing tests for findings) ──────────────────
 
-    /// Review-2: an unparseable trusted hop (`ip:port`, as Azure App Gateway
+    /// An unparseable trusted hop (`ip:port`, as Azure App Gateway
     /// writes it) must stop the right-to-left walk. Skipping it hands the
     /// forged hop to its left to aws:SourceIp, the limiter and admission.
     #[test]
-    fn review2_unparseable_trusted_hop_does_not_expose_forged_left_hop() {
+    fn unparseable_trusted_hop_does_not_expose_forged_left_hop() {
         let mut h = axum::http::HeaderMap::new();
         h.insert(
             "x-forwarded-for",
@@ -3109,12 +3109,12 @@ mod tests {
         assert_ne!(got, Some(ip("6.6.6.6")), "the forged left hop won");
     }
 
-    /// Review-2: a dual-stack listener reports an IPv4 proxy as
+    /// A dual-stack listener reports an IPv4 proxy as
     /// `::ffff:a.b.c.d`. The CIDR check must see the V4 form, for the peer
     /// and for every hop, or a trusted proxy counts as untrusted (and a
     /// trusted hop as the client).
     #[test]
-    fn review2_v4_mapped_peer_and_hops_match_v4_trusted_cidrs() {
+    fn v4_mapped_peer_and_hops_match_v4_trusted_cidrs() {
         let trusted = [cidr("10.0.0.0/8")];
         let h = hdrs(&[("x-forwarded-for", "203.0.113.9")]);
         assert_eq!(
@@ -3219,13 +3219,13 @@ mod tests {
         assert!(proxy_trust_config_error(false, &[cidr("10.0.0.0/8")]).is_none());
     }
 
-    /// Review-2: the known-good account-lock exemption (S22) keys on the
+    /// The known-good account-lock exemption (S22) keys on the
     /// resolved IP. With trust on and no CIDR list, that IP is the first
     /// XFF element, so an attacker claims the operator's exemption by
     /// sending the operator's IP in the header.
     #[tokio::test]
     #[allow(clippy::await_holding_lock)] // env_lock serialises the env var
-    async fn review2_forged_xff_cannot_claim_known_good_exemption() {
+    async fn forged_xff_cannot_claim_known_good_exemption() {
         let _g = env_lock();
         // The operator's proxies; the attacker connects from outside them.
         let _t = TrustGuard::install(true, "10.0.0.0/8");

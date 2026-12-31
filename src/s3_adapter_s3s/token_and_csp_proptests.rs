@@ -5,7 +5,7 @@ use proptest::prelude::*;
 
 proptest! {
     /// Any engine cursor survives the opaque V2 token, and the token is
-    /// XML-safe text (review2 #20).
+    /// XML-safe text.
     #[test]
     fn v2_token_round_trips(key in any::<String>()) {
         let token = encode_v2_token(&key);
@@ -14,7 +14,7 @@ proptest! {
     }
 
     /// The CSP inert check never panics, and exempts a value only when
-    /// the WHOLE value is one well-formed inert type (review2 #3): no
+    /// the WHOLE value is one well-formed inert type: no
     /// list, no active essence anywhere, whatever the case or params.
     #[test]
     fn sandbox_exemption_only_for_one_inert_type(ct in prop_oneof![

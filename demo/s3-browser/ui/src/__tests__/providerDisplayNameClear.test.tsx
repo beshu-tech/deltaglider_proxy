@@ -1,5 +1,5 @@
 // Clearing an OIDC provider's display name must send it cleared: an absent
-// `display_name` means "keep" on the server (review4 frontend-2).
+// `display_name` means "keep" on the server.
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';

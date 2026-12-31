@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Wire seams of S3 edge semantics (review 4, s3surface): conditional
+//! Wire seams of S3 edge semantics: conditional
 //! requests with the object's own `Last-Modified`, ranges on a HEAD and on an
 //! empty object, `If-Range`, the 304 headers, and the filesystem backend's
 //! file-versus-directory key space. The pure decisions behind them are unit

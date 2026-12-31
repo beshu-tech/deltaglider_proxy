@@ -2379,7 +2379,7 @@ mod wrapper_tests {
         assert_eq!(sd.free_mib(), 64, "budget released after the writes");
     }
 
-    /// The review2 rule: a storage write never waits for spool budget. It
+    /// The rule: a storage write never waits for spool budget. It
     /// runs under the engine's deltaspace lock, and other ops hold budget
     /// while they wait for that lock. With the budget taken, the write fails
     /// retryably (503 SlowDown) at once.

@@ -3069,7 +3069,7 @@ mod tests {
         assert_eq!(sync.last_etag.read().await.as_deref(), None);
     }
 
-    /// Review 4 coordination-4: a refused merge, a failed push and a parked
+    /// A refused merge, a failed push and a parked
     /// upload are visible in the status, and a later success clears them.
     #[tokio::test]
     async fn sync_status_shows_a_wedge_until_it_clears() {

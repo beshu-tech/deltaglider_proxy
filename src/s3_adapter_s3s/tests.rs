@@ -170,7 +170,7 @@ const BINDING: super::list_token::TokenBinding<'static> = super::list_token::Tok
     delimiter: None,
 };
 
-/// Review 2d: a scan position leaves the proxy sealed. It opens only for
+/// A scan position leaves the proxy sealed. It opens only for
 /// its own listing; a changed or foreign token is `InvalidArgument`, never
 /// a restart from somewhere else. The `dg1.` tokens of the previous release
 /// (a visible key in clear) still work.
