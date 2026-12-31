@@ -49,8 +49,10 @@ export function CheckAgainButton({ backend, onSessionExpired }: { backend: strin
 }
 
 /** One conversion of a bucket to encryption: its state, View Run and Resume. Resume is a job request, so it also works when an env variable sets the key. */
-export function ConversionRow({ bucket, view, backend, capability, onSessionExpired }: {
+export function ConversionRow({ bucket, view, backend, capability, legacyKey = false, onSessionExpired }: {
   bucket: string;
+  /** The backend keeps a decrypt-only legacy key: the waiting objects are under it. */
+  legacyKey?: boolean;
   view: ConversionView;
   backend?: string;
   capability?: BackendCapabilityVerdict;
@@ -99,7 +101,7 @@ export function ConversionRow({ bucket, view, backend, capability, onSessionExpi
   const job = view.job_on_this_node;
   const below = (
     <span className="next-lines">
-      <span>{conversionLine(state)}</span>
+      <span>{conversionLine(state, legacyKey)}</span>
       {state.jobId !== null && <Link className="kit-link" href={jobHref(state.jobId)}>View Run</Link>}
       {view.adopted_after_cutoff > 0 && <span>{adoptedText(view.adopted_after_cutoff)}{job ? ' (see the run)' : ''}</span>}
       {blocked && state.kind !== 'running' && <span id={note}>{blocked}</span>}
@@ -184,12 +186,15 @@ export function LegacyKeyGroup({ owner, backend, bucket, legacyKeyId, readOnly, 
       : u
         ? usageSummary(u)
         : `Check Usage reads the metadata of up to ${LEGACY_KEY_SCAN_LIMIT.toLocaleString('en-US')} objects on this backend. On a local backend, 20,000 objects take about a second; a remote backend takes longer`;
+  // The usage line says why a finished check keeps Clear off; with no check yet nothing does.
+  const needsCheck = !u && !usage.isFetching;
+  const checkFirst = needsCheck ? `. Clear Legacy Key is off until you press ${usage.error ? 'Check Again' : 'Check Usage'}` : '';
   return (
     <BoxedGroup
       level={2}
       title="Legacy Key"
       captionId={note}
-      caption={`A decrypt-only legacy key is configured on ${owner}. Objects written under it still decrypt; new writes use the current setting. Clear it once no object uses it`}
+      caption={`A decrypt-only legacy key is configured on ${owner}. Objects written under it still decrypt; new writes use the current setting. Clear it once no object uses it${checkFirst}`}
     >
       <PropertyRow
         label="Usage"

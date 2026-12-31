@@ -48,7 +48,7 @@ function BucketPicker({ rows, job, selected, onChange, note, searchable = true }
   const [search, setSearch] = useState('');
   const visible = searchRows(rows, search);
   return (
-    <BoxedGroup title="Buckets" captionId={label} caption={note ?? 'Nothing is selected until you choose it'}>
+    <BoxedGroup title="Buckets" captionId={label} caption={note ?? (selected.length === 0 ? 'Nothing is selected until you choose it' : `${selected.length} of ${rows.length} selected`)}>
       {searchable && rows.length > 0 && (
         <EntryRow
           label="Search Buckets"

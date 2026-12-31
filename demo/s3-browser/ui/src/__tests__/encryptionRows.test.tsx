@@ -100,9 +100,12 @@ describe('LegacyKeyGroup', () => {
     const user = userEvent.setup();
     group();
     expect(screen.getByRole('button', { name: /Clear Legacy Key/ })).toBeDisabled();
+    // R58-5: the disabled button names the press that turns it on.
+    expect(screen.getByRole('button', { name: /Clear Legacy Key/ })).toHaveAccessibleDescription(/Clear Legacy Key is off until you press Check Usage/);
     await user.click(screen.getByRole('button', { name: 'Check Usage' }));
     expect(await screen.findByText(/2 objects and 0 delta references still use the legacy key id old/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Clear Legacy Key/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Clear Legacy Key/ })).not.toHaveAccessibleDescription(/is off until you press/);
   });
 
   test('after a clean check Clear asks, then runs the write', async () => {

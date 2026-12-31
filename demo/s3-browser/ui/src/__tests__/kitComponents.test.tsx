@@ -187,12 +187,12 @@ describe('Toast', () => {
         <Failed />
       </ToastProvider>,
     );
-    const region = screen.getByRole('status');
     fireEvent.click(screen.getByText('show'));
     act(() => vi.advanceTimersByTime(10 * 60_000));
-    expect(region).toHaveTextContent('Another admin changed the user dana');
+    expect(screen.getByRole('alert')).toHaveTextContent('Another admin changed the user dana');
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(region).not.toHaveTextContent('Another admin changed the user dana');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('status')).not.toHaveTextContent('Another admin changed the user dana');
     vi.useRealTimers();
   });
 

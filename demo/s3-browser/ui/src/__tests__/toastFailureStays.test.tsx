@@ -1,5 +1,5 @@
 // R54-2: a failure toast stays until closed; a later toast waits behind it and shows after it.
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test } from 'vitest';
 import { ToastProvider } from '../kit/Toast';
@@ -53,4 +53,20 @@ test('a second failure toast waits behind the first one', async () => {
   expect(screen.queryByText('Second failure')).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Close' }));
   expect(await screen.findByText('Second failure')).toBeInTheDocument();
+});
+
+test('R58-6: a failure toast is in the alert region, any other toast in the polite status region', async () => {
+  const user = userEvent.setup();
+  render(
+    <ToastProvider>
+      <Raise />
+    </ToastProvider>,
+  );
+  await user.click(screen.getByRole('button', { name: 'info' }));
+  expect(within(screen.getByRole('status')).getByText('Member removed')).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Close' }));
+  await user.click(screen.getByRole('button', { name: 'fail' }));
+  expect(within(screen.getByRole('alert')).getByText('The proxy does not answer')).toBeInTheDocument();
+  expect(within(screen.getByRole('status')).queryByText('The proxy does not answer')).toBeNull();
 });

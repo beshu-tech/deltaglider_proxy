@@ -42,3 +42,11 @@ test('a HEAD that a rule refuses while the GET is served still gives the link', 
   http.on('GET', /^\/releases\/f\.txt/, () => new Response('x', { status: 206 }));
   expect(await getDownloadUrl('f.txt', 'releases', 'f.txt')).toContain('X-Amz-Signature=');
 });
+
+test('R58-1: a download sends one HEAD first, and it bypasses the browser cache', async () => {
+  http.on('HEAD', /^\/releases\/f\.txt/, () => new Response(null, { status: 200, headers: { 'content-length': '1' } }));
+  await getDownloadUrl('f.txt', 'releases', 'f.txt');
+  const heads = http.calls.filter((c) => c.method === 'HEAD' && c.path.startsWith('/releases'));
+  expect(heads).toHaveLength(1);
+  expect(heads[0].cache).toBe('no-store');
+});

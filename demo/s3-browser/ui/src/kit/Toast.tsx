@@ -9,8 +9,8 @@ import { focusAfterRemoval, focusOpener, focusWhenBack, takeRemoved } from './fo
 
 
 /**
- * One toast at a time, centered at the bottom. The region is always in the
- * page (role="status"), so a screen reader hears each new toast. Hover or
+ * One toast at a time, centered at the bottom. A polite status region is always in the
+ * page; a failure (`stay`) mounts an alert instead, so a screen reader hears it at once. Hover or
  * focus pauses the timer; a toast with a deadline (`until`) is held by focus
  * only, so a keyboard user who reached its button keeps it, and shows the seconds left.
  * A replaced toast with `resume` is asked back when the toast that replaced it leaves.
@@ -153,41 +153,50 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     };
   }, [shown]);
 
+  const toastBody = (toast: ToastMessage & { id: number }) => (
+    <div
+      key={toast.id}
+      className="kit-toast"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(e) => {
+        if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setFocused(false);
+      }}
+    >
+      <span className="kit-toast__title">{showText(toast.title)}</span>
+      {/* Hidden from the live region: a ticking count would be read every second. */}
+      {left > 0 && <span className="kit-toast__meta" aria-hidden="true">{left} s</span>}
+      {hints && toast.action?.hint && <span className="kit-toast__meta">{toast.action.hint}</span>}
+      {toast.action && (
+        <Button
+          variant="flat"
+          onPress={() => {
+            if (toast.action?.undo) undo(toast.action.onAction);
+            else {
+              toast.action?.onAction();
+              close();
+            }
+          }}
+        >
+          {toast.action.label}
+        </Button>
+      )}
+      <IconButton label="Close" icon="close" onPress={close} />
+    </div>
+  );
   const value = useMemo(() => show, [show]);
   return (
     <ToastContext.Provider value={value}>
       {children}
-      <div ref={region} className="kit-toast-region" role="status" aria-live="polite">
-        {toast && (
-          <div
-            key={toast.id}
-            className="kit-toast"
-            onMouseEnter={() => setHovered(true)}
-            onMouseLeave={() => setHovered(false)}
-            onFocus={() => setFocused(true)}
-            onBlur={(e) => {
-              if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setFocused(false);
-            }}
-          >
-            <span className="kit-toast__title">{showText(toast.title)}</span>
-            {/* Hidden from the live region: a ticking count would be read every second. */}
-            {left > 0 && <span className="kit-toast__meta" aria-hidden="true">{left} s</span>}
-            {hints && toast.action?.hint && <span className="kit-toast__meta">{toast.action.hint}</span>}
-            {toast.action && (
-              <Button
-                variant="flat"
-                onPress={() => {
-                  if (toast.action?.undo) undo(toast.action.onAction);
-                  else {
-                    toast.action?.onAction();
-                    close();
-                  }
-                }}
-              >
-                {toast.action.label}
-              </Button>
-            )}
-            <IconButton label="Close" icon="close" onPress={close} />
+      <div ref={region} className="kit-toast-region">
+        <div className="kit-toast-live" role="status" aria-live="polite">
+          {toast && !toast.stay && toastBody(toast)}
+        </div>
+        {/* An alert is announced when it is inserted, so only a failure toast mounts it: no empty alert stands in the page. */}
+        {toast?.stay && (
+          <div className="kit-toast-live" role="alert">
+            {toastBody(toast)}
           </div>
         )}
       </div>

@@ -294,8 +294,8 @@ export function refusalText(error: string | undefined): string {
 // --- Status rows ---
 
 /** One conversion row's sentence: the classic phrase as a sentence without its final period. */
-export function conversionLine(state: ConversionRowState): string {
-  return sentence(conversionPhrase(state)).replace(/[.]$/, '');
+export function conversionLine(state: ConversionRowState, legacyKey = false): string {
+  return sentence(conversionPhrase(state, legacyKey)).replace(/[.]$/, '');
 }
 
 /** What Clear Legacy Key says before it acts: the same words as the classic confirmation. */

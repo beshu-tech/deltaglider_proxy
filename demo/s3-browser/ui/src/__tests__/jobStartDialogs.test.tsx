@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { RouterProvider } from 'react-aria-components';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { ToastProvider } from '../kit/Toast';
-import { HealMetadataDialog, ReencryptBucketsDialog } from '../next/JobStartDialogs';
+import { HealMetadataDialog, ReencryptBucketsDialog, ReencryptProposalDialog } from '../next/JobStartDialogs';
 import { bucketKeyEff, eff } from '../test/encryption';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
@@ -154,5 +154,18 @@ describe('Re-Encrypt Buckets', () => {
     await user.click(await box('releases'));
     await user.click(screen.getByRole('button', { name: 'Re-Encrypt (1 Bucket)' }));
     await waitFor(() => expect(expired).toHaveBeenCalled());
+  });
+});
+
+describe('Re-encrypt proposal (R58-2)', () => {
+  test('every bucket starts selected, and the caption says so, not "nothing"', async () => {
+    const user = userEvent.setup();
+    mount(<ReencryptProposalDialog buckets={['releases', 'downloads']} transition="encrypt" onClose={onClose} onSessionExpired={expired} />);
+    expect(await screen.findByText('2 of 2 selected')).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing is selected/)).toBeNull();
+    await user.click(await box('releases'));
+    expect(screen.getByText('1 of 2 selected')).toBeInTheDocument();
+    await user.click(await box('downloads'));
+    expect(screen.getByText('Nothing is selected until you choose it')).toBeInTheDocument();
   });
 });

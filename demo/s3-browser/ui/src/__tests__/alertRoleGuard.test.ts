@@ -30,6 +30,7 @@ const ERRORS: Record<string, number> = {
   'components/dashboard/DashboardToolbar.tsx': 1,
   'kit/Dialog.tsx': 1,
   'kit/Shell.tsx': 1,
+  'kit/Toast.tsx': 1,
   'next/CompressionPage.tsx': 2,
   'next/DashboardPage.tsx': 1,
   'next/DialogParts.tsx': 1,

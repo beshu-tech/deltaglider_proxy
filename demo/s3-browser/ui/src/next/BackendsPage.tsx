@@ -449,9 +449,13 @@ export function BackendDetail({ name, navigate, onSessionExpired }: PageProps & 
       </BoxedGroup>
 
       {conversions.length > 0 && (
-        <BoxedGroup level={2} title="Conversions" caption="Until the deadline, clients read the unencrypted objects of these buckets while a re-encrypt job encrypts them">
+        <BoxedGroup
+          level={2}
+          title="Conversions"
+          caption={enc.shim_active ? 'A re-encrypt job moves the objects of these buckets from the old key to the current key' : 'Until the deadline, clients read the unencrypted objects of these buckets while a re-encrypt job encrypts them'}
+        >
           {conversions.map((c) => (
-            <ConversionRow key={c.bucket} bucket={c.bucket} view={c.view} backend={b.name} capability={b.capability} onSessionExpired={onSessionExpired} />
+            <ConversionRow key={c.bucket} bucket={c.bucket} view={c.view} backend={b.name} capability={b.capability} legacyKey={enc.shim_active} onSessionExpired={onSessionExpired} />
           ))}
         </BoxedGroup>
       )}

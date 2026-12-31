@@ -249,6 +249,8 @@ function createClient(endpoint: string, region: string, creds: { accessKeyId: st
     region,
     credentials: { accessKeyId: creds.accessKeyId, secretAccessKey: creds.secretAccessKey },
     forcePathStyle: true,
+    // A HEAD has no Cache-Control, so Firefox serves it from its cache: the download pre-check would miss a new deny.
+    requestHandler: { requestInit: (req: { method?: string }) => (req.method === 'HEAD' ? { cache: 'no-store' as const } : {}) },
     ...(once ? { maxAttempts: 1 } : {}),
   });
   captureWriteFacts(client);

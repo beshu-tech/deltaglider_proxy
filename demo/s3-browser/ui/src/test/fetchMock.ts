@@ -11,6 +11,8 @@ export interface RecordedRequest {
   headers: Record<string, string>;
   /** The caller's AbortSignal, if it passed one. */
   signal?: AbortSignal;
+  /** The fetch cache mode of the request (`no-store`, ...), if set. */
+  cache?: string;
 }
 
 type Reply = Response | (() => Response | Promise<Response>);
@@ -65,7 +67,7 @@ export function mockFetch() {
     new Headers(init.headers ?? request?.headers).forEach((v, k) => {
       headers[k] = v;
     });
-    const req: RecordedRequest = { method, path, body, headers, signal: init.signal ?? request?.signal ?? undefined };
+    const req: RecordedRequest = { method, path, body, headers, signal: init.signal ?? request?.signal ?? undefined, cache: init.cache ?? request?.cache };
     calls.push(req);
     // Newest route first, so a test can override a default.
     for (let i = routes.length - 1; i >= 0; i--) {

@@ -122,9 +122,11 @@ export function adoptedText(n: number): string {
 /**
  * The words of a conversion state, as a continuation of a status line
  * ("Now: Encrypted · bucket key k · <phrase>"): lower case, no full stop.
- * [`sentence`] makes it a sentence of its own.
+ * [`sentence`] makes it a sentence of its own. `legacyKey`: the backend
+ * keeps a decrypt-only legacy key, so the objects that wait are under the
+ * old key (a rotation), not unencrypted.
  */
-export function conversionPhrase(state: ConversionRowState): string {
+export function conversionPhrase(state: ConversionRowState, legacyKey = false): string {
   switch (state.kind) {
     case 'running':
       return state.percent === null
@@ -139,10 +141,12 @@ export function conversionPhrase(state: ConversionRowState): string {
             : // Job state is per proxy: another proxy of a cluster may run it.
               'some existing objects are not encrypted yet, and this proxy runs no re-encrypt job for them';
       const until = state.deadline === null ? '' : ` until ${deadlineText(state.deadline)}`;
-      return `${what}; unencrypted objects stay readable${until}`;
+      return legacyKey ? `${what}; objects under the old key stay readable while the legacy key is kept` : `${what}; unencrypted objects stay readable${until}`;
     }
     case 'stopped':
-      return 'the conversion stopped before it finished; objects that are not encrypted yet fail to read';
+      return legacyKey
+        ? 'the conversion stopped before it finished; objects under the old key stay readable while the legacy key is kept'
+        : 'the conversion stopped before it finished; objects that are not encrypted yet fail to read';
   }
 }
 

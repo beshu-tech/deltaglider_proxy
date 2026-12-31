@@ -659,7 +659,7 @@ export function BucketDetail({ name, navigate, onSessionExpired }: PageProps & {
           {encryptionExtraRows(row.effective).map((r) => (
             <PropertyRow key={r.label} label={r.label} value={r.value} mono={r.label !== 'ETags'} />
           ))}
-          {eff?.conversion?.run && <ConversionRow bucket={name} view={eff.conversion} backend={eff.backend} capability={capability} onSessionExpired={onSessionExpired} />}
+          {eff?.conversion?.run && <ConversionRow bucket={name} view={eff.conversion} backend={eff.backend} capability={capability} legacyKey={Boolean(eff.legacy_key_id)} onSessionExpired={onSessionExpired} />}
           {eff && !eff.key_env && <ActionRow label="Change Encryption…" onPress={() => setEncrypting('change')} />}
           {eff && ownKey && !eff.key_env && (
             <ActionRow label="Rotate Key…" onPress={() => setEncrypting('rotate')} isDisabled={rotateReason !== null} describedBy={rotateReason ? notes.rotate : undefined} />

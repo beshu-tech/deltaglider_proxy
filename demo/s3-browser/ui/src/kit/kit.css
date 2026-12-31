@@ -733,6 +733,9 @@
   pointer-events: none;
   z-index: 20;
 }
+.kit-toast-live {
+  display: contents;
+}
 .kit-toast {
   display: flex;
   align-items: center;

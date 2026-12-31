@@ -132,6 +132,16 @@ test('every state reads as a sentence-case sentence on its own', () => {
     'Some existing objects are not encrypted yet, and this proxy runs no re-encrypt job for them; unencrypted objects stay readable.',
     'The conversion stopped before it finished; objects that are not encrypted yet fail to read.',
   ]);
+  // R58-3: with a legacy key the waiting objects are under the old key, not unencrypted.
+  assert.deepEqual(states.slice(2).map((s) => sentence(conversionPhrase(s, true))).filter((l) => /unencrypted/.test(l)), []);
+  assert.equal(
+    sentence(conversionPhrase(states[4], true)),
+    'The re-encrypt job was cancelled; objects under the old key stay readable while the legacy key is kept.',
+  );
+  assert.equal(
+    sentence(conversionPhrase(states[6], true)),
+    'The conversion stopped before it finished; objects under the old key stay readable while the legacy key is kept.',
+  );
   // No jargon (review 2026-10-31, finding 7).
   for (const l of lines) assert.doesNotMatch(l, /window|cutoff|instance/);
 });
