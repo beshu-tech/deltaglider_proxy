@@ -44,6 +44,8 @@ Declarative mode is the better choice when IAM changes should be pull requests. 
 
 The reconciler has three safeguards for the GitOps path. Diff-by-name means that the reconciler matches entities by name, not by DB row id. Rotating `dana`'s access key is therefore an UPDATE that preserves her row, so her Okta identity binding survives the rotation. Validation runs before any write, so a duplicate access key or an unknown group reference fails the whole apply with zero state change. The empty-YAML gate blocks the most dangerous mistake. A flip from `gui` to `declarative` with no users in the YAML would wipe a populated DB without a warning, so the proxy refuses the flip with an error.
 
+The reconciler also decides which external users it may delete. An external user that a sign-in created is not in the YAML, so the reconciler deletes it only when the next sign-in can create it again with the same groups. That is true only when the user has a sign-in link, every provider of its links is enabled in the YAML that is being applied, and the mapping rules give exactly the groups that the user has. An apply that disables or removes a provider therefore keeps the users of that provider, and so does the reconcile at start.
+
 ## What the audit ring is and is not
 
 Every security-relevant admin action (logins, IAM mutations, reconciler changes, and IAM denials of S3 requests) goes into an in-memory ring buffer (500 entries by default). The admin GUI shows the ring with a delay of a few seconds. Its purpose is to answer "what just happened?" while you work in the GUI: who logged in, which reconcile ran, which request IAM refused. Anonymous reads of public prefixes go only to the proxy log, not to the ring.
