@@ -396,6 +396,24 @@ test('rule dialog: Remove after a refetch removes the rule it opened', async () 
   expect(sentRules()).toEqual([{ ...RULE_X, id: 0 }, { ...RULE_A, id: 0 }]);
 });
 
+test('R57-4 Add Rule after another admin changed the user says what works: press Add Rule again; the second press adds to the current rules', async () => {
+  const user = userEvent.setup();
+  const store = storedRules([RULE_A, RULE_B]);
+  screenOf(<UserDetail name="ci-uploader" navigate={navigate} onSessionExpired={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: 'Add Permission Rule…' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Add Permission Rule' });
+  await user.type(within(dialog).getByRole('textbox', { name: 'Bucket and Prefix' }), 'releases/*');
+  await user.click(within(dialog).getByRole('checkbox', { name: /^Read/ }));
+  store.other([RULE_A]);
+  await user.click(within(dialog).getByRole('button', { name: 'Add Rule' }));
+  expect(await within(dialog).findByText(/Press Add Rule again to save it with the current rules/)).toBeInTheDocument();
+  expect(within(dialog).queryByText(/Reload it/)).toBeNull();
+  await user.click(within(dialog).getByRole('button', { name: 'Add Rule' }));
+  await waitFor(() => expect(http.callsTo('PUT', '/_/api/admin/users/3')).toHaveLength(2));
+  expect((store.s.row.permissions as unknown[]).length).toBe(2);
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add Permission Rule' })).toBeNull());
+});
+
 test('R56-1 rule dialog: when another admin removed the opened rule, Save closes the dialog, names the removal and reads the users again', async () => {
   const user = userEvent.setup();
   const store = storedRules([RULE_A, RULE_B]);

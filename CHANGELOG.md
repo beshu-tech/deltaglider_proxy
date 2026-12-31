@@ -4,6 +4,7 @@
 
 ### Changed
 
+- In the new interface, Add Permission Rule of a user that another admin changed says "Press Add Rule again to save it with the current rules" (UX hunt r57). Before, it said "Reload it and make your change again", and the dialog has no reload.
 - In the new interface, the text after a status word on the Jobs page ("✓ Completed · 2 processed") sits on the same baseline as the word (UX hunt r57). Before, it sat about 4 px lower.
 - In the new and the classic interface, Download of an object that a `reject` or `deny` request rule refuses shows the refusal, for example "The proxy refused the download of “f3.txt” (451): Legal hold." (UX hunt r57). Before, the page said "The download started", and the browser cancelled the download with no message. The page checks the object with a `HEAD` request first. A ZIP download in a browser with a save-file picker already showed the refusal; in other browsers it still hands the link to the browser.
 - In the classic interface, Migrate data reads the backends again and clears the chosen target backend when the proxy answers `404` for it (UX hunt r57). The dialog says "This backend no longer exists." and the next press sends nothing until you choose a backend. Before, it kept the removed backend selected and sent the same request again. Create bucket and Migrate data use one helper.

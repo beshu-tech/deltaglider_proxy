@@ -841,7 +841,15 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
             const ed = ruleEdit.edit;
             const claim = ruleDialog.claim();
             if (ed) await saveRow(ruleWrite, ed, rule, ticks, (edit) => claim.set({ edit }));
-            else await saveRules(withRule(user.permissions, null, rule), holdRow(qc, 'user', user));
+            else {
+              try {
+                await saveRules(withRule(user.permissions, null, rule), holdRow(qc, 'user', user));
+              } catch (e) {
+                // The page read the user again; the next press adds the rule to the current rules.
+                if (isStaleVersion(e)) throw new Error(`The rules of ${user.name} changed in another tab or by another admin, so nothing was saved. Press Add Rule again to save it with the current rules`, { cause: e });
+                throw e;
+              }
+            }
             if (ed) await refresh();
             claim.close();
             toast({ title: ed ? 'Permission rule saved' : 'Permission rule added' });
