@@ -22,6 +22,7 @@ export * from './adminApi/maintenance';
 export * from './adminApi/authProviders';
 export * from './adminApi/mappingRules';
 export * from './adminApi/externalIdentities';
+export * from './adminApi/heldRows';
 export * from './adminApi/audit';
 export * from './adminApi/eventOutbox';
 export * from './adminApi/sessions';

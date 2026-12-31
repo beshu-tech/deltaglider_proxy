@@ -25,6 +25,7 @@ import { permissionsToRows, rowsToPermissions, freshPermissionRowId, type Permis
 import { groupPermissionSummary, filterItems } from '../masterDetailFilter';
 import MasterDetailPanel from './MasterDetailPanel';
 import IamSourceBanner from './IamSourceBanner';
+import HeldRowsNote from './HeldRowsNote';
 import { ApiError, isSessionExpired } from '../errorHandling';
 import { goneText, isGone } from '../adminFailure';
 import { plainError, type PlainError } from '../plainError';
@@ -245,7 +246,12 @@ export default function GroupsPanel({ onSessionExpired, onSavingChange, initialG
     <>
     <MasterDetailPanel<IamGroup>
       // IAM source-of-truth banner — same explainer as UsersPanel.
-      banner={<IamSourceBanner iamMode={iamMode} loadError={iamLoadError} resource="groups" />}
+      banner={
+        <>
+          <IamSourceBanner iamMode={iamMode} loadError={iamLoadError} resource="groups" />
+          <HeldRowsNote />
+        </>
+      }
       title="Groups"
       searchPlaceholder="Search groups..."
       items={filtered}

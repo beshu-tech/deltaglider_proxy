@@ -44,7 +44,8 @@ function abortable(response: Response | Promise<Response>, signal: AbortSignal |
 }
 
 export function mockFetch() {
-  const routes: Route[] = [];
+  // Every IAM page reads the kept-aside changes: none, unless a test routes them.
+  const routes: Route[] = [{ method: 'GET', path: '/_/api/admin/iam/held', reply: () => json({ rows: [] }) }];
   const calls: RecordedRequest[] = [];
   const spy = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;

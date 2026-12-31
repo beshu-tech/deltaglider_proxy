@@ -42,6 +42,10 @@ export const qk = {
   externalIdentities: {
     list: () => ['external-identities'] as const,
   },
+  /** The rows a sync merge kept aside. */
+  heldRows: {
+    list: () => ['held-rows'] as const,
+  },
 
   // ── Storage ─────────────────────────────────────────────────────
   /** The disk-capacity answer (admin view or browser view, by session). */

@@ -43,6 +43,8 @@ import { NextProxyDownNotice } from './ProxyDownNotice';
 
 /** The pages whose table gets room to the right: a name or an object key is not cut while the page has free space. */
 const TABLE_PAGES: ReadonlySet<string> = new Set(['users', 'groups', 'events']);
+/** The pages that show changes kept aside by a sync. */
+const IAM_PAGES: ReadonlySet<string> = new Set(['users', 'user', 'groups', 'group', 'externalAuth']);
 
 export interface SettingsPageProps {
   route: SettingsRoute;
@@ -139,7 +141,7 @@ export default function SettingsPage({ route, search = '', version, navigate, on
           />
         )}
         <NextProxyDownNotice />
-        <AdminBanners onSystem={route.page === 'system'} onSessionExpired={onSessionExpired} />
+        <AdminBanners onSystem={route.page === 'system'} onIam={IAM_PAGES.has(route.page)} onSessionExpired={onSessionExpired} />
         <div className="next-body">
           {!narrow && !board && <div className="next-side">{sidebar}</div>}
           {narrow && !board && drawerOpen && <Drawer onClose={closeDrawer}>{sidebar}</Drawer>}

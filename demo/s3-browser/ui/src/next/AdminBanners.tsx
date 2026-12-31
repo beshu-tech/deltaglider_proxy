@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link } from 'react-aria-components';
 import { isAdminStatus } from '../adminApi';
 import { restartPendingText } from '../restartPending';
@@ -8,11 +9,15 @@ import { storageBannerCopy } from '../storageStatusView';
 import { settingsHref } from './settingsNav';
 import { configFileNote } from '../configFileNote';
 import { useBannerDismissal } from '../bannerDismissal';
+import { Button } from '../kit/Button';
+import { heldRowsBannerText } from '../heldRowsView';
+import { useHeldRows } from '../queries/heldRows';
+import { HeldRowsDialog } from './HeldRowsDialog';
 
 const SYSTEM = settingsHref({ page: 'system' });
 
-/** The strips of every Settings page: the disk is filling or full, and the config file cannot be written. */
-export function AdminBanners({ onSystem, onSessionExpired }: { onSystem: boolean; onSessionExpired: () => void }) {
+/** The strips of every Settings page: the disk is filling or full, the config file cannot be written, and (on the IAM pages) changes kept aside by a sync. */
+export function AdminBanners({ onSystem, onIam = false, onSessionExpired }: { onSystem: boolean; onIam?: boolean; onSessionExpired: () => void }) {
   const status = useStorageStatus();
   const config = useAdminConfig({ onSessionExpired });
   const storage = status.data && isAdminStatus(status.data) ? storageBannerCopy(status.data) : null;
@@ -22,7 +27,10 @@ export function AdminBanners({ onSystem, onSessionExpired }: { onSystem: boolean
   // A filling disk can be dismissed for this browser session; a pause (urgent) cannot.
   const { dismissed, dismiss } = useBannerDismissal();
   const hidden = storage !== null && storage.tone !== 'ACCENT_RED' && dismissed === storage.text;
-  if ((!storage || hidden) && !file && !pending) return null;
+  const held = useHeldRows({ enabled: onIam });
+  const [reviewing, setReviewing] = useState(false);
+  const heldText = onIam ? heldRowsBannerText(held.data?.length ?? 0) : null;
+  if ((!storage || hidden) && !file && !pending && !heldText && !reviewing) return null;
   return (
     <>
       {storage && !hidden && (
@@ -47,6 +55,18 @@ export function AdminBanners({ onSystem, onSessionExpired }: { onSystem: boolean
       )}
       {file && <Banner>{file}</Banner>}
       {pending && <Banner info>{pending}</Banner>}
+      {heldText && (
+        <Banner
+          action={
+            <Button variant="flat" onPress={() => setReviewing(true)}>
+              Review…
+            </Button>
+          }
+        >
+          {heldText}
+        </Banner>
+      )}
+      <HeldRowsDialog isOpen={reviewing} rows={held.data ?? []} onClose={() => setReviewing(false)} />
     </>
   );
 }

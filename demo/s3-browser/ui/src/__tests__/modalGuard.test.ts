@@ -17,6 +17,7 @@ const NO_TYPED_INPUT = [
   'components/RuleFilterFields.tsx',
   'components/UploadPage.tsx',
   'components/StorageConfirmHost.tsx',
+  'components/HeldRowsNote.tsx',
 ];
 
 async function sources(dir: string): Promise<string[]> {

@@ -30,6 +30,7 @@ import StaleRowAlert from './StaleRowAlert';
 import { useStaleRow } from './useStaleRow';
 import FormField from './FormField';
 import IamSourceBanner from './IamSourceBanner';
+import HeldRowsNote from './HeldRowsNote';
 import MappingRuleRow from './MappingRuleRow';
 import MaskedSecretInput from './MaskedSecretInput';
 import { savingClearsTheSecret, signInProblem, splitSettings, withNetworkPolicy } from '../providerSecret';
@@ -298,6 +299,7 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
     return (
       <div style={contentColumn(CONTENT_FORM)}>
         <IamSourceBanner iamMode={iamMode} loadError={iamLoadError} resource="OAuth providers + mapping rules" />
+      <HeldRowsNote />
         {newProvider}
         <EmptyState
           icon={<SafetyOutlined />}
@@ -317,6 +319,7 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
       {/* IAM source-of-truth banner — OAuth providers + mapping rules
           live in the encrypted IAM DB, not YAML, in GUI mode. */}
       <IamSourceBanner iamMode={iamMode} loadError={iamLoadError} resource="OAuth providers + mapping rules" />
+      <HeldRowsNote />
       {newProvider}
       {/* Identity providers */}
       <SectionHeader icon={<SafetyOutlined />} title="Identity providers" />

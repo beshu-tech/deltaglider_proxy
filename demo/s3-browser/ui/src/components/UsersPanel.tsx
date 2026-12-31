@@ -21,6 +21,7 @@ import { useFormReload } from '../hooks/useFormReload';
 import { numericCompare } from '../utils';
 import CredentialsModal from './CredentialsModal';
 import IamSourceBanner from './IamSourceBanner';
+import HeldRowsNote from './HeldRowsNote';
 import { EmptyState } from './StatePlaceholders';
 import TruncatedName from './TruncatedName';
 import { isSessionExpired } from '../errorHandling';
@@ -254,7 +255,12 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
       // mode, YAML-authoritative in Declarative mode. Shows on every IAM panel
       // so operators never wonder why Copy YAML on Access shows `access: {}`
       // after adding a user.
-      banner={<IamSourceBanner iamMode={iamMode} loadError={iamLoadError} resource="users" />}
+      banner={
+        <>
+          <IamSourceBanner iamMode={iamMode} loadError={iamLoadError} resource="users" />
+          <HeldRowsNote />
+        </>
+      }
       title="Users"
       searchPlaceholder="Search users..."
       items={filtered}
