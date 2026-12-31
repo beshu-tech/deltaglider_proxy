@@ -988,8 +988,9 @@ impl MergeOutcome {
         plan_ids(&self.merged, &self.local, &self.remote)
     }
 
-    /// THE local user ids whose sessions end: an id now on another uid, a person on another id
-    /// (after the split), renamed by `resolve_unique`, disabled, or linked to a renamed provider.
+    /// THE local user ids whose sessions end. Rule 1 owns id moves: every on-disk id whose
+    /// holder uid changes or goes. Rule 2: a person renamed (split, `resolve_unique`),
+    /// disabled, or linked to a renamed provider.
     fn stale_user_ids(&self, new_ids: Option<&HashMap<String, i64>>) -> Vec<i64> {
         let (local, remote, merged) = (&self.local, &self.remote, &self.merged);
         let holder: HashMap<i64, &String> = new_ids
@@ -1026,7 +1027,6 @@ impl MergeOutcome {
             .collect();
         for (uid, e) in local.get("users").into_iter().flatten() {
             let Some(old) = e.id else { continue };
-            let now = new_ids.and_then(|m| m.get(uid)).copied();
             let peer_name = remote
                 .get("users")
                 .and_then(|t| t.get(uid))
@@ -1039,7 +1039,7 @@ impl MergeOutcome {
                         && !(col(e, "enabled") == Some(Value::Integer(1))
                             && col(m, "enabled") != Some(Value::Integer(1)))
                 });
-            if now != Some(old) || !kept || linked.contains(uid) {
+            if !kept || linked.contains(uid) {
                 out.push(old);
             }
         }
