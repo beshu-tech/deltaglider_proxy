@@ -112,7 +112,6 @@ export function ConversionRow({ bucket, view, backend, capability, legacyKey = f
     <>
       <PropertyRow
         label={bucket}
-        mono
         below={below}
         action={
           state.kind === 'running' ? undefined : (

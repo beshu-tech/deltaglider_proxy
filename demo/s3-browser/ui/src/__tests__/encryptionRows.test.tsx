@@ -82,6 +82,12 @@ describe('ConversionRow', () => {
     expect(screen.getByText(/Resume needs atomic writes, which hetzner-fsn1 does not support/)).toBeInTheDocument();
   });
 
+  test('R59-4: the status sentence is set in the body font, not the code face', () => {
+    row(view({ job_on_this_node: { id: 7, status: 'cancelled', percent: null } }));
+    const sentence = screen.getByText(/re-encrypt job was cancelled/i);
+    expect(sentence.closest('.kit-mono')).toBeNull();
+  });
+
   test('objects stored after the start are said to be encrypted too', () => {
     row(view({ open: false, adopted_after_cutoff: 3 }));
     expect(screen.getByText(/3 objects were stored after encryption started/)).toBeInTheDocument();
