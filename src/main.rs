@@ -1141,9 +1141,7 @@ async fn async_main(
         let manager = Arc::new(ExternalAuthManager::new(session_store.clone()));
         if let Some(ref db_mutex) = config_db {
             let db = db_mutex.lock().await;
-            let providers = db.load_auth_providers().unwrap_or_default();
-            if !providers.is_empty() {
-                manager.rebuild(&providers);
+            if manager.rebuild_from_db(&db, "boot").is_some_and(|n| n > 0) {
                 drop(db);
                 // Off the boot path: the server serves at once, a provider
                 // that has not answered yet gives a retryable login error.

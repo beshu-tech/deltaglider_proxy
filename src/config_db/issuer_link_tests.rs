@@ -352,3 +352,43 @@ fn the_upgrade_binds_each_link_to_the_issuer_of_its_last_sign_in() {
         "a trailing `/` finds its link"
     );
 }
+
+/// A failed provider read rebuilds nothing: no session ends, and the issuer
+/// memory stays, so the next good read still sees the issuer change.
+#[test]
+fn a_failed_provider_read_keeps_the_sessions_and_the_issuer_memory() {
+    use crate::iam::external_auth::ExternalAuthManager;
+    use crate::session::{AuthMethod, SessionKind, SessionStore};
+    let db = ConfigDb::in_memory(PASS).unwrap();
+    let p = provider(&db, A);
+    let sessions = std::sync::Arc::new(SessionStore::new());
+    let mgr = ExternalAuthManager::new(sessions.clone());
+    assert_eq!(mgr.rebuild_from_db(&db, "test"), Some(1));
+    let okta = sessions.create_session(
+        None,
+        AuthMethod::External {
+            provider_name: "okta".into(),
+            user: crate::iam::user_ref::UserRef::bound_for_tests(1),
+        },
+        SessionKind::S3BrowserLift,
+    );
+    db.conn
+        .execute(
+            "UPDATE auth_providers SET priority = 'x' WHERE id = ?1",
+            [p],
+        )
+        .unwrap();
+    assert_eq!(mgr.rebuild_from_db(&db, "test"), None, "the read fails");
+    assert!(sessions.validate(&okta, None), "a failed read ends nothing");
+    db.conn
+        .execute(
+            "UPDATE auth_providers SET priority = 0, issuer_url = ?2 WHERE id = ?1",
+            rusqlite::params![p, B],
+        )
+        .unwrap();
+    assert_eq!(mgr.rebuild_from_db(&db, "test"), Some(1));
+    assert!(
+        !sessions.validate(&okta, None),
+        "the issuer change still ends it"
+    );
+}

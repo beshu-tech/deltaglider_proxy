@@ -1251,6 +1251,16 @@ async fn a_sign_in_follows_the_current_stored_provider_row() {
 /// sessions: the links of the old issuer no longer act.
 #[tokio::test]
 async fn a_declarative_issuer_change_ends_the_providers_sessions() {
+    declarative_issuer_move(false).await;
+}
+
+/// The same when the YAML also renames the provider (a delete and a create).
+#[tokio::test]
+async fn a_declarative_rename_with_an_issuer_move_ends_the_old_sessions() {
+    declarative_issuer_move(true).await;
+}
+
+async fn declarative_issuer_move(rename: bool) {
     let (issuer, ca_pem) = start_idp().await;
     let dir = tempfile::tempdir().unwrap();
     let ca_path = dir.path().join("idp-ca.pem");
@@ -1312,6 +1322,10 @@ async fn a_declarative_issuer_change_ends_the_providers_sessions() {
             edited.push_str(&format!("{indent}issuer_url: \"{moved}\"\n"));
             continue;
         }
+        if let Some((indent, _)) = line.split_once("name: corp").filter(|_| rename) {
+            edited.push_str(&format!("{indent}name: corp2\n"));
+            continue;
+        }
         if let Some((indent, _)) = line.split_once("iam_mode:") {
             edited.push_str(&format!(
                 "{indent}iam_users:\n{indent}- name: {name}\n{indent}  access_key_id: {key}\n"
@@ -1321,6 +1335,7 @@ async fn a_declarative_issuer_change_ends_the_providers_sessions() {
         edited.push('\n');
     }
     assert!(edited.contains(&moved) && edited.contains(key), "{yaml}");
+    assert_eq!(edited.contains("name: corp2"), rename, "{yaml}");
     let r = admin
         .post(format!("{ep}/_/api/admin/config/apply"))
         .json(&json!({ "yaml": edited }))

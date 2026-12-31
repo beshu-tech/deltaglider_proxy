@@ -1191,12 +1191,22 @@ async fn commit_iam(
         if stats.providers_changed() {
             match super::super::external_auth::publish_provider_set(state, db) {
                 Ok(d) => discovery = d,
-                Err(e) => warnings.push(format!(
-                    "declarative IAM reconciled, but the live OAuth providers could not be \
+                Err(e) => {
+                    // No rebuild sees the saved rows: end the sessions of each changed one.
+                    for name in stats
+                        .providers_updated
+                        .iter()
+                        .chain(&stats.providers_deleted)
+                    {
+                        state.sessions.revoke_external_provider(name);
+                    }
+                    warnings.push(format!(
+                        "declarative IAM reconciled, but the live OAuth providers could not be \
                      rebuilt ({:?}): the previous providers serve until the next provider \
                      change or restart",
-                    e.status_code()
-                )),
+                        e.status_code()
+                    ));
+                }
             }
         }
     }

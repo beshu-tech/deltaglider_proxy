@@ -2419,7 +2419,7 @@ async fn import_backup_iam(
     // Reload OAuth providers into memory (otherwise imported providers
     // won't work until restart). A replace can also leave none.
     if let Some(ref ext_auth) = state.external_auth {
-        ext_auth.rebuild(&db.load_auth_providers().unwrap_or_default());
+        ext_auth.rebuild_from_db(&db, "IAM restore");
     }
     drop(db);
     // An OAuth session names a user id; one that now names nobody, or

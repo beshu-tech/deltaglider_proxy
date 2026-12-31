@@ -927,6 +927,8 @@ pub async fn create_provider(
 
 /// What a provider edit did to its issuer and sign-in links.
 struct IssuerEdit {
+    /// The provider name before the edit (its sessions carry it).
+    name: String,
     old: IssuerId,
     new: IssuerId,
     /// Links of the old issuer: moved when `kept`, else inactive.
@@ -985,6 +987,7 @@ async fn update_provider_row(
                 );
             }
             Some(IssuerEdit {
+                name: current.name.to_string(),
                 old,
                 new,
                 links,
@@ -1013,7 +1016,7 @@ pub async fn update_provider(
     };
 
     audit_log("update_auth_provider", "", &updated.name, &req_headers);
-    if let Some(edit) = edit {
+    if let Some(edit) = &edit {
         let (old, new) = (issuer_host(&edit.old), issuer_host(&edit.new));
         let inactive = if edit.kept { 0 } else { edit.links };
         audit_log(
@@ -1037,6 +1040,13 @@ pub async fn update_provider(
     // The row is durable: the peers get it also when the rebuild fails.
     trigger_config_sync(&state);
     if let Err(status) = rebuild_external_auth(&state).await {
+        // The saved issuer changed with no rebuild to see it: end the sessions here.
+        if let Some(edit) = &edit {
+            state.sessions.revoke_external_provider(&edit.name);
+            state
+                .sessions
+                .revoke_external_provider(updated.name.as_str());
+        }
         return status.into_response();
     }
 
@@ -1051,7 +1061,7 @@ pub async fn delete_provider(
     sent: RowPrecondition,
     named: Option<VersionedJson<ProviderDependants>>,
 ) -> Result<impl IntoResponse, AdminError> {
-    let target = {
+    let (target, name) = {
         let db = state
             .config_db
             .as_ref()
@@ -1060,12 +1070,17 @@ pub async fn delete_provider(
         let (row, current) =
             check_delete::<AuthProviderConfig>(&sent, named.as_ref().map(|b| &b.0), &db, id)?;
         db.delete_auth_provider(&row)?;
-        super::named_target(Some(&current.name), id)
+        let name = current.name.to_string();
+        (super::named_target(Some(&name), id), name)
     };
 
     audit_log("delete_auth_provider", "", &target, &req_headers);
     trigger_config_sync(&state);
-    rebuild_external_auth(&state).await?;
+    if let Err(e) = rebuild_external_auth(&state).await {
+        // The row is gone with no rebuild to see it: end its sessions here.
+        state.sessions.revoke_external_provider(&name);
+        return Err(e);
+    }
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -2866,6 +2881,47 @@ mod issuer_edit_tests {
         )
         .await
         .status()
+    }
+
+    /// A provider delete ends the sessions that signed in through it.
+    #[tokio::test]
+    async fn a_provider_delete_ends_its_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, p, [okta, other]) = state(dir.path()).await;
+        let identities = {
+            let db = state.config_db.as_ref().unwrap().lock().await;
+            let links = db.list_external_identities().unwrap();
+            links.iter().map(|l| l.id).collect::<Vec<_>>()
+        };
+        let (mut parts, ()) = axum::http::Request::builder()
+            .header(header::IF_MATCH, "*")
+            .body(())
+            .unwrap()
+            .into_parts();
+        let sent = RowPrecondition::from_request_parts(&mut parts, &())
+            .await
+            .unwrap();
+        let named = serde_json::json!({ "mapping_rules": [], "identities": identities });
+        let r = delete_provider(
+            State(state.clone()),
+            AdminPath(p),
+            HeaderMap::new(),
+            sent,
+            Some(VersionedJson(serde_json::from_value(named).unwrap())),
+        )
+        .await;
+        assert_eq!(
+            r.map(|r| r.into_response().status()).ok(),
+            Some(StatusCode::NO_CONTENT)
+        );
+        assert!(
+            !state.sessions.validate(&okta, None),
+            "the okta session ends"
+        );
+        assert!(
+            state.sessions.validate(&other, None),
+            "another provider's stays"
+        );
     }
 
     fn audited(ua: &str) -> Vec<(String, String)> {

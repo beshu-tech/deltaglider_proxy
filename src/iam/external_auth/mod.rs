@@ -278,7 +278,8 @@ impl ExternalAuthManager {
     }
 
     /// End the sessions of every provider whose issuer changed since the last
-    /// rebuild (matched by row id and by name). Every provider writer reaches it.
+    /// rebuild (matched by row id and by name), and of every row that is gone.
+    /// Every provider writer reaches it.
     fn end_sessions_of_changed_issuers(&self, configs: &[AuthProviderConfig]) {
         let mut issuers = self.issuers.write();
         let before = std::mem::take(&mut *issuers);
@@ -298,10 +299,30 @@ impl ExternalAuthManager {
             }
             issuers.insert(c.id, (names, issuer));
         }
+        for (id, (names, _)) in &before {
+            if !issuers.contains_key(id) {
+                ended.extend(names.iter().cloned());
+            }
+        }
         drop(issuers);
         for name in ended {
             let n = self.sessions.revoke_external_provider(&name);
-            tracing::info!("Provider '{name}': issuer changed, {n} session(s) ended");
+            tracing::info!("Provider '{name}': issuer changed or row gone, {n} session(s) ended");
+        }
+    }
+
+    /// Rebuild from the providers in `db`. A failed read changes nothing (no
+    /// provider, session or issuer memory) and is logged; else the provider count.
+    pub fn rebuild_from_db(&self, db: &crate::config_db::ConfigDb, context: &str) -> Option<usize> {
+        match db.load_auth_providers() {
+            Ok(providers) => {
+                self.rebuild(&providers);
+                Some(providers.len())
+            }
+            Err(e) => {
+                tracing::error!("{context}: OAuth providers not rebuilt, the read failed: {e}");
+                None
+            }
         }
     }
 
@@ -740,6 +761,17 @@ mod tests {
         corp.id = 9;
         mgr.rebuild(std::slice::from_ref(&corp));
         assert!(!live(&d), "a new id with the same name is matched by name");
+        let e = login("corp3");
+        corp.name = "corp4".parse().unwrap();
+        corp.id = 10;
+        mgr.rebuild(std::slice::from_ref(&corp));
+        assert!(
+            !live(&e),
+            "a gone row ends its sessions, issuer change or not"
+        );
+        let f = login("corp4");
+        mgr.rebuild(&[]);
+        assert!(!live(&f), "so does a delete of every row");
     }
 
     use crate::test_wait::until;
