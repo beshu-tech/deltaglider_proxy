@@ -1340,6 +1340,10 @@
   overflow-wrap: anywhere;
   color: var(--kit-text-secondary);
 }
+/* The status word, not its top-aligned icon, sets the baseline: text after a status sits on the word's line. */
+.kit-status > span {
+  align-self: baseline;
+}
 .kit-table__cell .kit-status {
   white-space: nowrap;
 }
