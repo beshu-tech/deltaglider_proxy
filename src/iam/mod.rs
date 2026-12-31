@@ -24,6 +24,7 @@ pub mod middleware;
 pub mod permissions;
 pub mod secret;
 pub mod types;
+pub mod user_ref;
 
 use arc_swap::ArcSwap;
 use std::collections::HashMap;
@@ -279,6 +280,7 @@ impl IamState {
             IamState::Iam(index) if !index.is_empty() => IamState::Iam(IamIndex {
                 users: index.users.clone(),
                 groups: index.groups.clone(),
+                bindings: index.bindings.clone(),
                 when_empty: outcome,
             }),
             _ => Self::from_outcome(outcome),
@@ -352,6 +354,9 @@ struct IndexedUser {
 pub struct IamIndex {
     users: HashMap<String, IndexedUser>,
     groups: Vec<Group>,
+    /// The node-local (uid, token) of each user id; empty for an index that
+    /// no config DB read built, so no reference resolves in it.
+    bindings: crate::config_db::bindings::UserBindings,
     /// What S3 does once the users are gone; set from the live config.
     when_empty: EmptyIamOutcome,
 }
@@ -457,6 +462,7 @@ impl IamIndex {
         Self {
             users: map,
             groups,
+            bindings: Default::default(),
             when_empty: EmptyIamOutcome::DenyAll,
         }
     }
@@ -542,6 +548,29 @@ impl IamIndex {
         let mut index = Self::from_users_and_groups(users, groups);
         index.when_empty = when_empty;
         IamState::Iam(index)
+    }
+
+    /// [`Self::build_iam_state`] from ONE config DB read, with the bindings
+    /// that stored user references resolve against.
+    pub fn build_bound_state(
+        snapshot: crate::config_db::bindings::IamSnapshot,
+        when_empty: EmptyIamOutcome,
+    ) -> IamState {
+        let mut state = Self::build_iam_state(snapshot.users, snapshot.groups, when_empty);
+        if let IamState::Iam(index) = &mut state {
+            index.bindings = snapshot.bindings;
+        }
+        state
+    }
+
+    /// An index with chosen bindings, for unit tests with no DB.
+    #[cfg(test)]
+    pub(crate) fn with_test_bindings(
+        mut self,
+        bindings: crate::config_db::bindings::UserBindings,
+    ) -> Self {
+        self.bindings = bindings;
+        self
     }
 }
 

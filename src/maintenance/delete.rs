@@ -162,15 +162,7 @@ pub fn same_etag(stored: &str, seen: &str) -> bool {
 
 /// Parse the job row's params JSON.
 pub fn parse_params(json: &str) -> Result<DeleteParams, String> {
-    serde_json::from_str(json).map_err(|e| {
-        if e.to_string().contains("missing field `who`") {
-            "this delete job was started by an older release that did not record which admin \
-             started it, so it does not run; start the delete again"
-                .to_string()
-        } else {
-            format!("invalid delete params: {e}")
-        }
-    })
+    super::principal::parse_job_params(json, "delete")
 }
 
 /// Where the job is: stage 0 is the directly selected objects (`skip` of
@@ -652,7 +644,9 @@ async fn persist_page(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::maintenance::principal::AdminWho;
+    use crate::config_db::bindings::BindingToken;
+    use crate::iam::user_ref::{KeyedRef, UserRef};
+    use crate::maintenance::principal::{AdminWho, SessionRef};
 
     /// A row from a release that stored an admin with no identity does not
     /// run unrestricted: it does not parse, and the message says why.
@@ -660,10 +654,7 @@ mod tests {
     fn an_old_admin_job_row_fails_with_a_clear_reason() {
         let legacy = r#"{"prefixes":["a/"],"keys":[],"principal":{"type":"admin"}}"#;
         let why = parse_params(legacy).unwrap_err();
-        assert!(
-            why.contains("older release") && why.contains("start the delete again"),
-            "{why}"
-        );
+        assert_eq!(why, crate::maintenance::principal::OLDER_RELEASE_JOB);
     }
 
     #[test]
@@ -671,20 +662,33 @@ mod tests {
         for principal in [
             Principal::bootstrap_admin(),
             Principal::Admin {
-                who: AdminWho::IamKey {
-                    access_key_id: "AKADM".into(),
+                who: AdminWho::Session {
+                    session: SessionRef::Keyed {
+                        user: KeyedRef::for_tests("AKADM"),
+                    },
                 },
                 client_ip: Some("10.0.0.2".parse().unwrap()),
             },
             Principal::Admin {
-                who: AdminWho::User { user_id: 9 },
+                who: AdminWho::Session {
+                    session: SessionRef::User {
+                        user: UserRef::for_tests(
+                            "0123456789abcdef0123456789abcdef",
+                            9,
+                            BindingToken::for_tests(3),
+                        ),
+                    },
+                },
                 client_ip: None,
             },
             Principal::Open,
             Principal::User {
-                access_key_id: "AK".into(),
+                user: UserRef::for_tests(
+                    "0123456789abcdef0123456789abcdef",
+                    4,
+                    BindingToken::for_tests(4),
+                ),
                 client_ip: Some("10.0.0.1".parse().unwrap()),
-                user_id: Some(4),
             },
         ] {
             let p = DeleteParams {

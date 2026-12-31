@@ -22,6 +22,9 @@ const SYNCED_TABLES: &[&str] = &[
     "iam_held_rows",
 ];
 
+/// Config DB tables that ride every upload but that no merge reads (node-local).
+const LOCAL_CONFIG_TABLES: &[&str] = &["user_bindings"];
+
 /// Every table of the jobs DB.
 fn jobs_db_tables() -> Vec<&'static str> {
     JOBS_TABLES.iter().copied().chain(["jobs_meta"]).collect()
@@ -148,7 +151,11 @@ fn old_release_config_db(path: &Path) -> ConfigDb {
 fn every_table_is_on_one_side() {
     let config = ConfigDb::in_memory(KEY).unwrap();
     let jobs = JobsDb::in_memory(KEY).unwrap();
-    let mut synced: Vec<String> = SYNCED_TABLES.iter().map(|s| s.to_string()).collect();
+    let mut synced: Vec<String> = SYNCED_TABLES
+        .iter()
+        .chain(LOCAL_CONFIG_TABLES)
+        .map(|s| s.to_string())
+        .collect();
     synced.sort();
     assert_eq!(tables(&config.conn), synced, "unclassified config DB table");
     let mut expected: Vec<String> = jobs_db_tables().iter().map(|s| s.to_string()).collect();
@@ -192,7 +199,11 @@ fn a_v31_node_merges_a_v29_peer_copy_and_drops_its_job_rows() {
         .collect();
     names.sort();
     assert_eq!(names, ["alice", "local"]);
-    let mut synced: Vec<String> = SYNCED_TABLES.iter().map(|s| s.to_string()).collect();
+    let mut synced: Vec<String> = SYNCED_TABLES
+        .iter()
+        .chain(LOCAL_CONFIG_TABLES)
+        .map(|s| s.to_string())
+        .collect();
     synced.sort();
     assert_eq!(tables(&config.conn), synced);
     assert_eq!(job_rows(&jobs.conn, &jobs_db_tables()), jobs_before);

@@ -31,17 +31,21 @@ export const RESTORE_MODES: { mode: ImportBackupMode; label: string; help: strin
   },
 ];
 
+/** What every restore of users costs on this node; shown before and after it. */
+export const RESTORE_ENDS_SESSIONS =
+  'A restore of users ends every IAM session on this node, yours too, and stops every delete, copy and move job on this node. Sign in again and start the jobs again.';
+
 /** How an IAM-writing restore treats the users and groups that exist now. */
 export const RESTORE_IAM_MODES: { iam: ImportIamMode; label: string; help: string }[] = [
   {
     iam: 'replace',
     label: 'Replace (point in time)',
-    help: 'After the restore, users, groups and OIDC providers are exactly those in the backup. Entries that the backup does not hold are deleted, and entries that it holds are overwritten.',
+    help: 'After the restore, users, groups and OIDC providers are exactly those in the backup. Entries that the backup does not hold are deleted, and entries that it holds are overwritten. ' + RESTORE_ENDS_SESSIONS,
   },
   {
     iam: 'merge',
     label: 'Merge (keep existing)',
-    help: 'Entries that the backup does not hold are kept. Entries that exist now are not overwritten; only missing ones are added.',
+    help: 'Entries that the backup does not hold are kept. Entries that exist now are not overwritten; only missing ones are added. ' + RESTORE_ENDS_SESSIONS,
   },
 ];
 
@@ -98,6 +102,7 @@ function restoreDidLines(result: ImportBackupResult, mode: ImportBackupMode): st
       ? ` ${plural(deletedUsers, 'user', 'users')} and ${plural(deletedGroups, 'group', 'groups')} that the backup does not hold were deleted.`
       : '';
   lines.push(imported + deleted);
+  lines.push('Every IAM session on this node ended, and every delete, copy and move job on this node stopped. Sign in again and start the jobs again.');
   return lines;
 }
 

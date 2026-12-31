@@ -89,13 +89,44 @@ pub enum AuthMethod {
     /// Bootstrap password login.
     Bootstrap,
     /// IAM user login via access key + secret.
-    IamLoginAs { access_key_id: String },
+    IamLoginAs {
+        user: crate::iam::user_ref::KeyedRef,
+    },
     /// IAM user browser connect (non-admin): cookie + stored S3 creds only.
-    IamBrowserLift { access_key_id: String },
+    IamBrowserLift {
+        user: crate::iam::user_ref::KeyedRef,
+    },
     /// Open-auth mode: anonymous S3 browser session (no IAM identity).
     OpenLift,
     /// External provider login (OAuth/OIDC).
-    External { provider_name: String, user_id: i64 },
+    External {
+        provider_name: String,
+        user: crate::iam::user_ref::UserRef,
+    },
+}
+
+impl AuthMethod {
+    /// The row the session names in `index`; `None` for a moved, re-keyed or gone user and for sessions with no user.
+    pub fn user_in<'a>(&self, index: &'a crate::iam::IamIndex) -> Option<&'a crate::iam::IamUser> {
+        match self {
+            AuthMethod::IamLoginAs { user } | AuthMethod::IamBrowserLift { user } => {
+                index.resolve_keyed(user)
+            }
+            AuthMethod::External { user, .. } => index.resolve_user(user),
+            AuthMethod::Bootstrap | AuthMethod::OpenLift => None,
+        }
+    }
+
+    /// The database id the session's user had when the session was made.
+    pub fn user_id(&self) -> Option<i64> {
+        match self {
+            AuthMethod::IamLoginAs { user } | AuthMethod::IamBrowserLift { user } => {
+                Some(user.user_ref().id())
+            }
+            AuthMethod::External { user, .. } => Some(user.id()),
+            AuthMethod::Bootstrap | AuthMethod::OpenLift => None,
+        }
+    }
 }
 
 /// Whether a session may call full admin GUI APIs (config, IAM, operator tools).
@@ -146,12 +177,13 @@ impl AuthMethod {
     /// revocable identity (None) — those are cleared by restart / password reset.
     fn revocation_identity(&self) -> Option<String> {
         match self {
-            AuthMethod::IamLoginAs { access_key_id }
-            | AuthMethod::IamBrowserLift { access_key_id } => Some(access_key_id.clone()),
+            AuthMethod::IamLoginAs { user } | AuthMethod::IamBrowserLift { user } => {
+                Some(user.access_key_id().to_string())
+            }
             AuthMethod::External {
                 provider_name,
-                user_id,
-            } => Some(format!("{provider_name}:{user_id}")),
+                user,
+            } => Some(format!("{provider_name}:{}", user.id())),
             AuthMethod::Bootstrap | AuthMethod::OpenLift => None,
         }
     }
@@ -436,7 +468,7 @@ impl SessionStore {
                         _ => None,
                     },
                     user_id: match &info.auth_method {
-                        AuthMethod::External { user_id, .. } => Some(*user_id),
+                        AuthMethod::External { user, .. } => Some(user.id()),
                         _ => None,
                     },
                     current: false,
@@ -490,7 +522,7 @@ impl SessionStore {
         let mut sessions = self.sessions.write();
         let before = sessions.len();
         sessions.retain(|_, info| {
-            !matches!(&info.auth_method, AuthMethod::External { user_id, .. } if user_ids.contains(user_id))
+            !matches!(&info.auth_method, AuthMethod::External { user, .. } if user_ids.contains(&user.id()))
         });
         before - sessions.len()
     }
@@ -634,7 +666,7 @@ mod tests {
         let token = store.create_session(
             None,
             AuthMethod::IamLoginAs {
-                access_key_id: "AKIACOMPROMISED".into(),
+                user: crate::iam::user_ref::KeyedRef::for_tests("AKIACOMPROMISED"),
             },
             SessionKind::AdminGui,
         );
@@ -697,7 +729,7 @@ mod tests {
     fn test_max_sessions_eviction() {
         let store = SessionStore::new();
         let dana = || AuthMethod::IamLoginAs {
-            access_key_id: "AKDANA".into(),
+            user: crate::iam::user_ref::KeyedRef::for_tests("AKDANA"),
         };
         let mut tokens = Vec::new();
         for _ in 0..MAX_SESSIONS_PER_PRINCIPAL {
@@ -774,7 +806,7 @@ mod tests {
         let store = SessionStore::new();
         let admin = store.create_session(None, AuthMethod::Bootstrap, SessionKind::AdminGui);
         let bob = || AuthMethod::IamBrowserLift {
-            access_key_id: "AKBOB".into(),
+            user: crate::iam::user_ref::KeyedRef::for_tests("AKBOB"),
         };
         let mut bobs = Vec::new();
         for _ in 0..50 {
@@ -794,14 +826,17 @@ mod tests {
         let admin = store.create_session(None, AuthMethod::Bootstrap, SessionKind::AdminGui);
         let mut others = Vec::new();
         let lift = |i: usize| AuthMethod::IamBrowserLift {
-            access_key_id: format!("AK{}", i / MAX_SESSIONS_PER_PRINCIPAL),
+            user: crate::iam::user_ref::KeyedRef::for_tests(&format!(
+                "AK{}",
+                i / MAX_SESSIONS_PER_PRINCIPAL
+            )),
         };
         for i in 1..MAX_SESSIONS {
             let who = lift(i);
             others.push(store.create_session(None, who, SessionKind::S3BrowserLift));
         }
         let late = AuthMethod::IamLoginAs {
-            access_key_id: "AKLATE".into(),
+            user: crate::iam::user_ref::KeyedRef::for_tests("AKLATE"),
         };
         assert!(matches!(
             store.try_create_session(None, late, SessionKind::AdminGui),
@@ -825,7 +860,11 @@ mod tests {
         let store = SessionStore::new();
         let external = |i: usize| AuthMethod::External {
             provider_name: "sso".into(),
-            user_id: (i / MAX_SESSIONS_PER_PRINCIPAL) as i64,
+            user: crate::iam::user_ref::UserRef::for_tests(
+                "0123456789abcdef0123456789abcdef",
+                (i / MAX_SESSIONS_PER_PRINCIPAL) as i64,
+                crate::config_db::bindings::BindingToken::for_tests(1),
+            ),
         };
         for i in 0..MAX_SESSIONS {
             store.create_session(None, external(i), SessionKind::AdminGui);
@@ -875,14 +914,14 @@ mod tests {
         let token = store.create_session(
             None,
             AuthMethod::IamLoginAs {
-                access_key_id: "AKTEST01".into(),
+                user: crate::iam::user_ref::KeyedRef::for_tests("AKTEST01"),
             },
             SessionKind::AdminGui,
         );
         let method = store.auth_method(&token, None).unwrap();
         match method {
-            AuthMethod::IamLoginAs { access_key_id } => {
-                assert_eq!(access_key_id, "AKTEST01");
+            AuthMethod::IamLoginAs { user } => {
+                assert_eq!(user.access_key_id(), "AKTEST01");
             }
             _ => panic!("Expected IamLoginAs"),
         }
@@ -895,7 +934,11 @@ mod tests {
             None,
             AuthMethod::External {
                 provider_name: "google".into(),
-                user_id: 42,
+                user: crate::iam::user_ref::UserRef::for_tests(
+                    "0123456789abcdef0123456789abcdef",
+                    42,
+                    crate::config_db::bindings::BindingToken::for_tests(1),
+                ),
             },
             SessionKind::AdminGui,
         );
@@ -903,10 +946,10 @@ mod tests {
         match method {
             AuthMethod::External {
                 provider_name,
-                user_id,
+                user,
             } => {
                 assert_eq!(provider_name, "google");
-                assert_eq!(user_id, 42);
+                assert_eq!(user.id(), 42);
             }
             _ => panic!("Expected External"),
         }
@@ -938,7 +981,7 @@ mod tests {
         let lift_t = store.create_session(
             None,
             AuthMethod::IamBrowserLift {
-                access_key_id: "AKX".into(),
+                user: crate::iam::user_ref::KeyedRef::for_tests("AKX"),
             },
             SessionKind::S3BrowserLift,
         );
@@ -957,7 +1000,7 @@ mod tests {
         let user_t = store.create_session(
             None,
             AuthMethod::IamLoginAs {
-                access_key_id: "AKIA1".into(),
+                user: crate::iam::user_ref::KeyedRef::for_tests("AKIA1"),
             },
             SessionKind::AdminGui,
         );
@@ -1000,14 +1043,14 @@ mod tests {
         let login_t = store.create_session(
             None,
             AuthMethod::IamLoginAs {
-                access_key_id: "AKZZ".into(),
+                user: crate::iam::user_ref::KeyedRef::for_tests("AKZZ"),
             },
             SessionKind::AdminGui,
         );
         let lift_t = store.create_session(
             None,
             AuthMethod::IamBrowserLift {
-                access_key_id: "AKZZ".into(),
+                user: crate::iam::user_ref::KeyedRef::for_tests("AKZZ"),
             },
             SessionKind::S3BrowserLift,
         );
@@ -1016,7 +1059,11 @@ mod tests {
             None,
             AuthMethod::External {
                 provider_name: "okta".into(),
-                user_id: 7,
+                user: crate::iam::user_ref::UserRef::for_tests(
+                    "0123456789abcdef0123456789abcdef",
+                    7,
+                    crate::config_db::bindings::BindingToken::for_tests(1),
+                ),
             },
             SessionKind::AdminGui,
         );
@@ -1044,14 +1091,18 @@ mod tests {
             None,
             AuthMethod::External {
                 provider_name: "okta".into(),
-                user_id: 7,
+                user: crate::iam::user_ref::UserRef::for_tests(
+                    "0123456789abcdef0123456789abcdef",
+                    7,
+                    crate::config_db::bindings::BindingToken::for_tests(1),
+                ),
             },
             SessionKind::AdminGui,
         );
         store.create_session(
             None,
             AuthMethod::IamLoginAs {
-                access_key_id: "AKL1".into(),
+                user: crate::iam::user_ref::KeyedRef::for_tests("AKL1"),
             },
             SessionKind::AdminGui,
         );
@@ -1083,7 +1134,7 @@ mod tests {
         let token = store.create_session(
             Some(ip1),
             AuthMethod::IamBrowserLift {
-                access_key_id: "AKS3".into(),
+                user: crate::iam::user_ref::KeyedRef::for_tests("AKS3"),
             },
             SessionKind::S3BrowserLift,
         );
@@ -1115,7 +1166,7 @@ mod tests {
         let t = store.create_session(
             None,
             AuthMethod::IamLoginAs {
-                access_key_id: "AKIA9".into(),
+                user: crate::iam::user_ref::KeyedRef::for_tests("AKIA9"),
             },
             SessionKind::AdminGui,
         );
@@ -1132,7 +1183,7 @@ mod tests {
         let other = store.create_session(
             None,
             AuthMethod::IamLoginAs {
-                access_key_id: "AKIB0".into(),
+                user: crate::iam::user_ref::KeyedRef::for_tests("AKIB0"),
             },
             SessionKind::AdminGui,
         );
@@ -1145,7 +1196,7 @@ mod tests {
         let fresh = store2.create_session(
             None,
             AuthMethod::IamLoginAs {
-                access_key_id: "AKIC1".into(),
+                user: crate::iam::user_ref::KeyedRef::for_tests("AKIC1"),
             },
             SessionKind::AdminGui,
         );

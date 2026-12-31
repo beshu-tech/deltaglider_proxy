@@ -34,7 +34,10 @@ fn iam() -> IamState {
         auth_source: "local".into(),
         iam_policies: vec![],
     };
-    IamIndex::build_iam_state(vec![user], vec![], EmptyIamOutcome::DenyAll)
+    match IamIndex::build_iam_state(vec![user], vec![], EmptyIamOutcome::DenyAll) {
+        IamState::Iam(index) => IamState::Iam(index.bound_for_tests()),
+        other => other,
+    }
 }
 
 const ACTIONS: [S3Action; 3] = [S3Action::Read, S3Action::Write, S3Action::Delete];
@@ -79,9 +82,8 @@ fn a_job_without_a_source_ip_meets_a_deny_block_with_an_ip_list() {
     let iam = iam();
     let c = chain(r#"[{name: by-ip, match: {source_ip_list: ["10.0.0.0/8"]}, action: deny}]"#);
     let principal = crate::maintenance::principal::Principal::User {
-        access_key_id: "AKDANA".into(),
+        user: crate::iam::user_ref::UserRef::bound_for_tests(1),
         client_ip: None,
-        user_id: None,
     };
     let actor = BulkActor::for_principal(&iam, &principal, &c).expect("dana");
     for action in ACTIONS {

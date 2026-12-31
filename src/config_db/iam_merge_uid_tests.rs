@@ -2518,3 +2518,287 @@ mod declarative_model {
         }
     }
 }
+
+// ---- Stored user references (jobs) across merges ----
+
+/// The delete-job principal that the user `name` stores on `db` now.
+fn job_of(db: &ConfigDb, name: &str) -> crate::maintenance::principal::Principal {
+    let u = db
+        .load_users()
+        .unwrap()
+        .into_iter()
+        .find(|u| u.name == name)
+        .unwrap_or_else(|| panic!("no user {name}"));
+    let index = match crate::iam::IamIndex::build_bound_state(
+        db.load_iam_snapshot().unwrap(),
+        crate::iam::EmptyIamOutcome::DenyAll,
+    ) {
+        crate::iam::IamState::Iam(index) => index,
+        _ => panic!("an IAM index"),
+    };
+    let binding = db.read_binding(u.id).unwrap().expect("a binding");
+    let published = index.user_by_binding(&binding).expect("the published row");
+    crate::maintenance::principal::Principal::User {
+        user: crate::iam::user_ref::UserRef::of(&published),
+        client_ip: None,
+    }
+}
+
+/// The access key that `job` acts as on `db` now, or why it stops.
+fn acts_as(
+    db: &ConfigDb,
+    job: &crate::maintenance::principal::Principal,
+) -> Result<String, String> {
+    use crate::api::admin::objects::BulkActor;
+    let iam = crate::iam::IamIndex::build_bound_state(
+        db.load_iam_snapshot().unwrap(),
+        crate::iam::EmptyIamOutcome::DenyAll,
+    );
+    let chain = std::sync::Arc::new(crate::admission::AdmissionChain::from_config_parts(
+        &Default::default(),
+        &[],
+    ));
+    match BulkActor::for_principal(&iam, job, &chain)? {
+        BulkActor::User { user, .. } => Ok(user.access_key_id.clone()),
+        BulkActor::Unrestricted => Ok("unrestricted".into()),
+    }
+}
+
+/// Two users made before the first sync take one id on two nodes; the merge
+/// gives that id to the remote user: the local user's job stops.
+#[test]
+fn a_job_stops_when_a_merge_gives_its_user_id_to_another_person() {
+    let t = trio(|_| {});
+    open(&t.local)
+        .create_user(
+            "alice",
+            "AKALICE000000001",
+            "s1",
+            true,
+            &[perm("releases/*")],
+        )
+        .unwrap();
+    open(&t.remote)
+        .create_user(
+            "bob",
+            "AKBOB00000000001",
+            "s2",
+            true,
+            &[perm("downloads/*")],
+        )
+        .unwrap();
+    let job = job_of(&open(&t.local), "alice");
+    assert_eq!(
+        acts_as(&open(&t.local), &job).as_deref(),
+        Ok("AKALICE000000001")
+    );
+    merge(&t);
+    let now = acts_as(&open(&t.local), &job);
+    assert!(
+        now.is_err(),
+        "the job of alice must stop, not act as {now:?}"
+    );
+}
+
+/// A split moves the local user away; the next merge gives the published uid
+/// its remote id again. The job of the moved user stays stopped.
+#[test]
+fn a_job_of_a_split_user_stays_stopped_after_a_second_merge() {
+    let t = trio(|_| {});
+    pending_alex(&open(&t.local), "AKAAAAAAAAAAAAA1");
+    pending_alex(&open(&t.remote), "AKBBBBBBBBBBBBB1");
+    let job = job_of(&open(&t.local), "Alex");
+    merge(&t);
+    let now = acts_as(&open(&t.local), &job);
+    assert!(now.is_err(), "after the split: {now:?}");
+    // The downloaded copy becomes the base; the remote node uploads again.
+    std::fs::copy(&t.remote, &t.base).unwrap();
+    tick();
+    open(&t.remote)
+        .create_external_user("zed", "AKZED00000000001", "s")
+        .unwrap();
+    merge(&t);
+    let now = acts_as(&open(&t.local), &job);
+    assert!(now.is_err(), "after the second merge: {now:?}");
+}
+
+/// A user deleted on this node, then a merge that writes another person at
+/// the same uid and id: the deleted user's queued job stays stopped.
+#[test]
+fn a_merge_that_recreates_a_deleted_pair_stops_the_job() {
+    let t = trio(|_| {});
+    pending_alex(&open(&t.local), "AKAAAAAAAAAAAAA1");
+    pending_alex(&open(&t.remote), "AKBBBBBBBBBBBBB1");
+    let job = job_of(&open(&t.local), "Alex");
+    open(&t.local)
+        .conn
+        .execute("DELETE FROM users WHERE name = 'Alex'", [])
+        .unwrap();
+    merge(&t);
+    let l = open(&t.local);
+    assert_eq!(
+        name_of(&l, "AKBBBBBBBBBBBBB1"),
+        "Alex",
+        "the remote Alex arrives"
+    );
+    let now = acts_as(&l, &job);
+    assert!(now.is_err(), "the deleted user's job must stop: {now:?}");
+}
+
+/// A live file older than its base, whose own Alex shares uid and id with the
+/// base's Alex: the rebase keeps the base's person, and the old file's job
+/// does not move to that person.
+#[test]
+fn a_rebased_old_file_does_not_hand_its_jobs_to_the_base_person() {
+    let t = trio(|_| {});
+    {
+        let b = open(&t.base);
+        pending_alex(&b, "AKYYYYYYYYYYYYY1");
+        b.conn
+            .execute("UPDATE sync_state SET sync_generation = 3", [])
+            .unwrap();
+    }
+    std::fs::copy(&t.base, &t.remote).unwrap();
+    pending_alex(&open(&t.local), "AKXXXXXXXXXXXXX1");
+    let job = job_of(&open(&t.local), "Alex");
+    let report = merge(&t);
+    assert!(report.live_older_than_base, "{report:?}");
+    let now = acts_as(&open(&t.local), &job);
+    assert_ne!(
+        now.as_deref(),
+        Ok("AKYYYYYYYYYYYYY1"),
+        "the old file's job acts as the base's Alex"
+    );
+    assert!(now.is_err(), "{now:?}");
+}
+
+/// A node whose live file goes back (a promoted `.db.bak`) merges and
+/// uploads; a peer that pulls keeps its own Alex's job on its own Alex.
+#[test]
+fn a_peer_job_never_acts_as_the_rewound_nodes_person() {
+    let t = trio(|_| {});
+    pending_alex(&open(&t.local), "AKAAAAAAAAAAAAA1");
+    pending_alex(&open(&t.remote), "AKBBBBBBBBBBBBB1");
+    // The remote node uploaded its Alex: its copy is the next generation.
+    open(&t.remote)
+        .conn
+        .execute("UPDATE sync_state SET sync_generation = 2", [])
+        .unwrap();
+    let dir = t.base.parent().unwrap().to_path_buf();
+    let rewound = dir.join("local.db.bak");
+    std::fs::copy(&t.local, &rewound).unwrap();
+    let job = job_of(&open(&t.remote), "Alex");
+    merge(&t);
+    std::fs::copy(&t.remote, &t.base).unwrap();
+    std::fs::copy(&rewound, &t.local).unwrap();
+    merge(&t);
+    let bucket = dir.join("bucket.db");
+    upload(&t.local, &bucket, &dir.join("lbase.db"), 3);
+    pull(&t.remote, &bucket, &t.base);
+    let now = acts_as(&open(&t.remote), &job);
+    assert_ne!(
+        now.as_deref(),
+        Ok("AKAAAAAAAAAAAAA1"),
+        "the peer's job acts as the rewound node's Alex"
+    );
+}
+
+/// The published index of `db`, with its bindings.
+fn bound_index(db: &ConfigDb) -> crate::iam::IamIndex {
+    match crate::iam::IamIndex::build_bound_state(
+        db.load_iam_snapshot().unwrap(),
+        crate::iam::EmptyIamOutcome::DenyAll,
+    ) {
+        crate::iam::IamState::Iam(index) => index,
+        _ => panic!("an IAM index"),
+    }
+}
+
+/// A restore gives every binding a new token: a job from before it stops, and
+/// a user that the restore keeps gets a working reference again.
+#[test]
+fn a_restore_stops_old_references_and_keeps_new_sign_ins() {
+    use super::super::restore::IamRestoreMode;
+    for mode in [IamRestoreMode::Merge, IamRestoreMode::Replace] {
+        let dir = tempfile::tempdir().unwrap();
+        let db = open(&dir.path().join("c.db"));
+        db.create_user("dana", "AKDANA0000000001", "s", true, &[perm("releases/*")])
+            .unwrap();
+        let job = job_of(&db, "dana");
+        let backup = model::backup_of(&db);
+        db.restore_iam(&backup, mode, None, None).unwrap();
+        let now = acts_as(&db, &job);
+        assert!(
+            now.is_err(),
+            "{mode:?}: a job from before the restore runs: {now:?}"
+        );
+        let fresh = job_of(&db, "dana");
+        assert_eq!(
+            acts_as(&db, &fresh).as_deref(),
+            Ok("AKDANA0000000001"),
+            "{mode:?}"
+        );
+    }
+}
+
+/// A sign-in reads its binding, then a split moves the person before the mint:
+/// the old binding mints nothing; a binding read after the change does.
+#[test]
+fn a_binding_read_before_a_split_mints_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open(&dir.path().join("c.db"));
+    let id = db
+        .create_user("dana", "AKDANA0000000001", "s", true, &[])
+        .unwrap()
+        .id;
+    let read = db.read_binding(id).unwrap().expect("a binding");
+    db.conn
+        .execute(
+            "UPDATE users SET uid = '0123456789abcdef0123456789abcdef' WHERE id = ?1",
+            [id],
+        )
+        .unwrap();
+    let index = bound_index(&db);
+    assert!(
+        index.user_by_binding(&read).is_none(),
+        "an old binding mints"
+    );
+    let now = db.read_binding(id).unwrap().expect("a binding");
+    assert!(index.user_by_binding(&now).is_some());
+}
+
+/// Two users swap keys: the session that signed in with the first key does
+/// not reach the user that holds that key now.
+#[test]
+fn a_session_after_a_key_hand_over_does_not_reach_the_keeper() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open(&dir.path().join("c.db"));
+    let alice = db
+        .create_user("alice", "AKALICE000000001", "s", true, &[])
+        .unwrap()
+        .id;
+    db.create_user("bob", "AKBOB00000000001", "s", true, &[])
+        .unwrap();
+    let index = bound_index(&db);
+    let read = db.read_binding(alice).unwrap().expect("a binding");
+    let session = crate::iam::user_ref::KeyedRef::of(&index.user_by_binding(&read).unwrap());
+    assert_eq!(
+        index.resolve_keyed(&session).map(|u| u.name.as_str()),
+        Some("alice")
+    );
+    db.conn
+        .execute_batch(
+            "UPDATE users SET access_key_id = 'AKSPARE000000001' WHERE name = 'alice';
+             UPDATE users SET access_key_id = 'AKALICE000000001' WHERE name = 'bob';",
+        )
+        .unwrap();
+    let index = bound_index(&db);
+    assert_eq!(
+        index.get("AKALICE000000001").map(|u| u.name.as_str()),
+        Some("bob")
+    );
+    assert!(
+        index.resolve_keyed(&session).is_none(),
+        "the session reaches bob"
+    );
+}

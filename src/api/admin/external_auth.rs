@@ -638,6 +638,8 @@ pub async fn oauth_callback(
             e.status_code()
         );
     }
+    // The binding of the row this transaction found; the session is minted only from it.
+    let binding = db.read_binding(user.id).ok().flatten();
 
     // Trigger config DB sync, unless the login changed only its own
     // login-time columns.
@@ -654,9 +656,36 @@ pub async fn oauth_callback(
     // from the index rebuilt above) gets the admin surface. Everyone else gets
     // the browser-only session kind, the same as an IAM non-admin's
     // browser-connect: stored S3 credentials, no admin API.
+    let published_ref = {
+        let iam = state.iam_state.load();
+        let Ok(view) = state.credential_view(&iam) else {
+            return callback_failed(
+                SignInFailure::CredentialStoreNotReady,
+                Some(&pending.provider_name),
+                &req_headers,
+            );
+        };
+        match (view, &binding) {
+            (crate::iam::IamState::Iam(index), Some(b)) => index
+                .user_by_binding(b)
+                .map(|p| crate::iam::user_ref::UserRef::of(&p)),
+            _ => None,
+        }
+    };
+    let Some(user_ref) = published_ref else {
+        tracing::warn!(
+            "OAuth sign-in of user {} refused: the user changed during the sign-in",
+            user.id
+        );
+        return callback_failed(
+            SignInFailure::IamChanged,
+            Some(&pending.provider_name),
+            &req_headers,
+        );
+    };
     let auth_method = AuthMethod::External {
         provider_name: pending.provider_name.clone(),
-        user_id: user.id,
+        user: user_ref,
     };
     let client_ip = rate_limiter::extract_client_ip_with_peer(
         &req_headers,
@@ -1625,6 +1654,8 @@ enum SignInFailure {
     CredentialStoreNotReady,
     /// The session store is full (`sessions_full`).
     SessionsFull,
+    /// An IAM change (a merge, split or restore) moved the user between the read and the session.
+    IamChanged,
 }
 
 impl SignInFailure {
@@ -1679,6 +1710,7 @@ impl SignInFailure {
             Self::ServerError => ("Sign-In Failed", "The proxy cannot sign you in now. Try again later. If it fails again, ask your administrator."),
             Self::CredentialStoreNotReady => ("Sign-In Not Ready", "The proxy is not ready to sign you in yet. Try again in a few seconds."),
             Self::SessionsFull => ("Sign-In Not Available", "The proxy has the largest number of open sessions that it keeps. Try again when other users sign out."),
+            Self::IamChanged => ("Sign-In Failed", "The users of the proxy changed while you signed in. Sign in again."),
         }
     }
 
@@ -2083,6 +2115,7 @@ mod tests {
             SignInFailure::ServerError,
             SignInFailure::CredentialStoreNotReady,
             SignInFailure::SessionsFull,
+            SignInFailure::IamChanged,
         ];
         for class in classes {
             let (title, sentence) = class.words();

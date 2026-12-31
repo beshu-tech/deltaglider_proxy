@@ -855,9 +855,9 @@ fn init_config_db_attempt(
             }
 
             // If DB has existing users, switch to IAM mode
-            if let Ok(users) = db.load_users() {
-                if !users.is_empty() {
-                    let groups = db.load_groups().unwrap_or_default();
+            if let Ok(snapshot) = db.load_iam_snapshot() {
+                if !snapshot.users.is_empty() {
+                    let (users, groups) = (&snapshot.users, &snapshot.groups);
                     info!(
                         "Loaded {} IAM users, {} groups from {}",
                         users.len(),
@@ -881,9 +881,8 @@ fn init_config_db_attempt(
                             db_file.display()
                         );
                     }
-                    let state = deltaglider_proxy::iam::IamIndex::build_iam_state(
-                        users,
-                        groups,
+                    let state = deltaglider_proxy::iam::IamIndex::build_bound_state(
+                        snapshot,
                         config.empty_iam_outcome(),
                     );
                     iam_state.store(Arc::new(state));

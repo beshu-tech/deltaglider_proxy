@@ -2368,10 +2368,9 @@ fn rebuild_iam_index(
         warn!("Config DB S3 sync ({context}): IAM index kept as it was: {why}");
         why
     };
-    let users = db.load_users().map_err(|e| read("IAM users", e))?;
-    let groups = db.load_groups().map_err(|e| read("IAM groups", e))?;
-    let count = users.len();
-    let group_count = groups.len();
+    let snapshot = db.load_iam_snapshot().map_err(|e| read("IAM users", e))?;
+    let count = snapshot.users.len();
+    let group_count = snapshot.groups.len();
     if let Ok(rules) = db.load_group_mapping_rules() {
         crate::iam::external_auth::mapping::warn_email_regex_rules_that_changed(&rules);
     }
@@ -2379,8 +2378,8 @@ fn rebuild_iam_index(
     // config: pair, `authentication: none`, or deny all).
     let current = iam_state.load();
     let when_empty = current.when_empty();
-    let emptied = users.is_empty() && current.has_iam_users();
-    let state = IamIndex::build_iam_state(users, groups, when_empty.clone());
+    let emptied = snapshot.users.is_empty() && current.has_iam_users();
+    let state = IamIndex::build_bound_state(snapshot, when_empty.clone());
     if emptied {
         // A peer emptied the DB: it cannot be refused (the peers converge),
         // so it is recorded where the operator looks.

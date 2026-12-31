@@ -16,7 +16,6 @@ use crate::api::admin::SessionActor;
 use crate::iam::{
     CurrentIam, EmptyIamOutcome, Group, IamDiff, IamIndex, IamUser, Permission, ReconcileStats,
 };
-use crate::session::AuthMethod;
 use rusqlite::Connection;
 use tracing::warn;
 
@@ -63,20 +62,6 @@ impl WriteActor {
             Self::Session(s) => s.judged_method().map(|_| s),
             Self::Unattended(_) => None,
         }
-    }
-}
-
-/// The user that `method` names in `users`.
-fn principal_id(method: &AuthMethod, users: &[IamUser]) -> Option<i64> {
-    match method {
-        AuthMethod::IamLoginAs { access_key_id } | AuthMethod::IamBrowserLift { access_key_id } => {
-            users
-                .iter()
-                .find(|u| &u.access_key_id == access_key_id)
-                .map(|u| u.id)
-        }
-        AuthMethod::External { user_id, .. } => Some(*user_id),
-        AuthMethod::Bootstrap | AuthMethod::OpenLift => None,
     }
 }
 
@@ -257,23 +242,16 @@ impl ConfigDb {
         let sp = Savepoint::begin(&self.conn)?;
         let value = f(&IamTx { db: self })?;
         if let Some(session) = actor.judged() {
-            let method = session.method();
-            let users = self.load_users()?;
-            let target = principal_id(method, &users);
+            let target = session.method().user_id();
             // An empty user set judges the same under every outcome: no IAM principal is an admin.
             let after =
-                IamIndex::build_iam_state(users, self.load_groups()?, EmptyIamOutcome::DenyAll);
+                IamIndex::build_bound_state(self.load_iam_snapshot()?, EmptyIamOutcome::DenyAll);
             if !session.is_admin_in(&after) {
                 drop(sp);
-                let users = self.load_users()?;
-                let name = target
-                    .and_then(|id| users.iter().find(|u| u.id == id))
-                    .or_else(|| {
-                        principal_id(method, &users)
-                            .and_then(|id| users.iter().find(|u| u.id == id))
-                    })
-                    .map(|u| u.name.clone())
-                    .unwrap_or_default();
+                let name = match target {
+                    Some(id) => self.get_user_by_id(id).map(|u| u.name).unwrap_or_default(),
+                    None => String::new(),
+                };
                 return Err(ConfigDbError::OwnAdminRight(name).into());
             }
         }
@@ -291,6 +269,7 @@ impl ConfigDb {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::AuthMethod;
 
     fn perm(effect: &str, actions: &[&str], conditions: Option<serde_json::Value>) -> Permission {
         Permission {
@@ -314,11 +293,26 @@ mod tests {
         ConfigDb::in_memory("test").unwrap()
     }
 
-    fn session(ak: &str) -> WriteActor {
+    /// `f` of the published row of user `id` on `db`, as a sign-in reads it.
+    fn with_published<R>(
+        db: &ConfigDb,
+        id: i64,
+        f: impl FnOnce(&crate::iam::user_ref::PublishedUser<'_>) -> R,
+    ) -> R {
+        let crate::iam::IamState::Iam(index) =
+            IamIndex::build_bound_state(db.load_iam_snapshot().unwrap(), EmptyIamOutcome::DenyAll)
+        else {
+            panic!("an IAM index");
+        };
+        let binding = db.read_binding(id).unwrap().expect("a binding");
+        f(&index.user_by_binding(&binding).expect("the published row"))
+    }
+
+    fn session(db: &ConfigDb, ak: &str) -> WriteActor {
+        let id = db.get_user_by_access_key(ak).unwrap().expect("a user").id;
+        let user = with_published(db, id, crate::iam::user_ref::KeyedRef::of);
         WriteActor::Session(SessionActor::for_tests(
-            AuthMethod::IamLoginAs {
-                access_key_id: ak.into(),
-            },
+            AuthMethod::IamLoginAs { user },
             Some("127.0.0.1".parse().unwrap()),
         ))
     }
@@ -443,7 +437,8 @@ mod tests {
             let db = db();
             let me = seed(&db, "me", "AKME0000000000000001", &admin());
             let before = format!("{:?}", db.load_users().unwrap());
-            let got = refused_name(db.iam_write(&session(&me.access_key_id), |tx| write(tx, &me)));
+            let got =
+                refused_name(db.iam_write(&session(&db, &me.access_key_id), |tx| write(tx, &me)));
             assert_eq!(got.is_some(), refused, "{name}");
             if refused {
                 assert_eq!(got.as_deref(), Some("me"), "{name}");
@@ -486,7 +481,7 @@ mod tests {
         db.test_iam()
             .add_user_to_group(&CheckedRow::for_tests(g.id), me.id)
             .unwrap();
-        let actor = session(&me.access_key_id);
+        let actor = session(&db, &me.access_key_id);
         let row = || CheckedRow::<Group>::for_tests(g.id);
         let r = db.iam_write(&actor, |tx| {
             tx.update_group_with_members(&row(), None, None, Some(&read()), None)
@@ -520,7 +515,7 @@ mod tests {
         let actor = WriteActor::Session(SessionActor::for_tests(
             AuthMethod::External {
                 provider_name: "idp".into(),
-                user_id: me.id,
+                user: with_published(&db, me.id, crate::iam::user_ref::UserRef::of),
             },
             None,
         ));
@@ -549,7 +544,7 @@ mod tests {
             )
             .map(|_| ())
         };
-        let stale = session(&me.access_key_id);
+        let stale = session(&db, &me.access_key_id);
         assert!(
             refused_name(db.iam_write(&stale, rotate)).is_some(),
             "the old key names nobody"

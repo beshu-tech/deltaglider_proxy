@@ -230,7 +230,7 @@ fn rebuild_iam_index_inner(
     skip_legacy_migration: bool,
     when_empty: iam::EmptyIamOutcome,
 ) -> Result<(), crate::config_db::ConfigDbError> {
-    let mut users = db.load_users().inspect_err(|e| {
+    let users = db.load_users().inspect_err(|e| {
         tracing::error!("Failed to load users from config DB: {}", e);
     })?;
     if users.is_empty() {
@@ -285,7 +285,6 @@ fn rebuild_iam_index_inner(
                             "Migrated legacy credentials to IAM user '{name}' ({})",
                             migrated.access_key_id
                         );
-                        users.push(migrated);
                     }
                     Err(e) => {
                         tracing::error!("Failed to migrate legacy credentials: {}", e);
@@ -295,16 +294,17 @@ fn rebuild_iam_index_inner(
         }
     }
 
-    let groups = db.load_groups().inspect_err(|e| {
-        tracing::error!("Failed to load groups from config DB: {}", e);
+    // ONE read after the migration write: the migrated row has its binding.
+    let snapshot = db.load_iam_snapshot().inspect_err(|e| {
+        tracing::error!("Failed to load IAM rows from config DB: {}", e);
     })?;
 
-    let count = users.len();
-    let group_count = groups.len();
+    let count = snapshot.users.len();
+    let group_count = snapshot.groups.len();
     if let Ok(rules) = db.load_group_mapping_rules() {
         iam::external_auth::mapping::warn_email_regex_rules_that_changed(&rules);
     }
-    let state = IamIndex::build_iam_state(users, groups, when_empty);
+    let state = IamIndex::build_bound_state(snapshot, when_empty);
     iam_state.store(Arc::new(state));
     // Bump AFTER the store so observers see the new state when they
     // see a new version — lets integration tests poll the `iam` counter
@@ -756,14 +756,12 @@ fn caller_user_id(
     session: Option<&super::auth::AdminSessionCheck>,
     users: &[IamUser],
 ) -> Option<i64> {
-    match session.and_then(|s| s.auth_method()) {
-        Some(AuthMethod::IamLoginAs { access_key_id }) => users
-            .iter()
-            .find(|u| u.access_key_id == access_key_id)
-            .map(|u| u.id),
-        Some(AuthMethod::External { user_id, .. }) => Some(user_id),
+    // The gate resolved the session's reference against the published index for this request.
+    let id = match session.and_then(|s| s.auth_method())? {
+        method @ (AuthMethod::IamLoginAs { .. } | AuthMethod::External { .. }) => method.user_id(),
         _ => None,
-    }
+    }?;
+    users.iter().any(|u| u.id == id).then_some(id)
 }
 
 /// THE refusal of an action on the user that the session signs in as (disable, delete).

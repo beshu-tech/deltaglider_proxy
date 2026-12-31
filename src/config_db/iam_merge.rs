@@ -1012,6 +1012,8 @@ pub(crate) struct MergeOutcome {
     on_disk: Snapshot,
     /// A rebase: `local` is the base, and `on_disk` the old file.
     rebased: bool,
+    /// The uids that the split moved away from: their bindings end before the write.
+    moved: Vec<String>,
 }
 
 impl MergeOutcome {
@@ -1136,6 +1138,7 @@ impl MergeOutcome {
             remote,
             on_disk,
             rebased: old.is_some(),
+            moved: Vec::new(),
         }
     }
 }
@@ -1211,7 +1214,8 @@ fn split_same_uid_users(
     local: &mut Snapshot,
     remote: &Snapshot,
     conflicts: &mut Vec<MergeConflict>,
-) -> Result<(), ConfigDbError> {
+) -> Result<Vec<String>, ConfigDbError> {
+    let mut moved = Vec::new();
     let empty = BTreeMap::new();
     let users = |s: &Snapshot| s.get("users").cloned().unwrap_or_default();
     let (l, r) = (users(local), users(remote));
@@ -1241,13 +1245,14 @@ fn split_same_uid_users(
             });
         }
         move_uid(local, Parent::Users, uid, &new);
+        moved.push(uid.clone());
         conflicts.push(MergeConflict {
             table: "users",
             target: format!("{name} (another node also has a user {name}; split)"),
             resolution: "renamed",
         });
     }
-    Ok(())
+    Ok(moved)
 }
 
 /// Pure: the name a row takes when another row keeps its name:
@@ -1408,7 +1413,7 @@ fn merge_with(
     let on_disk = old.unwrap_or(local).clone();
     let (mut local, remote) = (local.clone(), remote.clone());
     let mut conflicts = Vec::new();
-    split_same_uid_users(&base, has_base, &mut local, &remote, &mut conflicts)?;
+    let moved = split_same_uid_users(&base, has_base, &mut local, &remote, &mut conflicts)?;
     let labels = Labels::of(&[&local, &remote, &base, &on_disk]);
     let mut merged = Merged::new();
     for spec in SPECS {
@@ -1460,9 +1465,11 @@ fn merge_with(
             keep
         });
     }
-    Ok(MergeOutcome::settle(
+    let mut out = MergeOutcome::settle(
         &base, merged, conflicts, local, remote, on_disk, old, &labels,
-    ))
+    );
+    out.moved = moved;
+    Ok(out)
 }
 
 /// Pure: the id each merged row gets. Remote id when the remote has the row;
@@ -1719,9 +1726,16 @@ impl ConfigDb {
                 };
                 let plan = out.plan_ids();
                 if !unchanged(&out.merged, &plan, &local) {
+                    // Only a pair that is live now and not moved by the split keeps its token.
+                    ConfigDb::drop_orphan_bindings(&self.conn)?;
+                    ConfigDb::drop_bindings_of(&self.conn, &out.moved)?;
                     let ids = write_merged(&self.conn, &out.merged, &plan)?;
                     report.changed = true;
                     report.stale_user_ids = out.stale_user_ids(ids.get(&Parent::Users));
+                }
+                // The old file's references name people of an older state: none survives a rebase.
+                if out.rebased {
+                    ConfigDb::replace_every_token(&self.conn)?;
                 }
                 self.conn.execute(
                     "INSERT INTO main.session_revocations (identity, revoked_since)
@@ -2499,6 +2513,15 @@ mod tests {
                 "eng"
             )
         );
+    }
+
+    /// The node-local bindings ride an upload but no merge reads or writes them.
+    #[test]
+    fn specs_never_name_the_node_local_tables() {
+        for spec in SPECS {
+            assert_ne!(spec.table, "user_bindings");
+            assert_ne!(spec.children.map(|(c, _)| c), Some("user_bindings"));
+        }
     }
 
     #[test]

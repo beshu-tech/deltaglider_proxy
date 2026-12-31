@@ -84,7 +84,7 @@ impl TransferParams {
 
 /// Parse the job row's params JSON.
 pub fn parse_params(json: &str) -> Result<TransferParams, String> {
-    serde_json::from_str(json).map_err(|e| format!("invalid copy/move params: {e}"))
+    super::principal::parse_job_params(json, "copy/move")
 }
 
 /// The storage a virtual bucket name resolves to (backend + real bucket).

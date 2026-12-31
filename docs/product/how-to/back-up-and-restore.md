@@ -64,6 +64,8 @@ In the admin UI:
 3. When the choice includes users and groups, select what happens to the users, groups and OIDC providers that exist now:
    - **Replace (point in time)**: after the restore, the instance holds exactly the entries of the backup. Entries that the backup does not hold are deleted.
    - **Merge (keep existing)**: entries that the backup does not hold are kept, and entries that exist now are not overwritten. Only the missing entries are added.
+
+   Both choices end every IAM session on this node, yours too, and stop every delete, copy and move job on this node. Each session and job names its user by an identity that only this node keeps, and a restore gives every user a new one, because a restored user can be another person than the user who had the same row before. After the restore, sign in again and start the jobs again. A session that signed in with the bootstrap password stays signed in.
 4. When the choice includes the config, select whose listen address, TLS settings, blocking thread count and config sync bucket apply:
    - **Keep this node's listen address, TLS, thread count and config sync bucket**: these four settings of this node stay as they are. This is the default. A backup from another node holds the listen address of that node, and a node that restarts with a listen address that another process uses does not start.
    - **Take the listen address, TLS, thread count and config sync bucket of the backup**: this node uses these four settings of the backup after the next restart.

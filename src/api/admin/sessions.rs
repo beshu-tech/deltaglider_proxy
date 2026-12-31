@@ -197,7 +197,7 @@ mod tests {
         let victim = store.create_session(
             None,
             AuthMethod::IamLoginAs {
-                access_key_id: KEY.into(),
+                user: crate::iam::user_ref::KeyedRef::for_tests(KEY),
             },
             SessionKind::AdminGui,
         );
@@ -235,7 +235,7 @@ mod tests {
         let late = store.create_session(
             None,
             AuthMethod::IamLoginAs {
-                access_key_id: KEY.into(),
+                user: crate::iam::user_ref::KeyedRef::for_tests(KEY),
             },
             SessionKind::AdminGui,
         );

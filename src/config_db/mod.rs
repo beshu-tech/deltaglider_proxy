@@ -64,10 +64,10 @@ pub(crate) struct ChangeToken {
 }
 
 /// Schema version — bump when adding migrations.
-pub(crate) const SCHEMA_VERSION: i32 = 32;
+pub(crate) const SCHEMA_VERSION: i32 = 33;
 
 /// The oldest schema that opens: v29 (every 2.2.x and 2.3.x release) moves
-/// to v30 in [`step_v29_to_v30`], then to v31 and v32; an older one is `SchemaTooOld`.
+/// to v30 in [`step_v29_to_v30`], then to v31, v32 and v33; an older one is `SchemaTooOld`.
 pub(crate) const OLDEST_SCHEMA_VERSION: i32 = 29;
 
 /// The node-local job tables that schema v29 kept empty for 2.2.x peers.
@@ -89,8 +89,8 @@ pub(crate) const V29_JOB_TABLES: &[&str] = &[
     "replication_state",
 ];
 
-/// The whole v31 schema. A fresh DB runs it and then [`step_v31_to_v32`], so a
-/// fresh and a migrated DB are equal; `tests/fixtures/config_db_schema_v32.sql`
+/// The whole v31 schema. A fresh DB runs it and then the later steps, so a
+/// fresh and a migrated DB are equal; `tests/fixtures/config_db_schema_v33.sql`
 /// is their golden dump (whitespace aside).
 const SCHEMA_V31: &str = r#"
 CREATE TABLE auth_providers (
@@ -216,6 +216,7 @@ INSERT INTO sync_state (id, sync_generation) VALUES (1, 0);
 "#;
 
 pub(crate) mod auth_providers;
+pub mod bindings;
 mod declarative;
 mod groups;
 pub mod held;
@@ -552,6 +553,7 @@ impl ConfigDb {
                 let tx = conn.unchecked_transaction()?;
                 tx.execute_batch(SCHEMA_V31)?;
                 step_v31_to_v32(&tx)?;
+                step_v32_to_v33(&tx)?;
                 tx
             }
             MigrationPlan::FromV29 => {
@@ -559,17 +561,25 @@ impl ConfigDb {
                 step_v29_to_v30(&tx)?;
                 step_v30_to_v31(&tx)?;
                 step_v31_to_v32(&tx)?;
+                step_v32_to_v33(&tx)?;
                 tx
             }
             MigrationPlan::FromV30 => {
                 let tx = conn.unchecked_transaction()?;
                 step_v30_to_v31(&tx)?;
                 step_v31_to_v32(&tx)?;
+                step_v32_to_v33(&tx)?;
                 tx
             }
             MigrationPlan::FromV31 => {
                 let tx = conn.unchecked_transaction()?;
                 step_v31_to_v32(&tx)?;
+                step_v32_to_v33(&tx)?;
+                tx
+            }
+            MigrationPlan::FromV32 => {
+                let tx = conn.unchecked_transaction()?;
+                step_v32_to_v33(&tx)?;
                 tx
             }
         };
@@ -1080,8 +1090,10 @@ enum MigrationPlan {
     FromV29,
     /// A v30 DB: [`step_v30_to_v31`], then [`step_v31_to_v32`].
     FromV30,
-    /// A v31 DB: [`step_v31_to_v32`].
+    /// A v31 DB: [`step_v31_to_v32`], then [`step_v32_to_v33`].
     FromV31,
+    /// A v32 DB: [`step_v32_to_v33`].
+    FromV32,
     TooOld,
     TooNew,
 }
@@ -1096,6 +1108,7 @@ pub fn schema_is_openable(version: i32) -> bool {
             | MigrationPlan::FromV29
             | MigrationPlan::FromV30
             | MigrationPlan::FromV31
+            | MigrationPlan::FromV32
     )
 }
 
@@ -1106,6 +1119,7 @@ fn migration_plan(version: i32) -> MigrationPlan {
         OLDEST_SCHEMA_VERSION => MigrationPlan::FromV29,
         30 => MigrationPlan::FromV30,
         31 => MigrationPlan::FromV31,
+        32 => MigrationPlan::FromV32,
         v if v > SCHEMA_VERSION => MigrationPlan::TooNew,
         _ => MigrationPlan::TooOld,
     }
@@ -1195,6 +1209,37 @@ fn step_v31_to_v32(tx: &Connection) -> Result<(), ConfigDbError> {
         ))?;
     }
     tx.execute_batch("DELETE FROM main.iam_held_rows;")?;
+    Ok(())
+}
+
+/// The node-local binding of each user's (uid, id) to a random token, and its
+/// triggers: a stored user reference holds the token and resolves only while
+/// the pair keeps it. Every change of a pair makes a new token. DELETE keeps a
+/// binding, so a merge's DELETE + INSERT of the same pair keeps the token; the
+/// merge first drops bindings without a live row (`write_merged`). Never merged.
+pub(crate) const USER_BINDINGS_SQL: &str = "
+CREATE TABLE user_bindings (uid TEXT PRIMARY KEY NOT NULL, id INTEGER NOT NULL UNIQUE, token BLOB NOT NULL);
+CREATE TRIGGER trg_users_bind_insert AFTER INSERT ON users WHEN NEW.uid IS NOT NULL BEGIN
+  DELETE FROM user_bindings WHERE (uid = NEW.uid OR id = NEW.id) AND NOT (uid = NEW.uid AND id = NEW.id);
+  INSERT OR IGNORE INTO user_bindings (uid, id, token) VALUES (NEW.uid, NEW.id, randomblob(16));
+END;
+CREATE TRIGGER trg_users_bind_update AFTER UPDATE OF uid, id ON users BEGIN
+  DELETE FROM user_bindings WHERE OLD.uid IS NOT NULL AND uid = OLD.uid AND id = OLD.id
+    AND (NEW.uid IS NULL OR NEW.uid <> OLD.uid OR NEW.id <> OLD.id);
+  DELETE FROM user_bindings WHERE NEW.uid IS NOT NULL AND (uid = NEW.uid OR id = NEW.id)
+    AND NOT (uid = NEW.uid AND id = NEW.id);
+  INSERT OR IGNORE INTO user_bindings (uid, id, token) SELECT NEW.uid, NEW.id, randomblob(16) WHERE NEW.uid IS NOT NULL;
+END;
+";
+
+/// v32 -> v33: the node-local user bindings ([`USER_BINDINGS_SQL`]); every user
+/// with a uid gets a token.
+fn step_v32_to_v33(tx: &Connection) -> Result<(), ConfigDbError> {
+    tx.execute_batch(USER_BINDINGS_SQL)?;
+    tx.execute_batch(
+        "INSERT INTO main.user_bindings (uid, id, token) \
+         SELECT uid, id, randomblob(16) FROM main.users WHERE uid IS NOT NULL;",
+    )?;
     Ok(())
 }
 
@@ -1759,11 +1804,11 @@ mod tests {
         s
     }
 
-    /// A fresh DB has exactly the schema of the golden v32 dump.
+    /// A fresh DB has exactly the schema of the golden v33 dump.
     #[test]
-    fn fresh_db_equals_the_golden_v32_schema() {
+    fn fresh_db_equals_the_golden_v33_schema() {
         let db = ConfigDb::in_memory("pw").unwrap();
-        let golden = include_str!("../../tests/fixtures/config_db_schema_v32.sql");
+        let golden = include_str!("../../tests/fixtures/config_db_schema_v33.sql");
         assert_eq!(schema_dump(&db.conn), golden);
     }
 
@@ -1813,6 +1858,7 @@ mod tests {
         assert!(!schema_is_openable(28));
         assert!(schema_is_openable(OLDEST_SCHEMA_VERSION));
         assert!(schema_is_openable(SCHEMA_VERSION));
+        assert!((OLDEST_SCHEMA_VERSION..SCHEMA_VERSION).all(schema_is_openable));
         assert!(!schema_is_openable(SCHEMA_VERSION + 1));
     }
 
@@ -1825,13 +1871,14 @@ mod tests {
         assert_eq!(migration_plan(30), MigrationPlan::FromV30);
         assert_eq!(migration_plan(SCHEMA_VERSION), MigrationPlan::UpToDate);
         assert_eq!(migration_plan(SCHEMA_VERSION + 1), MigrationPlan::TooNew);
-        assert_eq!(SCHEMA_VERSION, 32);
+        assert_eq!(migration_plan(32), MigrationPlan::FromV32);
+        assert_eq!(SCHEMA_VERSION, 33);
     }
 
-    /// The v29 fixture is the schema that 2.2.x and 2.3.x create; v31 lacks
-    /// exactly its job tables and adds `iam_held_rows`.
+    /// The v29 fixture is the schema that 2.2.x and 2.3.x create; the current
+    /// schema lacks exactly its job tables and adds `iam_held_rows` and `user_bindings`.
     #[test]
-    fn v31_is_v29_without_the_job_tables_plus_the_held_rows() {
+    fn the_schema_is_v29_without_the_job_tables_plus_two_tables() {
         let dir = tempfile::tempdir().unwrap();
         let old = ConfigDb::create_v29_for_test(&dir.path().join("c.db"), "pw");
         let new = ConfigDb::in_memory("pw").unwrap();
@@ -1847,19 +1894,20 @@ mod tests {
             .filter(|t| !V29_JOB_TABLES.contains(&t.as_str()))
             .collect();
         expected.push("iam_held_rows".into());
+        expected.push("user_bindings".into());
         expected.sort();
         assert_eq!(tables(&new.conn), expected);
         assert_eq!(
-            tables(&old.conn).len() + 1,
+            tables(&old.conn).len() + 2,
             expected.len() + V29_JOB_TABLES.len()
         );
     }
 
     /// A real v29 file (IAM rows written by the write path, a leftover job
-    /// row) opens at v32: the IAM rows stay with name-bound uids, the job
-    /// tables are gone, and the schema equals a fresh v32 DB.
+    /// row) opens at the current version: the IAM rows stay with name-bound
+    /// uids, the job tables are gone, and the schema equals a fresh DB.
     #[test]
-    fn a_v29_file_upgrades_to_v32() {
+    fn a_v29_file_upgrades_to_the_current_schema() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("deltaglider_config.db");
         {
@@ -1888,7 +1936,7 @@ mod tests {
             .conn
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 32);
+        assert_eq!(v, SCHEMA_VERSION);
         let fresh = ConfigDb::in_memory("pw").unwrap();
         assert_eq!(schema_dump(&db.conn), schema_dump(&fresh.conn));
         let users = db.load_users().unwrap();

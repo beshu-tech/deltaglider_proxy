@@ -8,6 +8,7 @@ CREATE TABLE iam_held_rows (hold_key TEXT PRIMARY KEY,source_table TEXT NOT NULL
 CREATE TABLE permissions (id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,actions TEXT NOT NULL,resources TEXT NOT NULL,effect TEXT NOT NULL DEFAULT 'Allow',conditions_json TEXT);
 CREATE TABLE session_revocations (identity TEXT PRIMARY KEY,revoked_since INTEGER NOT NULL);
 CREATE TABLE sync_state (id INTEGER PRIMARY KEY CHECK (id = 1),sync_generation INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE user_bindings (uid TEXT PRIMARY KEY NOT NULL,id INTEGER NOT NULL UNIQUE,token BLOB NOT NULL);
 CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,access_key_id TEXT NOT NULL UNIQUE,secret_access_key TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL DEFAULT (datetime('now')),auth_source TEXT NOT NULL DEFAULT 'local',sync_mtime INTEGER NOT NULL DEFAULT 0,uid TEXT CHECK (uid IS NULL OR (length(uid) = 32 AND uid NOT GLOB '*[^0-9a-f]*') OR (length(uid) = 34 AND substr(uid,1,2) = 'n-' AND substr(uid,3) NOT GLOB '*[^0-9a-f]*')));
 CREATE UNIQUE INDEX idx_auth_providers_uid ON auth_providers(uid);
 CREATE INDEX idx_ext_identity_lookup ON external_identities(provider_id,external_sub);
@@ -36,6 +37,8 @@ CREATE TRIGGER trg_groups_uid AFTER INSERT ON groups WHEN NEW.uid IS NULL BEGIN 
 CREATE TRIGGER trg_permissions_delete_mtime AFTER DELETE ON permissions BEGIN UPDATE users SET sync_mtime = CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER) WHERE id = OLD.user_id; END;
 CREATE TRIGGER trg_permissions_insert_mtime AFTER INSERT ON permissions BEGIN UPDATE users SET sync_mtime = CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER) WHERE id = NEW.user_id; END;
 CREATE TRIGGER trg_permissions_update_mtime AFTER UPDATE ON permissions BEGIN UPDATE users SET sync_mtime = CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER) WHERE id = NEW.user_id; END;
+CREATE TRIGGER trg_users_bind_insert AFTER INSERT ON users WHEN NEW.uid IS NOT NULL BEGIN DELETE FROM user_bindings WHERE (uid = NEW.uid OR id = NEW.id) AND NOT (uid = NEW.uid AND id = NEW.id); INSERT OR IGNORE INTO user_bindings (uid,id,token) VALUES (NEW.uid,NEW.id,randomblob(16)); END;
+CREATE TRIGGER trg_users_bind_update AFTER UPDATE OF uid,id ON users BEGIN DELETE FROM user_bindings WHERE OLD.uid IS NOT NULL AND uid = OLD.uid AND id = OLD.id AND (NEW.uid IS NULL OR NEW.uid <> OLD.uid OR NEW.id <> OLD.id); DELETE FROM user_bindings WHERE NEW.uid IS NOT NULL AND (uid = NEW.uid OR id = NEW.id) AND NOT (uid = NEW.uid AND id = NEW.id); INSERT OR IGNORE INTO user_bindings (uid,id,token) SELECT NEW.uid,NEW.id,randomblob(16) WHERE NEW.uid IS NOT NULL; END;
 CREATE TRIGGER trg_users_mtime_ins AFTER INSERT ON users WHEN NEW.sync_mtime = 0 BEGIN UPDATE users SET sync_mtime = CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER) WHERE id = NEW.id; END;
 CREATE TRIGGER trg_users_mtime_upd AFTER UPDATE ON users WHEN NEW.sync_mtime = OLD.sync_mtime BEGIN UPDATE users SET sync_mtime = CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER) WHERE id = NEW.id; END;
 CREATE TRIGGER trg_users_uid AFTER INSERT ON users WHEN NEW.uid IS NULL BEGIN UPDATE users SET uid = lower(hex(randomblob(16))) WHERE id = NEW.id; END;

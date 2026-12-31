@@ -551,7 +551,7 @@ mod tests {
     fn only_a_bootstrap_session_is_an_authority() {
         assert!(BootstrapAuthority::from_session_method(Some(&AuthMethod::Bootstrap)).is_some());
         let login_as = AuthMethod::IamLoginAs {
-            access_key_id: "AKADMIN".into(),
+            user: crate::iam::user_ref::KeyedRef::for_tests("AKADMIN"),
         };
         for other in [Some(&login_as), Some(&AuthMethod::OpenLift), None] {
             assert!(BootstrapAuthority::from_session_method(other).is_none());

@@ -91,7 +91,7 @@ test('a wrong recovery key returns the server sentence, without a status prefix'
 
 test('the restore summary names renamed users and contained rules', () => {
   const base = { users_created: 2, users_skipped: 0, groups_created: 1, groups_skipped: 0, memberships_created: 1, restored: { config: true, secrets: true, users: true } };
-  expect(restoreSummaryLines(base, 'preserve-bootstrap')).toHaveLength(3);
+  expect(restoreSummaryLines(base, 'preserve-bootstrap')).toHaveLength(4);
   const lines = restoreSummaryLines({
     ...base,
     users_renamed: ['dana -> dana-2'],
@@ -155,4 +155,5 @@ test('an IAM restore names the deleted entries only when there are some', () => 
   expect(loud).toContain('3 users and 1 group that the backup does not hold were deleted.');
   expect(loud).toContain('The config, backends, bucket policies and secrets of the backup are restored.');
   expect(restoreSummaryLines(base, 'iam-only').join('\n')).not.toContain('of the backup are restored');
+  expect(quiet).toContain('Every IAM session on this node ended');
 });

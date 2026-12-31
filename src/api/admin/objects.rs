@@ -141,13 +141,14 @@ pub(crate) const MAX_FAILURE_ENTRIES: usize = 100;
 /// found by id: the user was deleted or disabled, or a backup restore or an
 /// IAM sync merge gave the user another id (the job cannot tell which).
 pub(crate) const USER_OF_JOB_GONE: &str = "AccessDenied: the user who started this job is \
-    disabled or gone (a backup restore or an IAM sync can also give a user a new id; start \
-    the job again as that user)";
+    disabled, gone or changed (an IAM sync or a backup restore can change it); start the job \
+    again as that user";
 
 /// The reason a delete job stops when the admin who started it is no longer
 /// an enabled admin (disabled, deleted, or removed from the admin group).
 pub(crate) const ADMIN_OF_JOB_GONE: &str = "AccessDenied: the admin who started this job is \
-    no longer an enabled admin (start the job again as an admin)";
+    no longer an enabled admin, or changed (an IAM sync, a backup restore or a key change can \
+    change it); start the job again as an admin";
 
 /// Who a bulk request acts as.
 pub(crate) enum BulkActor {
@@ -302,13 +303,17 @@ impl BulkActor {
         use crate::maintenance::principal::Principal;
         match principal {
             Principal::Admin { who, client_ip } => {
+                use crate::maintenance::principal::AdminWho;
                 // THE admin rule of a session, judged on every page: a
-                // disabled or demoted admin stops the job.
-                if crate::api::admin::auth::session_principal_is_admin(
-                    &who.session_method(),
-                    iam,
-                    *client_ip,
-                ) {
+                // disabled, demoted, moved or re-keyed admin stops the job.
+                let admin = match (who, iam) {
+                    (AdminWho::Bootstrap, _) => true,
+                    (AdminWho::Session { session }, crate::iam::IamState::Iam(index)) => {
+                        crate::api::admin::auth::user_is_admin(session.resolve(index), *client_ip)
+                    }
+                    (AdminWho::Session { .. }, _) => false,
+                };
+                if admin {
                     Ok(Self::Unrestricted)
                 } else {
                     Err(ADMIN_OF_JOB_GONE.to_string())
@@ -318,31 +323,18 @@ impl BulkActor {
                 crate::iam::IamState::Disabled => Ok(Self::Unrestricted),
                 _ => Err("AccessDenied: open access is off".to_string()),
             },
-            Principal::User {
-                access_key_id,
-                client_ip,
-                user_id,
-            } => {
-                // By the user's id when the job has one: the keys may have
-                // rotated since it started (A2, #171). An id with no user
-                // is a user that is gone, never the access key id (another
-                // user may hold that key now). A backup restore and an IAM
-                // sync merge can give a user a new id: the job stops, and
-                // its message says why.
-                let access_key_id = match (user_id, iam) {
-                    (Some(id), crate::iam::IamState::Iam(index)) => index
-                        .get_by_id(*id)
+            Principal::User { user, client_ip } => {
+                // By reference: the keys may rotate (A2, #171), but a moved,
+                // restored or gone user stops the job, and its message says why.
+                let access_key_id = match iam {
+                    crate::iam::IamState::Iam(index) => index
+                        .resolve_user(user)
                         .map(|u| u.access_key_id.as_str())
                         .ok_or(USER_OF_JOB_GONE)?,
-                    _ => access_key_id.as_str(),
+                    _ => return Err(USER_OF_JOB_GONE.to_string()),
                 };
-                Self::for_user(iam, access_key_id, *client_ip, chain).map_err(|why| {
-                    if user_id.is_some() {
-                        USER_OF_JOB_GONE.to_string()
-                    } else {
-                        why
-                    }
-                })
+                Self::for_user(iam, access_key_id, *client_ip, chain)
+                    .map_err(|_| USER_OF_JOB_GONE.to_string())
             }
         }
     }
@@ -1037,7 +1029,11 @@ fn owned_bulk_job(
         .run(id)?
         .filter(|j| BULK_KINDS.contains(&j.kind.as_str()))
         .filter(|j| {
-            crate::maintenance::principal::may_cancel(&session.principal(), j.params.as_deref())
+            crate::maintenance::principal::may_cancel(
+                &session.principal(),
+                session.session_key(),
+                j.params.as_deref(),
+            )
         })
         .ok_or_else(|| AdminError::gone(crate::admin_entity::AdminEntity::Job))
 }
@@ -2099,7 +2095,7 @@ mod tests {
     #[test]
     fn a_delete_job_acts_as_its_user_by_id() {
         use super::{BulkActor, USER_OF_JOB_GONE};
-        use crate::iam::{EmptyIamOutcome, IamIndex, IamUser, Permission, S3Action};
+        use crate::iam::{IamIndex, IamUser, Permission, S3Action};
         use crate::maintenance::principal::Principal;
         let user = |ak: &str, id: i64, enabled: bool, resource: &str| IamUser {
             id,
@@ -2119,11 +2115,11 @@ mod tests {
             auth_source: "local".into(),
             iam_policies: vec![],
         };
-        let iam = |u: IamUser| IamIndex::build_iam_state(vec![u], vec![], EmptyIamOutcome::DenyAll);
-        let job = |user_id: Option<i64>| Principal::User {
-            access_key_id: "AKOLD".into(),
+        let iam =
+            |u: IamUser| crate::iam::IamState::Iam(IamIndex::from_users(vec![u]).bound_for_tests());
+        let job = Principal::User {
+            user: crate::iam::user_ref::UserRef::bound_for_tests(7),
             client_ip: None,
-            user_id,
         };
         let allowed = |actor: &BulkActor, bucket: &str| {
             actor.check(S3Action::Delete, bucket, "a/1.txt").is_ok()
@@ -2131,7 +2127,7 @@ mod tests {
         // Rotated: user 7 holds AKNEW now, and the job acts as user 7.
         let actor = BulkActor::for_principal(
             &iam(user("AKNEW", 7, true, "releases/*")),
-            &job(Some(7)),
+            &job,
             &no_rules(),
         )
         .expect("the owner after a rotation");
@@ -2140,7 +2136,7 @@ mod tests {
         // Permissions reduced since the job started: the job follows them.
         let actor = BulkActor::for_principal(
             &iam(user("AKNEW", 7, true, "downloads/*")),
-            &job(Some(7)),
+            &job,
             &no_rules(),
         )
         .expect("the owner with other permissions");
@@ -2149,7 +2145,7 @@ mod tests {
         // theirs, and it says why it stops.
         let why = BulkActor::for_principal(
             &iam(user("AKOLD", 8, true, "releases/*")),
-            &job(Some(7)),
+            &job,
             &no_rules(),
         )
         .err()
@@ -2162,25 +2158,24 @@ mod tests {
         // Disabled: the same message.
         let why = BulkActor::for_principal(
             &iam(user("AKNEW", 7, false, "releases/*")),
-            &job(Some(7)),
+            &job,
             &no_rules(),
         )
         .err()
         .expect("a disabled owner");
         assert_eq!(why, USER_OF_JOB_GONE);
-        // A job row of an older release has no id: judged by the access key.
-        assert!(BulkActor::for_principal(
-            &iam(user("AKOLD", 8, true, "releases/*")),
-            &job(None),
-            &no_rules()
-        )
-        .is_ok());
-        assert!(BulkActor::for_principal(
-            &iam(user("AKNEW", 7, true, "releases/*")),
-            &job(None),
-            &no_rules()
-        )
-        .is_err());
+        // Another binding token at the same id: another person, so the job stops.
+        let moved = crate::iam::IamState::Iam(
+            IamIndex::from_users(vec![user("AKNEW", 7, true, "releases/*")]).with_test_bindings(
+                crate::config_db::bindings::UserBindings::for_tests([(
+                    7,
+                    format!("{:032x}", 7),
+                    crate::config_db::bindings::BindingToken::for_tests(2),
+                )]),
+            ),
+        );
+        let why = BulkActor::for_principal(&moved, &job, &no_rules()).err();
+        assert_eq!(why.as_deref(), Some(USER_OF_JOB_GONE));
     }
 
     /// A delete job of an admin is judged by the live admin rule on every
@@ -2189,8 +2184,8 @@ mod tests {
     #[test]
     fn an_admin_delete_job_follows_the_live_admin_rule() {
         use super::{BulkActor, ADMIN_OF_JOB_GONE};
-        use crate::iam::{EmptyIamOutcome, IamIndex, IamUser, Permission};
-        use crate::maintenance::principal::{AdminWho, Principal};
+        use crate::iam::{IamIndex, IamUser, Permission};
+        use crate::maintenance::principal::{AdminWho, Principal, SessionRef};
         let user = |ak: &str, id: i64, enabled: bool, resource: &str| IamUser {
             id,
             name: format!("user-{id}"),
@@ -2209,15 +2204,22 @@ mod tests {
             auth_source: "local".into(),
             iam_policies: vec![],
         };
-        let iam = |u: IamUser| IamIndex::build_iam_state(vec![u], vec![], EmptyIamOutcome::DenyAll);
+        let iam =
+            |u: IamUser| crate::iam::IamState::Iam(IamIndex::from_users(vec![u]).bound_for_tests());
         let by_key = |ak: &str| Principal::Admin {
-            who: AdminWho::IamKey {
-                access_key_id: ak.into(),
+            who: AdminWho::Session {
+                session: SessionRef::Keyed {
+                    user: crate::iam::user_ref::KeyedRef::bound_for_tests(1, ak),
+                },
             },
             client_ip: None,
         };
         let by_id = |id: i64| Principal::Admin {
-            who: AdminWho::User { user_id: id },
+            who: AdminWho::Session {
+                session: SessionRef::User {
+                    user: crate::iam::user_ref::UserRef::bound_for_tests(id),
+                },
+            },
             client_ip: None,
         };
         let ok = |i: &crate::iam::IamState, p: &Principal| {
@@ -2243,6 +2245,9 @@ mod tests {
         // Deleted: nobody holds the key or the id.
         let other = iam(user("AKOTHER", 2, true, "*"));
         assert!(!ok(&other, &by_key("AKADM")) && !ok(&other, &by_id(1)));
+        // A key rotation stops a login-as job; the session of an OAuth admin goes on.
+        let rotated = iam(user("AKNEW", 1, true, "*"));
+        assert!(!ok(&rotated, &by_key("AKADM")) && ok(&rotated, &by_id(1)));
         // IAM off: only the bootstrap admin is still an admin.
         let off_iam = crate::iam::IamState::Disabled;
         assert!(!ok(&off_iam, &by_key("AKADM")));

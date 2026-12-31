@@ -317,6 +317,8 @@ impl ConfigDb {
                 }
             }
         }
+        // Every reference made before the restore stops; skipped users keep a binding and sign in again.
+        ConfigDb::replace_every_token(&self.conn)?;
         tx.commit()?;
         Ok(result)
     }

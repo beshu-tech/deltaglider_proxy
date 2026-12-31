@@ -465,7 +465,7 @@ mod tests {
             ),
             (
                 "src/api/admin/auth.rs",
-                "resolve_effective_iam_user",
+                "resolve_session_user",
                 "credential_view",
             ),
             (

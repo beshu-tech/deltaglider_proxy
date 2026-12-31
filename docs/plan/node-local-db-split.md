@@ -37,7 +37,13 @@ creates a table in this file (`grep "CREATE TABLE" src`: the other hits are
 | `sync_state` | `sync_generation` (v29): `read_generation`, `next_sync_generation`, rollback check. |
 | `sqlite_sequence` | SQLite internal (AUTOINCREMENT). |
 
-The merge reads ONLY these: `read_snapshot` walks `SPECS`, and the only other
+### Node-local, in the config DB file: never merged
+
+| Table | Evidence |
+|---|---|
+| `user_bindings` (v33) | `config_db/bindings.rs`; written only by the `users` triggers, `write_merged`'s orphan and split drops, a rebase and a restore. It rides every upload but no merge, backup or restore reads it: each node keeps its own tokens. |
+
+The merge reads ONLY the synced tables: `read_snapshot` walks `SPECS`, and the only other
 statements on `remote.*` are the `session_revocations` upsert and the
 `sync_state` generation read. `restore.rs` (backup import) writes only IAM
 tables. `iam_row_count` counts only IAM tables.

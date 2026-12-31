@@ -838,7 +838,7 @@ pub async fn bucket_status(
         // The bucket's browser jobs (delete, copy, move) that the viewer
         // may see: they hold no bucket, so several run next to each other
         // and next to `active`.
-        "bulk": bulk_job_views(bulk, &viewer.principal(), owner.as_deref()),
+        "bulk": bulk_job_views(bulk, &viewer.principal(), viewer.session_key(), owner.as_deref()),
     })))
 }
 
@@ -849,10 +849,13 @@ pub async fn bucket_status(
 fn bulk_job_views(
     jobs: Vec<JobRun>,
     viewer: &crate::maintenance::principal::Principal,
+    viewer_key: Option<&str>,
     owner: Option<&str>,
 ) -> Vec<MaintenanceJobView> {
     jobs.into_iter()
-        .filter(|j| crate::maintenance::principal::may_cancel(viewer, j.params.as_deref()))
+        .filter(|j| {
+            crate::maintenance::principal::may_cancel(viewer, viewer_key, j.params.as_deref())
+        })
         .map(|j| {
             let stored = stored_start(&j);
             let own = owner.is_some() && stored.owner_session.as_deref() == owner;
@@ -888,10 +891,15 @@ mod delete_view_tests {
     use crate::maintenance::principal::Principal;
 
     fn user(ak: &str) -> Principal {
+        // One distinct reference per name.
+        let id = ak.bytes().map(i64::from).sum();
         Principal::User {
-            access_key_id: ak.into(),
+            user: crate::iam::user_ref::UserRef::for_tests(
+                "0123456789abcdef0123456789abcdef",
+                id,
+                crate::config_db::bindings::BindingToken::for_tests(1),
+            ),
             client_ip: None,
-            user_id: None,
         }
     }
 
@@ -945,7 +953,7 @@ mod delete_view_tests {
             ]
         };
         let seen = |viewer: Principal| {
-            bulk_job_views(jobs(), &viewer, None)
+            bulk_job_views(jobs(), &viewer, None, None)
                 .iter()
                 .map(|v| v.id)
                 .collect::<Vec<_>>()
@@ -956,9 +964,10 @@ mod delete_view_tests {
         // A user named `admin`: the label of job 1 says `admin`, the
         // principal says otherwise.
         assert!(seen(user("AKNAMEDADMIN")).is_empty());
-        let json =
-            serde_json::to_value(&bulk_job_views(jobs(), &Principal::bootstrap_admin(), None)[0])
-                .unwrap();
+        let json = serde_json::to_value(
+            &bulk_job_views(jobs(), &Principal::bootstrap_admin(), None, None)[0],
+        )
+        .unwrap();
         assert_eq!(json["may_cancel"], true);
     }
 
@@ -975,7 +984,7 @@ mod delete_view_tests {
             ]
         };
         let own = |viewer: Principal, session: Option<&str>| {
-            bulk_job_views(jobs(), &viewer, session)
+            bulk_job_views(jobs(), &viewer, None, session)
                 .iter()
                 .map(|v| (v.id, v.own))
                 .collect::<Vec<_>>()
