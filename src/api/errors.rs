@@ -66,6 +66,17 @@ pub(crate) fn xml_error_response(status: StatusCode, code: &str, message: &str) 
     response
 }
 
+/// The response header that carries the text of an admission `reject` (percent-encoded):
+/// a HEAD answer has no body, so a client reads the operator's words here.
+pub(crate) const REJECT_MESSAGE_HEADER: &str = "x-deltaglider-reject-message";
+
+/// Put `message` in [`REJECT_MESSAGE_HEADER`] (percent-encoded: a header value is ASCII).
+pub(crate) fn set_reject_message(headers: &mut axum::http::HeaderMap, message: &str) {
+    if let Ok(value) = axum::http::HeaderValue::from_str(&urlencoding::encode(message)) {
+        headers.insert(REJECT_MESSAGE_HEADER, value);
+    }
+}
+
 /// The `Retry-After` of a 503, in seconds. A caller that knows the real wait
 /// (the auth lockout) replaces it.
 pub(crate) const RETRY_AFTER_SECS: u64 = 5;
@@ -434,6 +445,9 @@ impl IntoResponse for S3Error {
             response
                 .headers_mut()
                 .insert(axum::http::header::RETRY_AFTER, secs.into());
+        }
+        if let S3Error::Refused { message, .. } = &self {
+            set_reject_message(response.headers_mut(), message);
         }
         response
     }
@@ -935,6 +949,25 @@ mod tests {
         );
         assert_eq!(reject_error_code(StatusCode::FORBIDDEN), "AccessDenied");
         assert_eq!(reject_error_code(StatusCode::IM_A_TEAPOT), "Rejected");
+    }
+
+    /// R60-4: a HEAD answer has no body, so the operator's text also rides in a header.
+    #[test]
+    fn a_refusal_carries_its_text_in_a_header() {
+        let mut headers = axum::http::HeaderMap::new();
+        set_reject_message(&mut headers, "Planned maintenance … back at 10:00");
+        let value = headers[REJECT_MESSAGE_HEADER].to_str().unwrap();
+        assert!(value.is_ascii(), "{value}");
+        assert_eq!(
+            urlencoding::decode(value).unwrap(),
+            "Planned maintenance … back at 10:00"
+        );
+        let refused = S3Error::Refused {
+            status: 503,
+            message: "Back soon".into(),
+        }
+        .into_response();
+        assert_eq!(refused.headers()[REJECT_MESSAGE_HEADER], "Back%20soon");
     }
 
     /// Source guard: a `tracing` target outside `deltaglider_proxy` is

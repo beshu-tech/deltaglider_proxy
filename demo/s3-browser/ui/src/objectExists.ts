@@ -69,7 +69,8 @@ export type ObjectHead = Awaited<ReturnType<typeof headObject>>;
 export async function headOpened(object: Pick<S3Object, 'key' | 'lastModified'>, bucket: string, canList: boolean, signal?: AbortSignal): Promise<ObjectHead | null> {
   if (!object.lastModified && !(await objectExists(object.key, bucket, canList))) return null;
   try {
-    return await headObject(object.key, bucket, signal);
+    // A person waits for the pane: one attempt, so a refusal shows at once (the SDK retries a 503 for about 12 s).
+    return await headObject(object.key, bucket, signal, true);
   } catch (e) {
     if (isNotFoundError(e)) return null;
     throw e;

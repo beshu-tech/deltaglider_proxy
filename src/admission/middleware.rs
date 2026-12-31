@@ -149,6 +149,7 @@ pub async fn admission_middleware(mut request: Request<Body>, next: Next) -> Res
                 &message,
             );
             crate::api::errors::ensure_retry_after(code, response.headers_mut());
+            crate::api::errors::set_reject_message(response.headers_mut(), &message);
             return response;
         }
     }

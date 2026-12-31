@@ -24,6 +24,9 @@ export function parseErrorBody(data: unknown): { code?: string; message?: string
 /** The proxy's machine reason for a refusal, on the S3 wire. */
 const REASON_HEADER = 'x-deltaglider-reason';
 
+/** The operator's text of an admission `reject`, percent-encoded: a HEAD answer has no body to hold it. */
+const REJECT_MESSAGE_HEADER = 'x-deltaglider-reject-message';
+
 function statusHint(status: number): string {
   switch (status) {
     case 400:
@@ -224,7 +227,7 @@ export function normalizeS3Error(err: unknown, context: string): ApiError {
     describeS3Error(err, context).message,
     prior?.status ?? e?.$metadata?.httpStatusCode ?? 0,
     prior?.code ?? (e?.Code || e?.code || e?.name),
-    prior?.detail ?? e?.message,
+    prior?.detail ?? refusalMessage(e) ?? e?.message,
     prior?.reason ?? e?.$response?.headers?.[REASON_HEADER],
     prior?.entity,
   );
@@ -247,6 +250,19 @@ function s3XmlErrorMessage(e: S3LikeError | undefined): string | null {
   if (message === 'UnknownError' || message === code) return null;
   if (/DOMParser|XML parsing error|char 0|deserialization/i.test(message)) return null;
   return message;
+}
+
+/** The text of a refusal: the XML `<Message>`, else the header of an answer that has no body. */
+function refusalMessage(e: S3LikeError | undefined): string | null {
+  const header = e?.$response?.headers?.[REJECT_MESSAGE_HEADER];
+  if (header) {
+    try {
+      return decodeURIComponent(header);
+    } catch {
+      return header;
+    }
+  }
+  return s3XmlErrorMessage(e);
 }
 
 function describeS3Error(err: unknown, context: string): Error {
@@ -272,7 +288,7 @@ function describeS3Error(err: unknown, context: string): Error {
   // `reject`) are S3 XML errors with a crafted <Message>. Surface it
   // VERBATIM: the gateway hint would send the operator to reverse-proxy
   // limits. The hint stays for bodies that are not ours (see below).
-  const serverMessage = s3XmlErrorMessage(e);
+  const serverMessage = refusalMessage(e);
   if (status !== undefined && status >= 500 && serverMessage) {
     const reqPart = requestIdSuffix(requestId);
     return new Error(`${context} failed (${status}) [${code}]: ${serverMessage}${reqPart}`);

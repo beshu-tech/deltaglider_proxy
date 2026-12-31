@@ -571,11 +571,12 @@ function formatHeadObjectResponse(resp: HeadObjectCommandOutput): HeadObjectShap
 
 /** Fetch HEAD metadata for a single object (called lazily by InspectorPanel). */
 /** `signal` aborts the request (the browser's table drops a folder's HEADs when the user leaves it). */
-export async function headObject(key: string, bucket: string, signal?: AbortSignal): Promise<HeadObjectShape> {
+export async function headObject(key: string, bucket: string, signal?: AbortSignal, once = false): Promise<HeadObjectShape> {
   const headResp = await sendCommand<HeadObjectCommandOutput>(
     new HeadObjectCommand({ Bucket: bucket, Key: key }),
     `Read object metadata for ${key}`,
     signal,
+    once,
   );
   return formatHeadObjectResponse(headResp);
 }

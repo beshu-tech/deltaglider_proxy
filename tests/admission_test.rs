@@ -568,6 +568,17 @@ admission:
         body.contains("<Message>maintenance window</Message>"),
         "{body}"
     );
+    // A HEAD answer has no body: the text rides in a header.
+    let head = reqwest::Client::new()
+        .head(format!("{}/any-bucket/any-key", server.endpoint()))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(head.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        head.headers()["x-deltaglider-reject-message"],
+        "maintenance%20window"
+    );
 }
 
 #[tokio::test]
