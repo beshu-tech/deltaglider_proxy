@@ -41,6 +41,8 @@ pub struct AuthorizationRequest {
 pub struct PendingAuth {
     /// Name of the provider this flow is for.
     pub provider_name: String,
+    /// Uid of that provider row when the flow started.
+    pub provider_uid: Option<String>,
     /// OIDC nonce (validated in the ID token).
     pub nonce: Option<String>,
     /// PKCE code verifier (used in the token exchange).

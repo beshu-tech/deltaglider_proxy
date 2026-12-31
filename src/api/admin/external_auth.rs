@@ -203,16 +203,20 @@ pub async fn oauth_authorize(
         Some(config_db) => {
             let db = config_db.lock().await;
             let loaded = ext_auth.get_provider(&provider_name);
-            gate_sign_in(&state, &db, &provider_name, loaded.as_deref()).map(drop)
+            gate_sign_in(&state, &db, &provider_name, loaded.as_deref())
+                .map(|_| db.provider_uid(&provider_name).ok().flatten())
         }
         None => Err((SignInFailure::NotSetUp, None)),
     };
-    if let Err((failure, discovery)) = gated {
-        if let Some(discovery) = discovery {
-            discovery.run().await;
+    let provider_uid = match gated {
+        Ok(uid) => uid,
+        Err((failure, discovery)) => {
+            if let Some(discovery) = discovery {
+                discovery.run().await;
+            }
+            return failure_page(failure);
         }
-        return failure_page(failure);
-    }
+    };
 
     // If discovery isn't cached yet, run it on-demand before initiating auth.
     // This avoids the "provider not ready" error on first click after startup.
@@ -233,7 +237,13 @@ pub async fn oauth_authorize(
         }
     }
 
-    match ext_auth.initiate_auth(&provider_name, &redirect_uri, client_ip, next_url) {
+    match ext_auth.initiate_auth(
+        &provider_name,
+        &redirect_uri,
+        client_ip,
+        next_url,
+        provider_uid,
+    ) {
         Ok(auth_req) => {
             // No `record_success`: starting a login proves no credential,
             // and the per-IP counter it would clear also guards secret
@@ -445,6 +455,17 @@ pub async fn oauth_callback(
     };
 
     let db = config_db.lock().await;
+
+    // A provider row that another row replaced under this name logs nobody in.
+    let live_uid = db.provider_uid(&pending.provider_name).ok().flatten();
+    if !same_provider_row(pending.provider_uid.as_deref(), live_uid.as_deref()) {
+        drop(db);
+        return callback_failed(
+            SignInFailure::StateExpired,
+            Some(&pending.provider_name),
+            &req_headers,
+        );
+    }
 
     // The gate, under the lock that provisions: a row changed while this
     // login was in flight (disabled, refused, new secret) logs nobody in.
@@ -1566,6 +1587,11 @@ impl ProviderDiscovery {
     }
 }
 
+/// Pure: a callback continues only on the provider row its flow started with.
+fn same_provider_row(started: Option<&str>, live: Option<&str>) -> bool {
+    started.is_some() && started == live
+}
+
 /// Themed HTML error page for OAuth callback errors.
 /// Why the OAuth flow did not sign the browser in. One plain sentence per
 /// class; the provider's or the library's detail stays in the log.
@@ -1793,6 +1819,39 @@ mod tests {
     use axum::http::HeaderMap;
     use axum::http::{header, StatusCode};
     use std::sync::Arc;
+
+    /// A provider deleted and made again under its name (here, or by a peer
+    /// through the sync) is another row: a flow that started on the old row stops.
+    #[test]
+    fn an_oidc_callback_after_a_provider_rename_is_refused() {
+        use crate::config_db::auth_providers::CreateAuthProviderRequest;
+        let db = crate::config_db::ConfigDb::in_memory("uid-test").unwrap();
+        let req: CreateAuthProviderRequest = serde_json::from_value(serde_json::json!({
+            "name": "corp", "provider_type": "oidc", "client_id": "c",
+            "client_secret": "s", "issuer_url": "https://id.example.com",
+        }))
+        .unwrap();
+        let row = db.create_auth_provider(&req).unwrap();
+        let started = db.provider_uid("corp").unwrap();
+        assert!(super::same_provider_row(
+            started.as_deref(),
+            db.provider_uid("corp").unwrap().as_deref()
+        ));
+        db.delete_auth_provider(&crate::api::admin::row_version::CheckedDelete::for_tests(
+            row.id,
+        ))
+        .unwrap();
+        assert!(!super::same_provider_row(started.as_deref(), None));
+        db.create_auth_provider(&req).unwrap();
+        let live = db.provider_uid("corp").unwrap();
+        assert!(live.is_some() && live != started);
+        assert!(!super::same_provider_row(
+            started.as_deref(),
+            live.as_deref()
+        ));
+        assert!(!super::same_provider_row(None, live.as_deref()));
+        assert!(!super::same_provider_row(None, None));
+    }
 
     #[test]
     fn added_groups_are_the_merged_groups_the_user_did_not_hold() {

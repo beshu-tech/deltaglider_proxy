@@ -892,6 +892,7 @@ mod tests {
         );
         let pending = PendingAuth {
             provider_name: "p".into(),
+            provider_uid: None,
             nonce: None,
             pkce_verifier: None,
             created_at: std::time::Instant::now(),

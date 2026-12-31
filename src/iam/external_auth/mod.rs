@@ -374,6 +374,7 @@ impl ExternalAuthManager {
         redirect_uri: &str,
         client_ip: Option<IpAddr>,
         next_url: Option<String>,
+        provider_uid: Option<String>,
     ) -> Result<AuthorizationRequest, ExternalAuthError> {
         let provider = self
             .get_provider(provider_name)
@@ -399,6 +400,7 @@ impl ExternalAuthManager {
             state.clone(),
             PendingAuth {
                 provider_name: provider_name.to_string(),
+                provider_uid,
                 nonce: auth_req.nonce.clone(),
                 pkce_verifier: auth_req.pkce_verifier.clone(),
                 created_at: Instant::now(),
@@ -490,6 +492,7 @@ mod tests {
     fn make_pending_auth(provider: &str, created_at: std::time::Instant) -> types::PendingAuth {
         types::PendingAuth {
             provider_name: provider.into(),
+            provider_uid: None,
             nonce: None,
             pkce_verifier: None,
             created_at,
@@ -669,7 +672,7 @@ mod tests {
             hits_a.load(SeqCst)
         );
         // A 404 cannot be cured: the login start says so, with the cause.
-        match mgr.initiate_auth("corp", "https://proxy/cb", None, None) {
+        match mgr.initiate_auth("corp", "https://proxy/cb", None, None, None) {
             Err(ExternalAuthError::DiscoveryFailed(m)) => assert!(m.contains("404"), "{m}"),
             other => panic!("{other:?}"),
         }
