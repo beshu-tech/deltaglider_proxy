@@ -3020,3 +3020,66 @@ admission:
         .unwrap();
     assert_eq!(get.status().as_u16(), 200);
 }
+
+/// A chain with no bucket, glob or method on its deny block still refuses a
+/// copy whose source a GET may not read; nothing lands at the destination.
+#[tokio::test]
+async fn a_copy_needs_the_chain_to_admit_a_get_of_its_source() {
+    let server = TestServer::builder().auth("RRK1", "RRS1").build().await;
+    let endpoint = server.endpoint();
+    let bucket = server.bucket().to_string();
+    let s3 = server.s3_client().await;
+    put_keys(&s3, &bucket, &["src/a.txt"]).await;
+    let admin = admin_http_client(&endpoint).await;
+    apply_admission_yaml(
+        &admin,
+        &endpoint,
+        r#"
+admission:
+  blocks:
+    - name: puts-only
+      match:
+        method: [PUT]
+      action: continue
+    - name: rest
+      match: {}
+      action: deny
+"#,
+    )
+    .await;
+    assert_eq!(
+        status_of(
+            s3.get_object()
+                .bucket(&bucket)
+                .key("src/a.txt")
+                .send()
+                .await
+        ),
+        403,
+        "control: a GET of the source is refused"
+    );
+    let copy = s3
+        .copy_object()
+        .bucket(&bucket)
+        .key("dst/a.txt")
+        .copy_source(format!("{bucket}/src/a.txt"))
+        .send()
+        .await;
+    assert_eq!(
+        status_of(copy),
+        403,
+        "the copy must be refused as its GET is"
+    );
+    apply_admission_yaml(&admin, &endpoint, "admission:\n  blocks: []\n").await;
+    assert_eq!(
+        status_of(
+            s3.head_object()
+                .bucket(&bucket)
+                .key("dst/a.txt")
+                .send()
+                .await
+        ),
+        404,
+        "nothing lands at the destination"
+    );
+}

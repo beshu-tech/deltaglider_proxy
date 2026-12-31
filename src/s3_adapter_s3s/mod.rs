@@ -452,15 +452,25 @@ pub(crate) fn refusal_error(refusal: &crate::admission::Refusal) -> s3s::S3Error
 /// Is `bucket/key`, a resource this request reads, writes or deletes beyond
 /// its request line, refused by an admission `deny` / `reject` block? THE
 /// check every such point asks (copy source, batch-delete key, form POST
-/// key). `effect` is what the request does to the resource.
+/// key). `effect` is what the request does to the resource. A request
+/// without rules is refused.
 pub(crate) fn admission_refusal(
     ext: &axum::http::Extensions,
     effect: crate::admission::Effect,
     bucket: &str,
     key: &str,
 ) -> Option<crate::admission::Refusal> {
-    ext.get::<crate::admission::ResourceRules>()?
-        .refusal(effect, bucket, key)
+    match crate::admission::ResourceRules::of_extensions(ext) {
+        Ok(rules) => rules.refusal(effect, bucket, key),
+        Err(refusal) => Some(refusal),
+    }
+}
+
+/// The admission rules of an S3 request, or the 403 of a request without them.
+pub(crate) fn request_rules(
+    ext: &axum::http::Extensions,
+) -> s3s::S3Result<&crate::admission::ResourceRules> {
+    crate::admission::ResourceRules::of_extensions(ext).map_err(|r| refusal_error(&r))
 }
 
 fn policy_context_for_ip(client_ip: Option<std::net::IpAddr>) -> iam_rs::Context {
@@ -624,22 +634,33 @@ impl Reader {
     /// oracle on other users' data (issue #120). A caller with credentials
     /// that may not read every key of the folder is [`Self::OutsideFolder`].
     pub(crate) fn for_object(ext: &axum::http::Extensions, bucket: &str, key: &str) -> Self {
-        Self::of(ext).narrow(
-            crate::iam::request_principal(ext).map(|u| u.as_ref()),
-            ext.get::<crate::admission::ResourceRules>(),
-            bucket,
-            key,
-        )
+        let user = crate::iam::request_principal(ext).map(|u| u.as_ref());
+        Self::of(ext).narrow_in(user, ext, bucket, key)
     }
 
-    /// [`Self::for_object`] for a form POST, which has no request extensions.
+    /// [`Self::for_object`] for a form POST, whose writer is the policy signer.
     pub(crate) fn for_form_writer(
         user: Option<&AuthenticatedUser>,
-        rules: Option<&crate::admission::ResourceRules>,
+        ext: &axum::http::Extensions,
         bucket: &str,
         key: &str,
     ) -> Self {
-        Self::of_principal(user).narrow(user, rules, bucket, key)
+        Self::of_principal(user).narrow_in(user, ext, bucket, key)
+    }
+
+    /// [`Self::narrow`] with the request's rules; a request without them gets no facts.
+    fn narrow_in(
+        self,
+        user: Option<&AuthenticatedUser>,
+        ext: &axum::http::Extensions,
+        bucket: &str,
+        key: &str,
+    ) -> Self {
+        match crate::admission::ResourceRules::of_extensions(ext) {
+            Ok(rules) => self.narrow(user, rules, bucket, key),
+            Err(_) if self == Self::Authenticated => Self::OutsideFolder,
+            Err(_) => self,
+        }
     }
 
     /// `self`, or [`Self::OutsideFolder`] when `user` may not read the whole
@@ -649,7 +670,7 @@ impl Reader {
     pub(crate) fn narrow(
         self,
         user: Option<&AuthenticatedUser>,
-        rules: Option<&crate::admission::ResourceRules>,
+        rules: &crate::admission::ResourceRules,
         bucket: &str,
         key: &str,
     ) -> Self {
@@ -658,7 +679,7 @@ impl Reader {
         }
         let folder = folder_of(key);
         let by_policy = user.is_some_and(|u| !u.can_read_whole_prefix(bucket, folder));
-        let by_rules = rules.is_some_and(|r| r.in_bucket(bucket).may_refuse_in_folder(folder));
+        let by_rules = rules.in_bucket(bucket).may_refuse_in_folder(folder);
         if by_policy || by_rules {
             Self::OutsideFolder
         } else {

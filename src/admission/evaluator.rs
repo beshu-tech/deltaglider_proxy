@@ -31,11 +31,10 @@ use super::{Action, AdmissionChain, Decision, Match, Predicates};
 ///   authenticated requests skip the public-prefix path today because the
 ///   caller chose to sign — public-prefix grants are for unauthenticated
 ///   traffic.
-/// - `source_ip` is the peer IP from axum `ConnectInfo`. `None` when the
-///   middleware couldn't determine it (synthetic trace inputs, unit
-///   tests) — operator-authored `source_ip_list` predicates
-///   evaluate false when the IP is unknown, by design: we'd rather
-///   fail-closed on a deny rule than leak through on missing data.
+/// - `source_ip` is the peer IP from axum `ConnectInfo`. `None` when it is
+///   unknown (a job row of an older release, unit tests). An unknown IP
+///   meets the `source_ip_list` of a `deny` / `reject` block and not that of
+///   a `continue` / `allow-anonymous` block: both answers fail closed.
 #[derive(Debug, Clone)]
 pub struct RequestInfo<'a> {
     pub method: &'a str,
@@ -238,14 +237,12 @@ pub(super) fn request_facts_match(
         }
     }
     if let Some(nets) = &p.source_networks {
-        // Source-IP predicate present but no IP on the request: fail
-        // closed. A `deny` rule must NOT leak through on missing data;
-        // an `allow-anonymous` rule simply won't match, forcing the
-        // request down the normal auth path.
-        let Some(ip) = req.source_ip else {
-            return false;
+        // An unknown IP fails closed: a refusing block takes it, an admitting one does not.
+        let met = match req.source_ip {
+            Some(ip) => nets.iter().any(|n| n.contains(&ip)),
+            None => matches!(action, Action::Deny | Action::Reject { .. }),
         };
-        if !nets.iter().any(|n| n.contains(&ip)) {
+        if !met {
             return false;
         }
     }
@@ -495,9 +492,7 @@ mod tests {
 
     #[test]
     fn evaluator_source_ip_predicate_fails_closed_when_ip_unknown() {
-        // When no source IP is available (missing ConnectInfo, untrusted
-        // proxy), deny rules must NOT leak through. Evaluator returns the
-        // default terminal Continue.
+        // An unknown source IP meets the IP list of a deny block: the request is refused.
         use crate::admission::spec::{
             ActionSpec, AdmissionBlockSpec, MatchSpec, SimpleAction, SourceIpEntry,
         };
@@ -520,9 +515,12 @@ mod tests {
             authenticated: false,
             source_ip: None,
         };
-        // Fails closed: predicate doesn't match, so block doesn't fire,
-        // so decision is default-terminal Continue.
-        assert_eq!(evaluate(&chain, &req), Decision::Continue { matched: None });
+        assert_eq!(
+            evaluate(&chain, &req),
+            Decision::Deny {
+                matched: "deny-bad-ips".into()
+            }
+        );
     }
 
     #[test]

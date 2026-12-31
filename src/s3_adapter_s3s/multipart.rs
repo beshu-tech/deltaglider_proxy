@@ -623,10 +623,7 @@ pub(super) async fn list_multipart_uploads(
     req: s3s::S3Request<s3s::dto::ListMultipartUploadsInput>,
 ) -> s3s::S3Result<s3s::S3Response<s3s::dto::ListMultipartUploadsOutput>> {
     let list_scope = req.extensions.get::<ListScope>().cloned();
-    let rules = req
-        .extensions
-        .get::<crate::admission::ResourceRules>()
-        .cloned();
+    let rules = super::request_rules(&req.extensions)?.clone();
     let input = req.input;
     crate::api::handlers::ensure_bucket_exists(&svc.state, &input.bucket).await?;
     // `max-uploads=0` lists no upload and says 0, as `max-keys=0` does.
@@ -639,7 +636,7 @@ pub(super) async fn list_multipart_uploads(
     ])?;
     // A bucket-level LIST like ListObjects: a Filtered caller sees only the
     // uploads of keys it may list.
-    let listing = rules.as_ref().and_then(|r| r.listing(&input.bucket));
+    let listing = rules.listing(&input.bucket);
     let visible = |key: &str| {
         let by_policy = match &list_scope {
             Some(ListScope::Filtered { user, context }) => {
@@ -890,7 +887,7 @@ pub(super) mod adapter_test_support {
             method: axum::http::Method::PUT,
             uri: "/".parse().unwrap(),
             headers: Default::default(),
-            extensions: Default::default(),
+            extensions: crate::admission::ResourceRules::admitted_extensions(),
             credentials: None,
             region: None,
             service: None,

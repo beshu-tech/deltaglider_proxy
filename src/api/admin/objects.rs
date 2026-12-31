@@ -159,8 +159,7 @@ pub(crate) enum BulkActor {
     User {
         user: std::sync::Arc<AuthenticatedUser>,
         context: Box<iam_rs::Context>,
-        rules: Option<crate::admission::ResourceRules>,
-        client_ip: Option<std::net::IpAddr>,
+        rules: crate::admission::ResourceRules,
         refused: RefusalTally,
     },
 }
@@ -259,26 +258,13 @@ impl BulkActor {
         let view = state.credential_view(&iam).map_err(|_| {
             AdminError::forbidden("AccessDenied: the credential store is not ready")
         })?;
-        Self::for_user(view, access_key_id, client_ip)
-            .map(|actor| actor.with_admission(&state.admission_chain.load_full()))
-            .map_err(AdminError::forbidden)
-    }
-
-    /// The actor held to the admission rules of `chain`: every key it reads,
-    /// writes or deletes meets them, as a request of that user would; the
-    /// effect of the key's action is what a rule's `method` names.
-    pub(crate) fn with_admission(
-        mut self,
-        chain: &std::sync::Arc<crate::admission::AdmissionChain>,
-    ) -> Self {
-        if let Self::User {
-            rules, client_ip, ..
-        } = &mut self
-        {
-            // The admin endpoints have no S3 request line: only the effect counts.
-            *rules = crate::admission::ResourceRules::new(chain.clone(), "", *client_ip, true);
-        }
-        self
+        Self::for_user(
+            view,
+            access_key_id,
+            client_ip,
+            &state.admission_chain.load_full(),
+        )
+        .map_err(AdminError::forbidden)
     }
 
     /// Report the refusals of this actor to `report` at each [`Self::flush_refusals`].
@@ -301,16 +287,17 @@ impl BulkActor {
     pub(crate) fn rules(&self) -> Option<&crate::admission::ResourceRules> {
         match self {
             Self::Unrestricted => None,
-            Self::User { rules, .. } => rules.as_ref(),
+            Self::User { rules, .. } => Some(rules),
         }
     }
 
     /// The actor of a stored principal (a delete job), against the IAM
     /// state of now: a user that is gone or disabled, or an open-access
-    /// principal while IAM users exist, is refused.
+    /// principal while IAM users exist, is refused. A user is held to `chain`.
     pub(crate) fn for_principal(
         iam: &crate::iam::IamState,
         principal: &crate::maintenance::principal::Principal,
+        chain: &std::sync::Arc<crate::admission::AdmissionChain>,
     ) -> Result<Self, String> {
         use crate::maintenance::principal::Principal;
         match principal {
@@ -349,7 +336,7 @@ impl BulkActor {
                         .ok_or(USER_OF_JOB_GONE)?,
                     _ => access_key_id.as_str(),
                 };
-                Self::for_user(iam, access_key_id, *client_ip).map_err(|why| {
+                Self::for_user(iam, access_key_id, *client_ip, chain).map_err(|why| {
                     if user_id.is_some() {
                         USER_OF_JOB_GONE.to_string()
                     } else {
@@ -360,10 +347,13 @@ impl BulkActor {
         }
     }
 
+    /// A user actor, held to the admission rules of `chain`: every key it
+    /// reads, writes or deletes meets them as a request of that user would.
     pub(super) fn for_user(
         iam: &crate::iam::IamState,
         access_key_id: &str,
         client_ip: Option<std::net::IpAddr>,
+        chain: &std::sync::Arc<crate::admission::AdmissionChain>,
     ) -> Result<Self, String> {
         let user = match iam {
             crate::iam::IamState::Iam(index) => index.principal(access_key_id).cloned(),
@@ -375,8 +365,8 @@ impl BulkActor {
         Ok(Self::User {
             user,
             context: Box::new(context),
-            rules: None,
-            client_ip,
+            // The admin endpoints have no S3 request line: only the effect counts.
+            rules: crate::admission::ResourceRules::new(chain.clone(), "", client_ip, true),
             refused: RefusalTally::default(),
         })
     }
@@ -393,9 +383,9 @@ impl BulkActor {
                 refused,
                 ..
             } => {
-                if let Some(refusal) = rules.as_ref().and_then(|r| {
-                    r.refusal(crate::admission::Effect::of_action(action), bucket, key)
-                }) {
+                if let Some(refusal) =
+                    rules.refusal(crate::admission::Effect::of_action(action), bucket, key)
+                {
                     refused.add(refusal.matched());
                     // One plain sentence; the caller names the key, and the rule name stays in the log.
                     let why = refusal
@@ -431,12 +421,8 @@ impl BulkActor {
                 rules,
                 ..
             } => {
-                // An admission rule that covers every key below the prefix refuses it, as for an S3 LIST.
-                if rules
-                    .as_ref()
-                    .and_then(|r| r.list_refusal(bucket, prefix))
-                    .is_some()
-                {
+                // The LIST of the prefix meets the chain as the S3 LIST request line does.
+                if rules.list_refusal(bucket, prefix).is_some() {
                     return false;
                 }
                 // A folder walk is a LIST of the prefix with no delimiter and no limit.
@@ -1834,7 +1820,19 @@ pub async fn list_all(
 }
 
 #[cfg(test)]
+#[path = "bulk_admission_tests.rs"]
+mod bulk_admission_tests;
+
+#[cfg(test)]
 mod tests {
+    /// A chain with no block.
+    fn no_rules() -> std::sync::Arc<crate::admission::AdmissionChain> {
+        std::sync::Arc::new(crate::admission::AdmissionChain::from_config_parts(
+            &Default::default(),
+            &[],
+        ))
+    }
+
     #[test]
     fn a_page_run_again_after_a_stop_reports_its_refused_keys_once() {
         use super::RefusalTally;
@@ -1882,8 +1880,7 @@ mod tests {
         super::BulkActor::User {
             user: std::sync::Arc::new(crate::iam::AuthenticatedUser::new("u", "AK", perms)),
             context: Box::new(iam_rs::Context::new()),
-            rules: None,
-            client_ip: None,
+            rules: crate::admission::ResourceRules::empty_for_tests(),
             refused: Default::default(),
         }
     }
@@ -1947,8 +1944,7 @@ mod tests {
                 let actor = super::BulkActor::User {
                     user: user.clone(),
                     context: Box::new(iam_rs::Context::new()),
-                    rules: None,
-                    client_ip: None,
+                    rules: crate::admission::ResourceRules::empty_for_tests(),
                     refused: Default::default(),
                 };
                 for prefix in ["", "team/", "other/"] {
@@ -2014,9 +2010,7 @@ mod tests {
             }],
         ));
         let log = crate::test_log_capture::capture("warn");
-        let actor = BulkActor::for_user(&iam, "AKDANA", None)
-            .expect("dana")
-            .with_admission(&chain);
+        let actor = BulkActor::for_user(&iam, "AKDANA", None, &chain).expect("dana");
         for action in [S3Action::Read, S3Action::Write, S3Action::Delete] {
             let err = actor.check(action, "releases", "secret/a.txt").unwrap_err();
             // R30-13 + R31-7: one plain sentence; no rule name, user name, code or repeat of "Access Denied".
@@ -2036,9 +2030,7 @@ mod tests {
             text.contains("3 keys refused by blocks `no-secret`×3"),
             "{text}"
         );
-        let actor = BulkActor::for_user(&iam, "AKDANA", None)
-            .expect("dana")
-            .with_admission(&chain);
+        let actor = BulkActor::for_user(&iam, "AKDANA", None, &chain).expect("dana");
         // The listing the bulk endpoints walk drops the key too.
         assert!(actor
             .rules()
@@ -2076,18 +2068,14 @@ mod tests {
                 }),
             }],
         ));
-        let actor_r = BulkActor::for_user(&iam, "AKDANA", None)
-            .expect("dana")
-            .with_admission(&rejecting);
+        let actor_r = BulkActor::for_user(&iam, "AKDANA", None, &rejecting).expect("dana");
         assert_eq!(
             actor_r
                 .check(S3Action::Read, "releases", "a.txt")
                 .unwrap_err(),
             "a request rule refuses to read it: back soon"
         );
-        let actor_d = BulkActor::for_user(&iam, "AKDANA", None)
-            .expect("dana")
-            .with_admission(&delete_only);
+        let actor_d = BulkActor::for_user(&iam, "AKDANA", None, &delete_only).expect("dana");
         assert!(actor_d
             .check(S3Action::Delete, "releases", "secret/a.txt")
             .is_err());
@@ -2097,12 +2085,7 @@ mod tests {
         assert!(actor_d
             .check(S3Action::Write, "releases", "secret/a.txt")
             .is_ok());
-        // Without the chain nothing changes (the unrestricted admin actor
-        // has no rules at all).
-        let plain = BulkActor::for_user(&iam, "AKDANA", None).expect("dana");
-        assert!(plain
-            .check(S3Action::Read, "releases", "secret/a.txt")
-            .is_ok());
+        // The unrestricted admin actor has no rules at all.
         assert!(BulkActor::Unrestricted.rules().is_none());
         assert!(BulkActor::Unrestricted
             .check(S3Action::Read, "releases", "secret/a.txt")
@@ -2146,42 +2129,58 @@ mod tests {
             actor.check(S3Action::Delete, bucket, "a/1.txt").is_ok()
         };
         // Rotated: user 7 holds AKNEW now, and the job acts as user 7.
-        let actor =
-            BulkActor::for_principal(&iam(user("AKNEW", 7, true, "releases/*")), &job(Some(7)))
-                .expect("the owner after a rotation");
+        let actor = BulkActor::for_principal(
+            &iam(user("AKNEW", 7, true, "releases/*")),
+            &job(Some(7)),
+            &no_rules(),
+        )
+        .expect("the owner after a rotation");
         assert_eq!(actor.label(), "user-7");
         assert!(allowed(&actor, "releases") && !allowed(&actor, "downloads"));
         // Permissions reduced since the job started: the job follows them.
-        let actor =
-            BulkActor::for_principal(&iam(user("AKNEW", 7, true, "downloads/*")), &job(Some(7)))
-                .expect("the owner with other permissions");
+        let actor = BulkActor::for_principal(
+            &iam(user("AKNEW", 7, true, "downloads/*")),
+            &job(Some(7)),
+            &no_rules(),
+        )
+        .expect("the owner with other permissions");
         assert!(!allowed(&actor, "releases"));
         // Another user holds the old access key id now: the job is NOT
         // theirs, and it says why it stops.
-        let why =
-            BulkActor::for_principal(&iam(user("AKOLD", 8, true, "releases/*")), &job(Some(7)))
-                .err()
-                .expect("a job of a user who is gone");
+        let why = BulkActor::for_principal(
+            &iam(user("AKOLD", 8, true, "releases/*")),
+            &job(Some(7)),
+            &no_rules(),
+        )
+        .err()
+        .expect("a job of a user who is gone");
         assert_eq!(why, USER_OF_JOB_GONE);
         assert!(
             why.contains("backup restore") && why.contains("IAM sync"),
             "{why}"
         );
         // Disabled: the same message.
-        let why =
-            BulkActor::for_principal(&iam(user("AKNEW", 7, false, "releases/*")), &job(Some(7)))
-                .err()
-                .expect("a disabled owner");
+        let why = BulkActor::for_principal(
+            &iam(user("AKNEW", 7, false, "releases/*")),
+            &job(Some(7)),
+            &no_rules(),
+        )
+        .err()
+        .expect("a disabled owner");
         assert_eq!(why, USER_OF_JOB_GONE);
         // A job row of an older release has no id: judged by the access key.
-        assert!(
-            BulkActor::for_principal(&iam(user("AKOLD", 8, true, "releases/*")), &job(None))
-                .is_ok()
-        );
-        assert!(
-            BulkActor::for_principal(&iam(user("AKNEW", 7, true, "releases/*")), &job(None))
-                .is_err()
-        );
+        assert!(BulkActor::for_principal(
+            &iam(user("AKOLD", 8, true, "releases/*")),
+            &job(None),
+            &no_rules()
+        )
+        .is_ok());
+        assert!(BulkActor::for_principal(
+            &iam(user("AKNEW", 7, true, "releases/*")),
+            &job(None),
+            &no_rules()
+        )
+        .is_err());
     }
 
     /// A delete job of an admin is judged by the live admin rule on every
@@ -2222,7 +2221,10 @@ mod tests {
             client_ip: None,
         };
         let ok = |i: &crate::iam::IamState, p: &Principal| {
-            matches!(BulkActor::for_principal(i, p), Ok(BulkActor::Unrestricted))
+            matches!(
+                BulkActor::for_principal(i, p, &no_rules()),
+                Ok(BulkActor::Unrestricted)
+            )
         };
         let admin = iam(user("AKADM", 1, true, "*"));
         assert!(ok(&admin, &by_key("AKADM")) && ok(&admin, &by_id(1)));
@@ -2232,7 +2234,7 @@ mod tests {
         // Demoted: still enabled, but no longer an admin.
         let demoted = iam(user("AKADM", 1, true, "releases/*"));
         assert_eq!(
-            BulkActor::for_principal(&demoted, &by_key("AKADM"))
+            BulkActor::for_principal(&demoted, &by_key("AKADM"), &no_rules())
                 .err()
                 .as_deref(),
             Some(ADMIN_OF_JOB_GONE)

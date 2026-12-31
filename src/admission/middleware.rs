@@ -65,10 +65,8 @@ pub async fn admission_middleware(mut request: Request<Body>, next: Next) -> Res
     {
         Some(c) => c,
         None => {
-            // No admission chain wired up — treat every request as
-            // `Continue`. This should never happen in production (startup
-            // always seeds the chain) but a missing extension must not
-            // crash the server.
+            // No chain wired up (never in production): no `ResourceRules` either,
+            // so every reader of them refuses the request with 403.
             return next.run(request).await;
         }
     };
@@ -82,9 +80,7 @@ pub async fn admission_middleware(mut request: Request<Body>, next: Next) -> Res
 
     match decision {
         Decision::AllowAnonymous { matched } => {
-            if let Some(rules) = resource_rules {
-                request.extensions_mut().insert(rules);
-            }
+            request.extensions_mut().insert(resource_rules);
             request.extensions_mut().insert(AdmissionAllowAnonymous {
                 bucket: owned.bucket.clone(),
                 matched_block: matched,
@@ -93,9 +89,7 @@ pub async fn admission_middleware(mut request: Request<Body>, next: Next) -> Res
         }
         Decision::Continue { .. } => {
             // Fall through to SigV4.
-            if let Some(rules) = resource_rules {
-                request.extensions_mut().insert(rules);
-            }
+            request.extensions_mut().insert(resource_rules);
         }
         Decision::Deny { matched } => {
             if let Some(metrics) = request.extensions().get::<std::sync::Arc<Metrics>>() {
@@ -219,7 +213,7 @@ pub(crate) struct Admission {
     pub(crate) grant: Option<super::AnonymousGrant>,
     /// The rules of the resources beyond the request line (copy source, batch
     /// delete keys, listed keys); for an anonymous request, of its block.
-    pub(crate) rules: Option<super::ResourceRules>,
+    pub(crate) rules: super::ResourceRules,
 }
 
 /// Pure: THE admission verdict; the middleware and the admin trace call it.

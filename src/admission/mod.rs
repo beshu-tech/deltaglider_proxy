@@ -50,6 +50,9 @@ pub mod middleware;
 pub mod resource;
 pub mod spec;
 
+#[cfg(test)]
+mod beyond_line_tests;
+
 pub use evaluator::{evaluate, RequestInfo};
 pub use grant::{anonymous_grant, anonymous_principal, AnonymousGrant};
 pub use middleware::{admission_middleware, AdmissionAllowAnonymous};
@@ -74,8 +77,6 @@ pub struct AdmissionChain {
     /// one place — useful for unit tests that want to construct a chain
     /// without going through live config.
     public_prefixes: std::sync::Arc<PublicPrefixSnapshot>,
-    /// Some block decides per resource (see [`Self::has_resource_rules`]).
-    resource_rules: bool,
 }
 
 /// One admission rule. Stable shape across phases.
@@ -339,23 +340,10 @@ impl AdmissionChain {
         synthesised.sort_by(|a, b| a.name.cmp(&b.name));
         blocks.extend(synthesised);
 
-        let resource_rules = blocks.iter().any(AdmissionBlock::decides_per_resource);
         Self {
             blocks,
             public_prefixes: std::sync::Arc::new(snapshot),
-            resource_rules,
         }
-    }
-
-    /// `true` when a block decides per RESOURCE, not per request: a `deny` /
-    /// `reject` that names a `bucket`, a `path_glob` or a `method` (a copy source, a
-    /// batch-delete key or a listed key can lie where the request line does
-    /// not), or an `allow-anonymous` with a `path_glob` (an anonymous LIST
-    /// shows only the keys that glob matches). A request carries
-    /// [`resource::ResourceRules`] when this is `true`, or when an operator
-    /// `allow-anonymous` block admitted it ([`resource::ResourceRules::of_request`]).
-    pub fn has_resource_rules(&self) -> bool {
-        self.resource_rules
     }
 
     /// Access the block list (read-only). Exposed for the trace endpoint

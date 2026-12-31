@@ -58,10 +58,9 @@ pub struct TraceResponse {
     /// function the live path uses). `null` for any other decision, and
     /// for a write: writes are never granted anonymously.
     pub anonymous_grant: Option<crate::admission::AnonymousGrant>,
-    /// `true` when the chain also decides per RESOURCE: a copy source, each
-    /// key of a batch delete, the key of a form POST and every listed key
-    /// meet the blocks that name a `bucket` or a `path_glob`. The decision
-    /// above is for the request line alone.
+    /// `true` when the chain has a block: a copy source, each key of a batch
+    /// delete, the key of a form POST and every listed key meet the blocks
+    /// too. The decision above is for the request line alone.
     pub per_resource_rules: bool,
     /// For a LIST: `true` when those rules narrow what the listing shows
     /// (keys that a `deny` / `reject` refuses are dropped; an anonymous
@@ -462,8 +461,7 @@ fn form_upload(
     }
     if let Some(refusal) = admission
         .rules
-        .as_ref()
-        .and_then(|rules| rules.refusal(crate::admission::Effect::Write, bucket, key))
+        .refusal(crate::admission::Effect::Write, bucket, key)
     {
         return TraceOutcome::refused(S::Admission, &S3Error::from(&refusal));
     }
@@ -677,14 +675,11 @@ pub async fn trace_config(
         iam,
         outcome,
     } = traced;
-    let per_resource_rules = chain.has_resource_rules();
+    let per_resource_rules = !chain.blocks().is_empty();
     let listing_filtered = info.key.is_empty()
         && !info.bucket.is_empty()
         && matches!(info.method.as_str(), "GET" | "HEAD")
-        && admission
-            .rules
-            .as_ref()
-            .is_some_and(|r| r.listing(&info.bucket).is_some());
+        && admission.rules.listing(&info.bucket).is_some();
     let authenticated = info.authenticated;
     let source_ip = info.source_ip;
     let OwnedRequestInfoView {

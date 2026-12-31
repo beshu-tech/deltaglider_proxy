@@ -1026,7 +1026,7 @@ mod delete_objects_tests {
             method: axum::http::Method::POST,
             uri: "/b?delete".parse().unwrap(),
             headers: Default::default(),
-            extensions: Default::default(),
+            extensions: crate::admission::ResourceRules::admitted_extensions(),
             credentials: None,
             region: None,
             service: None,

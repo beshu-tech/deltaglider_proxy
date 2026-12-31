@@ -882,7 +882,7 @@ fn every_function_that_authorizes_a_resource_asks_the_admission_rules() {
             std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/").to_string() + rel)
                 .expect("list file");
         assert!(
-            text.contains("ResourceRules"),
+            text.contains("request_rules("),
             "{rel} ignores the admission rules"
         );
     }

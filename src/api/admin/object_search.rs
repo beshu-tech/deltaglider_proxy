@@ -539,7 +539,7 @@ mod tests {
                                 cursor.as_deref(),
                                 false,
                                 scope.as_ref(),
-                                rules.as_ref(),
+                                Some(&rules),
                                 usize::MAX,
                                 None,
                             )
@@ -558,9 +558,7 @@ mod tests {
                     }
                     .await;
                     // The search: the handler's actor, decision and scan.
-                    let actor = BulkActor::for_user(&iam, &format!("AK{i}"), ip)
-                        .unwrap()
-                        .with_admission(&chain);
+                    let actor = BulkActor::for_user(&iam, &format!("AK{i}"), ip, &chain).unwrap();
                     let found: Option<Vec<String>> = if actor.may_list(b, prefix) {
                         let scope = actor.list_scope();
                         let mut out = Vec::new();

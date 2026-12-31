@@ -266,8 +266,12 @@ impl Rig {
     where
         S: Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static,
     {
-        self.post_with(body, len, &axum::http::Extensions::new())
-            .await
+        self.post_with(
+            body,
+            len,
+            &crate::admission::ResourceRules::admitted_extensions(),
+        )
+        .await
     }
 
     /// [`Self::post`] with these request extensions.
@@ -544,7 +548,7 @@ async fn a_verified_form_gives_its_limiter_place_back_before_the_file() {
         std::time::Duration::from_secs(600),
     );
     let ip: std::net::IpAddr = "10.0.3.1".parse().unwrap();
-    let mut extensions = axum::http::Extensions::new();
+    let mut extensions = crate::admission::ResourceRules::admitted_extensions();
     extensions.insert(crate::api::auth::FormAttempt(Arc::new(
         limiter.s3_handle().begin_form_post(ip),
     )));
@@ -997,7 +1001,7 @@ async fn the_form_length_is_judged_before_a_byte_is_read() {
             "bkt",
             Some(&rig.iam),
             &headers,
-            &axum::http::Extensions::new(),
+            &crate::admission::ResourceRules::admitted_extensions(),
             stream,
             None,
         )

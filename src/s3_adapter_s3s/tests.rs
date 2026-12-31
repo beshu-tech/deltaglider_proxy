@@ -1463,7 +1463,7 @@ fn delta_facts_are_withheld_when_a_rule_may_refuse_a_key_of_the_folder() {
             action: ActionSpec::Simple(SimpleAction::Deny),
         }],
     ));
-    let rules = crate::admission::ResourceRules::new(chain, "PUT", None, true).expect("rules");
+    let rules = crate::admission::ResourceRules::new(chain, "PUT", None, true);
     let mut ext = axum::http::Extensions::new();
     ext.insert(rules);
     let reader = |bucket: &str, key: &str| Reader::for_object(&ext, bucket, key);
@@ -1476,7 +1476,7 @@ fn delta_facts_are_withheld_when_a_rule_may_refuse_a_key_of_the_folder() {
     );
     assert_eq!(reader("other", "secret/ok.zip"), Reader::Authenticated);
     assert_eq!(
-        Reader::for_form_writer(None, ext.get(), "releases", "secret/ok.zip"),
+        Reader::for_form_writer(None, &ext, "releases", "secret/ok.zip"),
         Reader::OutsideFolder
     );
 }
@@ -1492,8 +1492,13 @@ fn delta_facts_only_for_a_reader_of_the_whole_folder() {
         resources: vec![resource.into()],
         conditions: None,
     };
-    let reader_of = |perms: Vec<crate::iam::Permission>, key: &str| {
+    let open = || {
         let mut ext = axum::http::Extensions::new();
+        ext.insert(crate::admission::ResourceRules::empty_for_tests());
+        ext
+    };
+    let reader_of = |perms: Vec<crate::iam::Permission>, key: &str| {
+        let mut ext = open();
         let user = AuthenticatedUser::new("dana", "AK", perms);
         crate::iam::insert_request_principal(&mut ext, std::sync::Arc::new(user));
         Reader::for_object(&ext, "releases", key)
@@ -1516,17 +1521,22 @@ fn delta_facts_only_for_a_reader_of_the_whole_folder() {
         Reader::Authenticated
     );
     assert_eq!(
-        Reader::for_object(&axum::http::Extensions::new(), "releases", "v1/k"),
+        Reader::for_object(&open(), "releases", "v1/k"),
         Reader::Authenticated,
         "open access keeps the facts"
     );
+    assert_eq!(
+        Reader::for_object(&axum::http::Extensions::new(), "releases", "v1/k"),
+        Reader::OutsideFolder,
+        "a request without admission rules gets no facts"
+    );
     let write_only = AuthenticatedUser::new("ci-uploader", "AK", vec![perm(&["write"], folder)]);
     assert_eq!(
-        Reader::for_form_writer(Some(&write_only), None, "releases", "v1/k"),
+        Reader::for_form_writer(Some(&write_only), &open(), "releases", "v1/k"),
         Reader::OutsideFolder
     );
     assert_eq!(
-        Reader::for_form_writer(None, None, "releases", "v1/k"),
+        Reader::for_form_writer(None, &open(), "releases", "v1/k"),
         Reader::Authenticated
     );
     assert_eq!(folder_of("a/b/c.zip"), "a/b/");

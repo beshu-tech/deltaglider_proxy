@@ -4,6 +4,11 @@
 
 ### Changed
 
+- Every request rule applies to what a request reads or writes beyond its request line, also a rule with no `bucket`, `path_glob` or `method`. A `CopyObject` or `UploadPartCopy` is admitted only when the rules admit a `GET` of its source. Before, a rule such as `deny` with only a `source_ip_list`, or a `continue` rule for `PUT` above a `deny` rule for everything, judged the request line alone, and the copy read a source that a `GET` could not read.
+- The bulk copy, move, delete and ZIP actions of the browser, the admin object listing and search, and the delete, copy and move jobs of a user meet every request rule per key, as an S3 request of that user would. A listing of these actions is judged as an S3 `LIST` (a `GET` of the bucket).
+- A request or job with no known client address meets every `deny` or `reject` rule that has a `source_ip_list`, and no `allow-anonymous` or `continue` rule that has one. Before, a missing address met no `source_ip_list`. A delete, copy or move job that an older release queued can have no client address: then each key that such a rule covers is refused and counted as refused.
+- The delta facts of a folder (`x-deltaglider-*` on a write answer) follow the request rules in their order: a rule that admits the request first keeps them.
+- The trace field `per_resource_rules` is `true` for every chain that has a rule.
 - In the new and the classic interface, the Config Database Sync row on the System page shows "Failing" with the last error and its time when the uploads to the sync bucket fail (UX hunt r59). Before, it said "Active" while the changes of this instance did not reach the other instances. The error text names the step and the answer of the store, for example "Upload of the config DB to the sync bucket 'x' failed: … (status=404 code=NoSuchKey)". Before, it said only "service error".
 - In the new interface, a kept-aside row with Restore and Discard… shows the two buttons under its label on a narrow screen (UX hunt r59). Before, they left the label about 100 px.
 - In the new interface, the status sentence of a conversion row on the Backends page uses the body font (UX hunt r59). Before, it used the code font.

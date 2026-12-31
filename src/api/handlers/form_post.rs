@@ -1260,12 +1260,12 @@ where
     }
     // The key of the form is a resource the request line does not name:
     // an admission `deny` / `reject` on it applies here.
-    if let Some(refusal) = extensions
-        .get::<crate::admission::ResourceRules>()
-        .and_then(|rules| {
-            rules.refusal(crate::admission::Effect::Write, bucket, &head.resolved_key)
-        })
-    {
+    if let Some(refusal) = crate::s3_adapter_s3s::admission_refusal(
+        extensions,
+        crate::admission::Effect::Write,
+        bucket,
+        &head.resolved_key,
+    ) {
         crate::audit::audit_traffic(
             "s3_post_denied",
             auth.user.as_ref().map_or("$form_post", |u| u.name.as_str()),
@@ -1354,7 +1354,7 @@ where
     let mut response = (StatusCode::NO_CONTENT, [("ETag", etag)], "").into_response();
     let writer = crate::s3_adapter_s3s::Reader::for_form_writer(
         auth.user.as_deref(),
-        extensions.get::<crate::admission::ResourceRules>(),
+        extensions,
         bucket,
         &head.resolved_key,
     );

@@ -140,10 +140,9 @@ pub enum PrefixVerdict {
 }
 
 /// The chain and the request-wide facts of one request. Built by the
-/// admission middleware ([`ResourceRules::of_request`]: when
-/// [`AdmissionChain::has_resource_rules`], or for a request that an operator
-/// `allow-anonymous` block admitted), carried in the request extensions, consulted at every point that
-/// authorizes a resource next to IAM.
+/// admission middleware for every request ([`ResourceRules::of_request`]),
+/// carried in the request extensions ([`ResourceRules::of_extensions`]),
+/// consulted at every point that authorizes a resource next to IAM.
 #[derive(Debug, Clone)]
 pub struct ResourceRules {
     chain: Arc<AdmissionChain>,
@@ -157,15 +156,40 @@ pub struct ResourceRules {
     anonymous_block: bool,
 }
 
+/// The name a refusal carries when a request has no [`ResourceRules`].
+pub const NO_RULES: &str = "no-admission-rules";
+
 impl ResourceRules {
-    /// The rules of a request that no operator `allow-anonymous` block
-    /// admitted. `None` when no block decides per resource.
+    /// THE read of a request's rules. A request without them is refused
+    /// (fail closed): every S3 route is behind the admission middleware.
+    pub fn of_extensions(ext: &axum::http::Extensions) -> Result<&Self, Refusal> {
+        ext.get::<Self>().ok_or_else(|| Refusal::Deny {
+            matched: NO_RULES.to_string(),
+        })
+    }
+
+    /// The rules of a request under an empty chain (tests of the readers).
+    #[cfg(test)]
+    pub(crate) fn empty_for_tests() -> Self {
+        let chain = AdmissionChain::from_config_parts(&Default::default(), &[]);
+        Self::new(Arc::new(chain), "GET", None, true)
+    }
+
+    /// Request extensions that carry [`Self::empty_for_tests`], as the middleware leaves them.
+    #[cfg(test)]
+    pub(crate) fn admitted_extensions() -> axum::http::Extensions {
+        let mut ext = axum::http::Extensions::new();
+        ext.insert(Self::empty_for_tests());
+        ext
+    }
+
+    /// The rules of a request that no operator `allow-anonymous` block admitted.
     pub fn new(
         chain: Arc<AdmissionChain>,
         line_method: &str,
         source_ip: Option<IpAddr>,
         authenticated: bool,
-    ) -> Option<Self> {
+    ) -> Self {
         Self::of_request(
             chain,
             line_method,
@@ -176,29 +200,27 @@ impl ResourceRules {
     }
 
     /// The rules of a request whose request line got `decision`. A request
-    /// that an operator `allow-anonymous` block admitted always gets rules:
-    /// its LIST shows only what such a block admits, whatever the other
-    /// blocks are. A synthesised `public-prefix:` block keeps its own rule
-    /// (the bucket's public prefixes). Otherwise `None` when no block
-    /// decides per resource.
+    /// that an operator `allow-anonymous` block admitted sees in a LIST only
+    /// what such a block admits, whatever the other blocks are. A synthesised
+    /// `public-prefix:` block keeps its own rule (the bucket's public prefixes).
     pub fn of_request(
         chain: Arc<AdmissionChain>,
         line_method: &str,
         source_ip: Option<IpAddr>,
         authenticated: bool,
         decision: &Decision,
-    ) -> Option<Self> {
+    ) -> Self {
         let anonymous_block = matches!(
             decision,
             Decision::AllowAnonymous { matched } if !matched.starts_with(PUBLIC_PREFIX_BLOCK_PREFIX)
         );
-        (anonymous_block || chain.has_resource_rules()).then(|| Self {
+        Self {
             chain,
             line_method: line_method.to_ascii_uppercase(),
             source_ip,
             authenticated,
             anonymous_block,
-        })
+        }
     }
 
     /// The bucket name, lower case (S3 bucket names are case-insensitive):
@@ -246,7 +268,7 @@ impl ResourceRules {
         self.in_bucket(bucket).refusal(effect, key)
     }
 
-    /// Is a LIST of `bucket` under `prefix` refused outright? See [`BucketRules::list_refusal`].
+    /// Is a LIST of `bucket` under `prefix` refused? See [`BucketRules::list_refusal`].
     pub fn list_refusal(&self, bucket: &str, prefix: &str) -> Option<Refusal> {
         self.in_bucket(bucket).list_refusal(prefix)
     }
@@ -330,31 +352,51 @@ impl BucketRules<'_> {
         refusal_of(self.decide(effect, Some(key), None))
     }
 
-    /// Is a LIST under `prefix` refused outright? A `deny` or `reject` block
-    /// whose glob covers every key below the prefix refuses it, as it would
-    /// the S3 request (the keyless rule of the evaluator).
+    /// Is a LIST under `prefix` refused? The answer of the S3 LIST request
+    /// line itself (`GET`, no key, the list prefix, [`MethodView::Line`]), so
+    /// an actor with no request line lists exactly what an S3 LIST may.
     pub fn list_refusal(&self, prefix: &str) -> Option<Refusal> {
-        refusal_of(self.decide(Effect::Read, None, Some(prefix)))
+        let mut info = self.info(Effect::Read, None);
+        info.list_prefix = Some(prefix);
+        refusal_of(evaluate_blocks(
+            &self.rules.chain,
+            self.blocks.iter().copied(),
+            &info,
+            MethodView::Line,
+        ))
     }
 
     /// May a key directly in `folder` be refused by a `deny` or `reject`
     /// block for a read? The delta facts of an object depend on the other
     /// objects of its folder (a compression oracle on them), so a writer or
-    /// reader gets them only when this is `false`. The chain order is
-    /// ignored: an earlier carve-out can only make the answer too careful.
+    /// reader gets them only when this is `false`. The walk keeps the chain
+    /// order: a block that decides every key of the folder first ends it.
     pub fn may_refuse_in_folder(&self, folder: &str) -> bool {
         let req = self.info(Effect::Read, None);
-        self.blocks.iter().any(|block| {
+        for block in &self.blocks {
             let Match::Predicates(p) = &block.match_ else {
-                return false;
+                // A public-prefix grant never refuses; it decides only some keys.
+                continue;
             };
-            matches!(block.action, Action::Deny | Action::Reject { .. })
-                && request_facts_match(p, &block.action, &req, MethodView::Read)
-                && bucket_matches(p, &req)
-                && p.path_glob
+            if !request_facts_match(p, &block.action, &req, MethodView::Read)
+                || !bucket_matches(p, &req)
+                || p.path_glob
                     .as_ref()
-                    .is_none_or(|g| g.can_match_in_folder(folder))
-        })
+                    .is_some_and(|g| !g.can_match_in_folder(folder))
+            {
+                continue;
+            }
+            if matches!(block.action, Action::Deny | Action::Reject { .. }) {
+                return true;
+            }
+            if p.path_glob
+                .as_ref()
+                .is_none_or(|g| g.matches_all_below(folder))
+            {
+                return false;
+            }
+        }
+        false
     }
 }
 
@@ -553,7 +595,7 @@ mod tests {
         authenticated: bool,
     ) -> ResourceRules {
         let chain = Arc::new(AdmissionChain::from_config_parts(&BTreeMap::new(), &blocks));
-        ResourceRules::new(chain, line_method, None, authenticated).expect("a resource rule")
+        ResourceRules::new(chain, line_method, None, authenticated)
     }
 
     /// The listing answers by bucket, and an anonymous admission (tests only).
@@ -578,7 +620,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chain_with_no_resource_rule_makes_no_rules() {
+    fn a_chain_with_no_resource_rule_still_judges_every_resource() {
         let chain = Arc::new(AdmissionChain::from_config_parts(
             &BTreeMap::new(),
             &[
@@ -586,7 +628,12 @@ mod tests {
                 block("whole-bucket-anon", Some("b"), None, anon()),
             ],
         ));
-        assert!(ResourceRules::new(chain, "GET", None, true).is_none());
+        let r = ResourceRules::new(chain, "GET", None, true);
+        assert!(
+            r.listing("b").is_none(),
+            "no block hides one key and not another"
+        );
+        assert!(r.refusal(Effect::Read, "src", "k").is_some());
     }
 
     #[test]
@@ -730,8 +777,7 @@ mod tests {
             &[with_methods(&["PUT", "DELETE"])],
         ));
         let ip = Some("10.1.2.3".parse().unwrap());
-        let r = ResourceRules::new(chain, "POST", ip, true)
-            .expect("a method-only deny decides per resource");
+        let r = ResourceRules::new(chain, "POST", ip, true);
         assert!(r.refusal(Effect::Delete, "b", "any/key").is_some());
         assert!(r.refusal(Effect::Write, "b", "any/key").is_some());
         assert!(r.refusal(Effect::Read, "b", "any/key").is_none());
@@ -1019,7 +1065,7 @@ mod tests {
             "the LIST itself is refused: {:?}",
             admission.decision
         );
-        admission.rules
+        Some(admission.rules)
     }
 
     fn lists(r: &Option<ResourceRules>, key: &str) -> bool {
