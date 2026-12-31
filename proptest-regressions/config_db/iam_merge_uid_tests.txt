@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 15dfe0afc37c331ba4645ae0b359c7809dd26ef957a8675ba3aa4923f6f98f96 # shrinks to ops = [Rollout(0, 1)]
+cc 900ceccc2becacbc6f7a6b5d8cfce4d4a86726e2f2ad55860c872b2a8f3f09a2 # shrinks to ops = [Rollout(0, 1), Wipe(1), Rollout(0, 0)]

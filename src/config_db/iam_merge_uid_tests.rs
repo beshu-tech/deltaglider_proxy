@@ -2282,6 +2282,22 @@ mod declarative_model {
             }
             w.pods.settle();
             let yaml = w.yamls[w.current].clone();
+            // A pod that holds a user of the other YAML refuses to boot; the operator applies the YAML.
+            for i in 0..3 {
+                if w.pods.boot(i, &yaml).is_err() {
+                    let db = open(&w.pods.dbs[i]);
+                    let (diff, _) = crate::iam::preview_declarative_iam_at_boot(&db, &yaml).unwrap();
+                    prop_assert!(diff.groups_to_delete.is_empty() && diff.providers_to_delete.is_empty());
+                    for (_, name) in &diff.users_to_delete {
+                        let other = w.yamls.iter().any(|y| y.users.iter().any(|u| &u.name == name));
+                        prop_assert!(other && !yaml.users.iter().any(|u| &u.name == name), "pod {}: {}", i, name);
+                    }
+                    w.pods.pull(i);
+                    declarative_apply(&open(&w.pods.dbs[i]), &yaml);
+                    w.pods.upload(i);
+                }
+            }
+            w.pods.settle();
             for i in 0..3 {
                 let booted = w.pods.boot(i, &yaml);
                 prop_assert!(booted.is_ok(), "{:?}", booted);
