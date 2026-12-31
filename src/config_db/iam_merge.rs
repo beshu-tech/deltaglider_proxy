@@ -55,16 +55,14 @@ type Row = BTreeMap<String, Value>;
 
 /// Bookkeeping columns: two versions of a row that differ only here are the
 /// same row. `created_at` differs when two nodes create the same row (e.g. a
-/// declarative reconcile on each node). `last_login` and `raw_claims` change
-/// on every OAuth login: one identity logging in on two nodes is not a
-/// conflict, and the merge keeps the newer login ([`LOGIN_COLUMNS`]).
+/// declarative reconcile on each node). `last_login` moves on every OAuth
+/// login; the login unit decides it ([`pick_login_unit`]).
 const NOT_COMPARED: &[&str] = &[
     "id",
     "sync_mtime",
     "created_at",
     "updated_at",
-    "last_login",
-    "raw_claims",
+    LOGIN_STAMP,
     "held_at",
 ];
 
@@ -74,37 +72,95 @@ const NOT_HELD: &[&str] = &["secret_access_key", "client_secret"];
 /// The table of the rows a merge keeps aside.
 pub(crate) const HELD_TABLE: &str = "iam_held_rows";
 
-/// Per table: the login-time column, and the columns that the newer login
-/// carries along with it.
-const LOGIN_COLUMNS: &[(&str, &str, &[&str])] =
-    &[("external_identities", "last_login", &["raw_claims"])];
+/// The table of sign-in links, whose login facts merge as one unit.
+const LOGIN_TABLE: &str = "external_identities";
+/// The login time (a `datetime('now')` text that sorts as time).
+const LOGIN_STAMP: &str = "last_login";
+/// The facts of one login: they always come whole from one side.
+const LOGIN_UNIT: [&str; 4] = ["email", "email_verified", "display_name", "raw_claims"];
 
-/// Pure: give `picked` the newest login of `l` and `r` (by `stamp`, a
-/// `datetime('now')` text that sorts as time), with the columns that go
-/// with it. A login on one node never loses to an older one on another.
-fn keep_newest_login(picked: &mut Entity, l: Option<&Entity>, r: Option<&Entity>, table: &str) {
-    let Some((_, stamp, follow)) = LOGIN_COLUMNS.iter().find(|(t, _, _)| *t == table) else {
-        return;
-    };
-    let when = |e: &Entity| match e.row.get(*stamp) {
-        Some(Value::Text(t)) => Some(t.clone()),
-        _ => None,
-    };
-    let newest = [l, r]
-        .into_iter()
-        .flatten()
-        .filter_map(|e| when(e).map(|w| (w, e)))
-        .max_by(|a, b| a.0.cmp(&b.0));
-    let Some((w, src)) = newest else { return };
-    if when(picked).is_some_and(|p| p >= w) {
-        return;
+/// The login facts of one version of a sign-in link.
+struct Login<'a> {
+    stamp: Option<&'a str>,
+    unit: [Option<&'a Value>; 4],
+    mtime: i64,
+}
+
+impl<'a> Login<'a> {
+    fn of(e: &'a Entity) -> Self {
+        Self {
+            stamp: match e.row.get(LOGIN_STAMP) {
+                Some(Value::Text(t)) => Some(t.as_str()),
+                _ => None,
+            },
+            unit: LOGIN_UNIT.map(|c| e.row.get(c).filter(|v| **v != Value::Null)),
+            mtime: e.mtime,
+        }
     }
-    for c in std::iter::once(*stamp).chain(follow.iter().copied()) {
+
+    /// The unit as canonical JSON: the same text on every node.
+    fn canonical(&self) -> String {
+        let null = Value::Null;
+        let values: Vec<_> = self
+            .unit
+            .iter()
+            .map(|v| json_value(v.unwrap_or(&null)))
+            .collect();
+        serde_json::Value::Array(values).to_string()
+    }
+}
+
+/// Pure: THE rule of the login unit. The side whose unit (and stamp) the
+/// merged link takes, and whether the unit changed on both sides.
+/// A login happened only when the newest stamp is above the base's and one
+/// side alone holds it; else the unit merges three-way as one value.
+fn pick_login_unit(b: Option<&Login>, l: &Login, r: &Login) -> (Side, bool) {
+    let base_stamp = b.and_then(|b| b.stamp);
+    let top = l.stamp.max(r.stamp);
+    if top > base_stamp && l.stamp != r.stamp {
+        let side = if l.stamp == top {
+            Side::Local
+        } else {
+            Side::Remote
+        };
+        return (side, false);
+    }
+    if l.unit == r.unit {
+        let side = if l.stamp > r.stamp {
+            Side::Local
+        } else {
+            Side::Remote
+        };
+        return (side, false);
+    }
+    let changed = |s: &Login| b.is_none_or(|b| s.unit != b.unit);
+    if !changed(l) {
+        return (Side::Remote, false);
+    }
+    if !changed(r) {
+        return (Side::Local, false);
+    }
+    let newer = if l.mtime > 0 && r.mtime > 0 && l.mtime != r.mtime {
+        l.mtime > r.mtime
+    } else {
+        l.canonical() > r.canonical()
+    };
+    (if newer { Side::Local } else { Side::Remote }, true)
+}
+
+/// Give `picked` the login unit and stamp of the side [`pick_login_unit`]
+/// names; true when the unit changed on both sides.
+fn apply_login_unit(picked: &mut Entity, b: Option<&Entity>, l: &Entity, r: &Entity) -> bool {
+    let base = b.map(Login::of);
+    let (side, conflict) = pick_login_unit(base.as_ref(), &Login::of(l), &Login::of(r));
+    let src = if side == Side::Local { l } else { r };
+    for c in std::iter::once(LOGIN_STAMP).chain(LOGIN_UNIT) {
         match src.row.get(c) {
             Some(v) => picked.row.insert(c.to_string(), v.clone()),
             None => picked.row.remove(c),
         };
     }
+    conflict
 }
 
 /// Tables that carry `sync_mtime`, and the child tables whose changes count as
@@ -582,8 +638,10 @@ fn merge_table(
                 // goes to the newer write.
                 (Some(b), Some(l), Some(r)) => {
                     let (resolution, side) = side(l, r);
-                    let (mut e, conflict) = merge_columns(b, l, r, side);
-                    keep_newest_login(&mut e, Some(l), Some(r), spec.table);
+                    let (mut e, mut conflict) = merge_columns(spec.table, b, l, r, side);
+                    if spec.table == LOGIN_TABLE {
+                        conflict |= apply_login_unit(&mut e, Some(b), l, r);
+                    }
                     provider_secret_follows_destination(spec.table, &mut e, [b, l, r]);
                     if !conflict {
                         out.insert(key.clone(), (e, side));
@@ -596,7 +654,9 @@ fn merge_table(
                 (None, Some(l), Some(r)) => {
                     let (resolution, side) = side(l, r);
                     let mut e = if side == Side::Local { l } else { r }.clone();
-                    keep_newest_login(&mut e, Some(l), Some(r), spec.table);
+                    if spec.table == LOGIN_TABLE {
+                        apply_login_unit(&mut e, None, l, r);
+                    }
                     (resolution, Some((e, side)))
                 }
                 _ => ("deleted", None),
@@ -614,7 +674,9 @@ fn merge_table(
         };
         if let Some((e, side)) = pick {
             let mut e = e.clone();
-            keep_newest_login(&mut e, l, r, spec.table);
+            if let (LOGIN_TABLE, Some(l), Some(r)) = (spec.table, l, r) {
+                apply_login_unit(&mut e, b, l, r);
+            }
             out.insert(key.clone(), (e, side));
         }
     }
@@ -775,13 +837,15 @@ fn pick3<'a, T: PartialEq>(
 /// column changed on one side takes that side's value; a column changed on
 /// both sides takes the `winner`'s. The owned permission rows count as one
 /// column. Returns the row and whether any column changed on both sides.
-fn merge_columns(b: &Entity, l: &Entity, r: &Entity, winner: Side) -> (Entity, bool) {
+fn merge_columns(table: &str, b: &Entity, l: &Entity, r: &Entity, winner: Side) -> (Entity, bool) {
     let w = if winner == Side::Local { l } else { r };
     let mut conflict = false;
     let mut row = Row::new();
     let cols: std::collections::BTreeSet<&String> = l.row.keys().chain(r.row.keys()).collect();
+    // The login unit is one value: `apply_login_unit` decides it after this merge.
+    let unit = |c: &str| table == LOGIN_TABLE && LOGIN_UNIT.contains(&c);
     for c in cols {
-        let v = if NOT_COMPARED.contains(&c.as_str()) {
+        let v = if NOT_COMPARED.contains(&c.as_str()) || unit(c) {
             w.row.get(c)
         } else {
             let (v, both) = pick3(b.row.get(c), l.row.get(c), r.row.get(c), w.row.get(c));
@@ -2071,7 +2135,7 @@ mod tests {
         // rotated the secret on the old issuer.
         let local = provider_row("https://b.example", None);
         let remote = provider_row("https://a.example", Some("s1"));
-        let (mut merged, _) = merge_columns(&base, &local, &remote, Side::Remote);
+        let (mut merged, _) = merge_columns("auth_providers", &base, &local, &remote, Side::Remote);
         assert_eq!(
             merged.row["issuer_url"],
             Value::Text("https://b.example".into())
@@ -2085,7 +2149,7 @@ mod tests {
         assert_eq!(merged.row["client_secret"], Value::Null);
         // The control: the secret rotated on the node that kept the issuer.
         let local = provider_row("https://a.example", Some("s0"));
-        let (mut merged, _) = merge_columns(&base, &local, &remote, Side::Remote);
+        let (mut merged, _) = merge_columns("auth_providers", &base, &local, &remote, Side::Remote);
         provider_secret_follows_destination(
             "auth_providers",
             &mut merged,
@@ -2846,6 +2910,12 @@ mod review3_tests {
                 .unwrap();
             db.create_external_identity(bob.id, p, "sub-b", None, None, None, true)
                 .unwrap();
+            db.conn
+                .execute(
+                    "UPDATE external_identities SET last_login = '2026-09-27 09:00:00'",
+                    [],
+                )
+                .unwrap();
         });
         let login = |path: &Path, at: &str, claims: &str| {
             open(path)
@@ -2894,3 +2964,11 @@ mod review3_tests {
 #[cfg(test)]
 #[path = "iam_merge_held_tests.rs"]
 mod held_tests;
+
+#[cfg(test)]
+#[path = "iam_merge_login_tests.rs"]
+mod login_tests;
+
+#[cfg(test)]
+#[path = "iam_merge_login_unit_tests.rs"]
+mod login_unit_tests;

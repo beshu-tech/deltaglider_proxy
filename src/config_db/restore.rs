@@ -650,6 +650,7 @@ fn restore_on(
             ident.display_name.as_deref(),
             ident.raw_claims.as_ref(),
             ident.email_verified,
+            super::auth_providers::LoginStamp::Restored(ident.last_login.as_deref()),
         )?;
         result.external_identities_created += 1;
     }
@@ -1126,6 +1127,49 @@ mod tests {
             .restore_iam(&backup, IamRestoreMode::Replace, None, None)
             .is_err());
         assert_eq!(names(&db), ["dana"]);
+    }
+
+    /// A restore keeps the backup's login time when it is a well-formed time
+    /// not later than now; any other value restores as no login time.
+    #[test]
+    fn a_restore_keeps_the_login_time_of_the_backup() {
+        for (stamp, want) in [
+            (Some("2026-11-01 08:00:00"), Some("2026-11-01 08:00:00")),
+            (None, None),
+            (Some("2026-11-01T08:00:00Z"), None),
+            (Some("9999-12-31 23:59:59"), None),
+            (Some("garbage"), None),
+        ] {
+            let (_d, db) = open();
+            let backup = IamBackup {
+                version: 2,
+                users: vec![backup_user(1, "dana", "AKDANA", vec![])],
+                groups: vec![],
+                auth_providers: vec![provider(9, "okta")],
+                mapping_rules: vec![],
+                external_identities: vec![crate::config_db::auth_providers::ExternalIdentity {
+                    id: 4,
+                    user_id: 1,
+                    provider_id: 9,
+                    external_sub: "sub-d".into(),
+                    email: Some("dana@corp.example".into()),
+                    display_name: None,
+                    last_login: stamp.map(str::to_string),
+                    raw_claims: None,
+                    created_at: String::new(),
+                    email_verified: true,
+                }],
+            };
+            db.restore_iam(&backup, IamRestoreMode::Replace, None, None)
+                .unwrap();
+            let got: Option<String> = db
+                .conn
+                .query_row("SELECT last_login FROM external_identities", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(got.as_deref(), want, "backup stamp {stamp:?}");
+        }
     }
 }
 

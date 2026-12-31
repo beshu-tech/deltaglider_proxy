@@ -221,6 +221,28 @@ impl ExternalIdentity {
 
 // ── ConfigDb CRUD implementations ──
 
+/// The login time a new sign-in link gets.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum LoginStamp<'a> {
+    /// A real sign-in: now.
+    Now,
+    /// A restored link: the backup's stamp when it is well formed and not
+    /// later than now, else none, so a restore never wins as a newer login.
+    Restored(Option<&'a str>),
+}
+
+/// Pure: is `text` a `datetime('now')` stamp (`YYYY-MM-DD HH:MM:SS`)?
+pub(crate) fn is_login_stamp(text: &str) -> bool {
+    let b = text.as_bytes();
+    b.len() == 19
+        && b.iter().enumerate().all(|(i, c)| match i {
+            4 | 7 => *c == b'-',
+            10 => *c == b' ',
+            13 | 16 => *c == b':',
+            _ => c.is_ascii_digit(),
+        })
+}
+
 impl ConfigDb {
     // ── Auth Providers ──
 
@@ -667,6 +689,7 @@ impl ConfigDb {
             display_name,
             raw_claims,
             email_verified,
+            LoginStamp::Now,
         )?;
         self.get_external_identity(id)
     }
@@ -683,13 +706,20 @@ impl ConfigDb {
         display_name: Option<&str>,
         raw_claims: Option<&serde_json::Value>,
         email_verified: bool,
+        stamp: LoginStamp<'_>,
     ) -> Result<i64, ConfigDbError> {
         let claims_json: Option<String> =
             raw_claims.map(|v| serde_json::to_string(v).unwrap_or_default());
+        let (now, kept) = match stamp {
+            LoginStamp::Now => (true, None),
+            LoginStamp::Restored(text) => (false, text.filter(|t| is_login_stamp(t))),
+        };
+        // A restored stamp later than now is no stamp: it would win every merge.
         conn.execute(
             "INSERT INTO external_identities (user_id, provider_id, external_sub, email, \
              display_name, last_login, raw_claims, email_verified) \
-             VALUES (?1, ?2, ?3, ?4, ?5, datetime('now'), ?6, ?7)",
+             VALUES (?1, ?2, ?3, ?4, ?5, CASE WHEN ?8 THEN datetime('now') \
+             WHEN ?9 <= datetime('now') THEN ?9 END, ?6, ?7)",
             params![
                 user_id,
                 provider_id,
@@ -698,6 +728,8 @@ impl ConfigDb {
                 display_name,
                 claims_json,
                 email_verified as i64,
+                now,
+                kept,
             ],
         )?;
         Ok(conn.last_insert_rowid())
@@ -845,6 +877,7 @@ impl ConfigDb {
             display_name,
             raw_claims,
             email_verified,
+            LoginStamp::Now,
         )?;
         tx.commit()?;
         Ok((
