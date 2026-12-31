@@ -980,6 +980,8 @@ pub(crate) struct MergeOutcome {
     remote: Snapshot,
     /// The local snapshot as it is on disk, before the split.
     on_disk: Snapshot,
+    /// A rebase: `local` is the base, and `on_disk` the old file.
+    rebased: bool,
 }
 
 impl MergeOutcome {
@@ -989,10 +991,10 @@ impl MergeOutcome {
     }
 
     /// THE local user ids whose sessions end. Rule 1 owns id moves: every on-disk id whose
-    /// holder uid changes or goes. Rule 2: a person renamed (split, `resolve_unique`),
-    /// disabled, or linked to a renamed provider.
+    /// holder uid changes or goes. Rule 2: a person of this node's side (the disk file in
+    /// a rebase) renamed (split, `resolve_unique`), disabled, or linked to a renamed provider.
     fn stale_user_ids(&self, new_ids: Option<&HashMap<String, i64>>) -> Vec<i64> {
-        let (local, remote, merged) = (&self.local, &self.remote, &self.merged);
+        let (remote, merged) = (&self.remote, &self.merged);
         let holder: HashMap<i64, &String> = new_ids
             .into_iter()
             .flatten()
@@ -1006,10 +1008,14 @@ impl MergeOutcome {
             .filter_map(|(uid, e)| e.id.filter(|id| holder.get(id) != Some(&uid)))
             .collect();
         let col = |e: &Entity, c: &str| e.row.get(c).cloned();
-        let renamed_providers: HashSet<&String> = local
-            .get("auth_providers")
-            .into_iter()
-            .flatten()
+        // In a rebase `local` is the base, whose ids are not this node's.
+        let own = if self.rebased {
+            &self.on_disk
+        } else {
+            &self.local
+        };
+        let rows = |t: &str| own.get(t).into_iter().flatten();
+        let renamed_providers: HashSet<&String> = rows("auth_providers")
             .filter(|(uid, e)| {
                 merged
                     .get("auth_providers")
@@ -1025,7 +1031,7 @@ impl MergeOutcome {
             .filter(|(_, (e, _))| renamed_providers.contains(&text(e.row.get("provider_id"))))
             .map(|(_, (e, _))| text(e.row.get("user_id")))
             .collect();
-        for (uid, e) in local.get("users").into_iter().flatten() {
+        for (uid, e) in rows("users") {
             let Some(old) = e.id else { continue };
             let peer_name = remote
                 .get("users")
@@ -1099,6 +1105,7 @@ impl MergeOutcome {
             local,
             remote,
             on_disk,
+            rebased: old.is_some(),
         }
     }
 }

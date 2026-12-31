@@ -2214,6 +2214,29 @@ fn member(db: &ConfigDb, group: &str, user_name: &str) -> bool {
         > 0
 }
 
+/// The base disables a person whom the live file, put back from an older copy,
+/// has enabled: the rebase ends that person's sessions.
+#[test]
+fn a_rebase_ends_the_sessions_of_a_person_the_base_disabled() {
+    let t = trio(|db| {
+        db.create_external_user("ext", "AKEXT00000000001", "s")
+            .unwrap();
+    });
+    let dir = t.base.parent().unwrap().to_path_buf();
+    let bucket = dir.join("bucket.db");
+    open(&t.remote)
+        .conn
+        .execute("UPDATE users SET enabled = 0 WHERE name = 'ext'", [])
+        .unwrap();
+    upload(&t.remote, &bucket, &t.base, 2);
+    let ext = user(&open(&t.local), "ext");
+    let report = open(&t.local)
+        .merge_iam_from(&bucket, Some(&t.base), PASS, 0)
+        .unwrap();
+    assert!(report.live_older_than_base, "{report:?}");
+    assert!(report.stale_user_ids.contains(&ext), "{report:?}");
+}
+
 /// A peer deletes a user and an admin membership after this node's base; the
 /// live file is then put back from an older copy. Neither comes back.
 #[test]
