@@ -834,7 +834,12 @@ fn a_held_group_names_every_permission_its_restore_grants_again() {
     })
     .to_string();
     seed_held(&db, "groups:a", "groups", &group);
-    seed_held(&db, "groups:b", "groups", r#"{"row": {"name": "ops"}}"#);
+    seed_held(
+        &db,
+        "groups:b",
+        "groups",
+        r#"{"row": {"name": "ops", "description": null}, "children": []}"#,
+    );
     let rows = db.load_held_rows(IamMode::Gui).unwrap();
     assert_eq!(
         rows[0].label,
@@ -842,6 +847,223 @@ fn a_held_group_names_every_permission_its_restore_grants_again() {
          (2) Deny delete on * with conditions"
     );
     assert_eq!(rows[1].label, "Group ops with no permission rule");
+}
+
+/// Review proof (s57b): a held group whose permission rows are malformed was
+/// restored with a Deny turned into an Allow and a condition dropped.
+#[test]
+fn a_malformed_permission_row_never_restores_wider() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open(&dir.path().join("p.db"));
+    // A Deny child without `effect`, and an Allow whose conditions do not parse.
+    let group = serde_json::json!({
+        "table": "groups",
+        "row": { "name": "eng", "description": "" },
+        "children": [
+            { "actions": "[\"delete\"]", "resources": "[\"prod/*\"]" },
+            { "effect": "Allow", "actions": "[\"read\"]", "resources": "[\"*\"]",
+              "conditions_json": "{not json" },
+        ],
+    })
+    .to_string();
+    seed_held(&db, "groups:p", "groups", &group);
+    let rows = db.load_held_rows(IamMode::Gui).unwrap();
+    assert_eq!(rows[0].kind, "unreadable", "{:?}", rows[0]);
+    let refused = db.restore_held_row("groups:p").unwrap_err();
+    assert!(matches!(refused, ConfigDbError::Refused(_)), "{refused}");
+    assert!(db.load_groups().unwrap().iter().all(|g| g.name != "eng"));
+}
+
+/// Every column that a restore reads must be present with its type; nothing defaults.
+#[test]
+fn a_held_row_with_a_missing_or_mistyped_column_is_unreadable() {
+    use serde_json::{Map, Value};
+    let dir = tempfile::tempdir().unwrap();
+    let db = open(&dir.path().join("c.db"));
+    let group = |child: Value| {
+        serde_json::json!({ "row": { "name": "eng", "description": "" }, "children": [child] })
+            .to_string()
+    };
+    let ok_child = serde_json::json!({ "effect": "Deny", "actions": "[\"delete\"]",
+        "resources": "[\"prod/*\"]", "conditions_json": null });
+    let mut rule = serde_json::json!({ "row": { "group_id": "eng", "match_field": "email",
+        "match_type": "email_domain", "match_value": "acme.example", "priority": 0,
+        "provider_id": null } });
+    let rule_with = |edit: &dyn Fn(&mut Map<String, Value>)| {
+        let mut r = rule.clone();
+        edit(r["row"].as_object_mut().unwrap());
+        r.to_string()
+    };
+    let with = |edit: &dyn Fn(&mut Map<String, Value>)| {
+        let mut c = ok_child.clone();
+        edit(c.as_object_mut().unwrap());
+        group(c)
+    };
+    let bad: Vec<(&str, String)> = vec![
+        (
+            "groups",
+            with(&|c| {
+                c.remove("effect");
+            }),
+        ),
+        (
+            "groups",
+            with(&|c| {
+                c.insert("effect".into(), "deny".into());
+            }),
+        ),
+        (
+            "groups",
+            with(&|c| {
+                c.insert("conditions_json".into(), "{not json".into());
+            }),
+        ),
+        (
+            "groups",
+            with(&|c| {
+                c.insert("conditions_json".into(), 7.into());
+            }),
+        ),
+        (
+            "groups",
+            with(&|c| {
+                c.insert("actions".into(), "not a list".into());
+            }),
+        ),
+        (
+            "groups",
+            with(&|c| {
+                c.insert("actions".into(), "[1]".into());
+            }),
+        ),
+        (
+            "groups",
+            with(&|c| {
+                c.insert("actions".into(), "[\"fly\"]".into());
+            }),
+        ),
+        (
+            "groups",
+            with(&|c| {
+                c.remove("resources");
+            }),
+        ),
+        (
+            "groups",
+            with(&|c| {
+                c.insert("resources".into(), "[]".into());
+            }),
+        ),
+        (
+            "groups",
+            r#"{"row": {"name": "eng", "description": ""}}"#.to_string(),
+        ),
+        (
+            "groups",
+            r#"{"row": {"description": ""}, "children": []}"#.to_string(),
+        ),
+        (
+            "group_mapping_rules",
+            rule_with(&|r| {
+                r.remove("match_value");
+            }),
+        ),
+        (
+            "group_mapping_rules",
+            rule_with(&|r| {
+                r.remove("match_type");
+            }),
+        ),
+        (
+            "group_mapping_rules",
+            rule_with(&|r| {
+                r.insert("match_field".into(), 1.into());
+            }),
+        ),
+        (
+            "group_mapping_rules",
+            rule_with(&|r| {
+                r.remove("provider_id");
+            }),
+        ),
+        (
+            "group_mapping_rules",
+            rule_with(&|r| {
+                r.insert("priority".into(), "0".into());
+            }),
+        ),
+        (
+            "group_mapping_rules",
+            rule_with(&|r| {
+                r.remove("group_id");
+            }),
+        ),
+        (
+            "group_members",
+            r#"{"row": {"group_id": "eng"}}"#.to_string(),
+        ),
+    ];
+    for (i, (table, payload)) in bad.iter().enumerate() {
+        seed_held(&db, &format!("{table}:{i:02}"), table, payload);
+    }
+    seed_held(&db, "groups:ok", "groups", &group(ok_child.clone()));
+    rule["row"]["provider_id"] = "okta".into();
+    seed_held(
+        &db,
+        "group_mapping_rules:ok",
+        "group_mapping_rules",
+        &rule.to_string(),
+    );
+    let rows = db.load_held_rows(IamMode::Gui).unwrap();
+    let wrong: Vec<_> = rows
+        .iter()
+        .filter(|r| (r.kind == "unreadable") == r.key.ends_with(":ok"))
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert_eq!(rows.len(), bad.len() + 2);
+    db.restore_held_row("groups:ok").unwrap().unwrap();
+    let eng = db
+        .load_groups()
+        .unwrap()
+        .into_iter()
+        .find(|g| g.name == "eng")
+        .unwrap();
+    assert_eq!(eng.permissions.len(), 1);
+    assert_eq!(eng.permissions[0].effect, "Deny");
+}
+
+/// A key that is not text is listed (so the count and the list agree) under a
+/// key that discard takes; such a row is never restored.
+#[test]
+fn a_held_row_with_a_key_that_is_not_text_is_listed_and_discarded() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open(&dir.path().join("k.db"));
+    db.create_group("eng", "", &[]).unwrap();
+    db.conn
+        .execute(
+            "INSERT INTO iam_held_rows (hold_key, source_table, payload) \
+             VALUES (X'00FF', 'group_mapping_rules', ?1), (NULL, 'group_mapping_rules', ?1)",
+            [held_rule_payload("eng")],
+        )
+        .unwrap();
+    let rows = db.load_held_rows(IamMode::Gui).unwrap();
+    assert_eq!(rows.len() as i64, db.held_row_count().unwrap());
+    let mut keys: Vec<(&str, &str)> = rows.iter().map(|r| (r.key.as_str(), r.kind)).collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            ("unreadable:", "unreadable"),
+            ("unreadable:00FF", "unreadable")
+        ]
+    );
+    for key in ["unreadable:00FF", "unreadable:"] {
+        let refused = db.restore_held_row(key).unwrap_err();
+        assert!(matches!(refused, ConfigDbError::Refused(_)), "{refused}");
+        db.discard_held_row(key).unwrap().unwrap();
+    }
+    assert_eq!(held_count(&db), 0);
+    assert_eq!(count(&db, RULE, "acme.example"), 0);
 }
 
 mod property {
