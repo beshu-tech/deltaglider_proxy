@@ -15,13 +15,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use crate::config_db::auth_providers::{
-    AuthProviderConfig, CreateAuthProviderRequest, CreateMappingRuleRequest,
+    AuthProviderConfig, CreateAuthProviderRequest, CreateMappingRuleRequest, SignInSubject,
     UpdateAuthProviderRequest, UpdateMappingRuleRequest,
 };
 use crate::config_db::{Unattended, WriteActor};
 use crate::iam::external_auth::mapping;
 use crate::iam::external_auth::types::ExternalAuthError;
-use crate::iam::external_auth::SignInBlocked;
+use crate::iam::external_auth::{IssuerId, SignInBlocked};
 use crate::iam::keygen;
 use crate::rate_limiter;
 use crate::session::AuthMethod;
@@ -495,7 +495,16 @@ pub async fn oauth_callback(
     // Find or create the local user. `synced_change`: the login changed a
     // row that peers must see (not only `last_login` / `raw_claims`).
     let mut synced_change = false;
-    let (user, _is_new) = match db.find_external_identity(provider_config.id, &identity.subject) {
+    // The gate proved that this row's issuer validated the token.
+    let Some(subject) = SignInSubject::validated_by(&provider_config, &identity.subject) else {
+        drop(db);
+        return callback_failed(
+            SignInFailure::ServerError,
+            Some(&pending.provider_name),
+            &req_headers,
+        );
+    };
+    let (user, _is_new) = match db.find_external_identity(&subject) {
         Ok(Some(ext_id)) => {
             // Returning user — update their external identity
             synced_change |= ext_id.login_changes_synced_fields(
@@ -557,8 +566,7 @@ pub async fn oauth_callback(
                     display_name,
                     &ak,
                     &sk,
-                    provider_config.id,
-                    &identity.subject,
+                    &subject,
                     identity.email.as_deref(),
                     identity.name.as_deref(),
                     Some(&identity.raw_claims),
@@ -917,6 +925,25 @@ pub async fn create_provider(
         .into_response()
 }
 
+/// What a provider edit did to its issuer and sign-in links.
+struct IssuerEdit {
+    /// The provider name before the edit (its sessions carry it).
+    name: String,
+    old: IssuerId,
+    new: IssuerId,
+    /// Links of the old issuer: moved when `kept`, else inactive.
+    links: usize,
+    kept: bool,
+}
+
+/// The host of an issuer URL, for audit lines.
+fn issuer_host(issuer: &IssuerId) -> String {
+    reqwest::Url::parse(issuer.as_str())
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string))
+        .unwrap_or_else(|| issuer.to_string())
+}
+
 /// The check and the write of a provider edit, under ONE config DB lock:
 /// the row that is judged is the row that is written.
 async fn update_provider_row(
@@ -924,7 +951,8 @@ async fn update_provider_row(
     id: i64,
     sent: &RowPrecondition,
     body: &UpdateAuthProviderRequest,
-) -> Result<AuthProviderConfig, Response> {
+    req_headers: &HeaderMap,
+) -> Result<(AuthProviderConfig, Option<IssuerEdit>), Response> {
     let refused = |e: AdminError| e.into_response();
     let db = state
         .config_db
@@ -934,10 +962,44 @@ async fn update_provider_row(
     let current = db.get_auth_provider(id).map_err(|e| refused(e.into()))?;
     let row = check_if_match(sent, &current).map_err(refused)?;
     check_provider_update(&current, body).map_err(invalid_provider)?;
-    db.update_auth_provider(&row, body).map_err(|e| {
+    let (old, new) = (
+        current.issuer(),
+        body.issuer_url.as_deref().map(IssuerId::parse),
+    );
+    let edit = match new.filter(|n| *n != old) {
+        None => None,
+        Some(new) => {
+            let links = db
+                .links_of_issuer(id, &old)
+                .map_err(|e| refused(e.into()))?;
+            let clash = if body.keep_links {
+                db.kept_links_conflicts(id, &old, &new)
+                    .map_err(|e| refused(e.into()))?
+            } else {
+                Vec::new()
+            };
+            if !clash.is_empty() {
+                audit_log(
+                    "provider_links_kept_refused",
+                    "",
+                    &format!("{}: {} conflicts", current.name, clash.len()),
+                    req_headers,
+                );
+            }
+            Some(IssuerEdit {
+                name: current.name.to_string(),
+                old,
+                new,
+                links,
+                kept: body.keep_links,
+            })
+        }
+    };
+    let updated = db.update_auth_provider(&row, body).map_err(|e| {
         tracing::warn!("Failed to update auth provider {id}: {e}");
         refused(e.into())
-    })
+    })?;
+    Ok((updated, edit))
 }
 
 /// PUT /api/admin/ext-auth/providers/:id — update a provider.
@@ -948,12 +1010,38 @@ pub async fn update_provider(
     sent: RowPrecondition,
     VersionedJson(body): VersionedJson<UpdateAuthProviderRequest>,
 ) -> Response {
-    let updated = match update_provider_row(&state, id, &sent, &body).await {
+    let (updated, edit) = match update_provider_row(&state, id, &sent, &body, &req_headers).await {
         Ok(p) => p,
         Err(refusal) => return refusal,
     };
 
     audit_log("update_auth_provider", "", &updated.name, &req_headers);
+    if let Some(edit) = edit {
+        let (old, new) = (issuer_host(&edit.old), issuer_host(&edit.new));
+        let inactive = if edit.kept { 0 } else { edit.links };
+        audit_log(
+            "provider_issuer_changed",
+            "",
+            &format!(
+                "{}: {old} -> {new}, {inactive} links inactive",
+                updated.name
+            ),
+            &req_headers,
+        );
+        if edit.kept {
+            audit_log(
+                "provider_links_kept",
+                "",
+                &format!("{}: {} links moved", updated.name, edit.links),
+                &req_headers,
+            );
+        }
+        // The links changed: no session of the old issuer acts on.
+        state.sessions.revoke_external_provider(&edit.name);
+        state
+            .sessions
+            .revoke_external_provider(updated.name.as_str());
+    }
     // The row is durable: the peers get it also when the rebuild fails.
     trigger_config_sync(&state);
     if let Err(status) = rebuild_external_auth(&state).await {
@@ -2347,8 +2435,11 @@ mod tests {
                 "alice",
                 "AKA",
                 "sa",
-                provider.id,
-                "sub-alice",
+                &crate::config_db::auth_providers::SignInSubject::validated_by(
+                    &provider,
+                    "sub-alice",
+                )
+                .unwrap(),
                 Some("alice@x.io"),
                 None,
                 None,
@@ -2375,7 +2466,7 @@ mod tests {
         // Alice signs in again: her identity is found (no rule check), her user is enabled,
         // no rule matches, and the merge keeps her group.
         assert!(db
-            .find_external_identity(provider.id, "sub-alice")
+            .find_link_for_tests(provider.id, "sub-alice")
             .unwrap()
             .is_some());
         assert!(db.get_user_by_id(user.id).unwrap().enabled);
@@ -2393,7 +2484,7 @@ mod tests {
         // Bob is new and matched only that rule: refused, unless the provider lets in unmapped people, and he gets no group.
         let bob = person("sub-bob", "bob@x.io");
         assert!(db
-            .find_external_identity(provider.id, "sub-bob")
+            .find_link_for_tests(provider.id, "sub-bob")
             .unwrap()
             .is_none());
         let bob_groups =
@@ -2696,5 +2787,180 @@ mod provider_test_tests {
         assert!(test_form(br#"{"issuer_url":"https://i"}"#).is_ok());
         assert!(test_form(b"{not json").is_err());
         assert!(test_form(br#"{"issuer":"typo"}"#).is_err());
+    }
+}
+
+#[cfg(test)]
+mod issuer_edit_tests {
+    use super::*;
+    use crate::api::admin::extract::AdminPath;
+    use crate::api::admin::row_version::{RowPrecondition, VersionedJson};
+    use crate::audit::{recent_audit, ring_limit};
+    use crate::session::{AuthMethod, SessionKind};
+    use axum::extract::FromRequestParts;
+
+    const A: &str = "https://idp-a.example.com";
+    const B: &str = "https://idp-b.example.com";
+
+    /// State with provider okta at A, alice and bob linked under A, and one
+    /// session of alice through okta and one of bob through `other`.
+    async fn state(dir: &std::path::Path) -> (Arc<AdminState>, i64, [String; 2]) {
+        let mut state = AdminState::for_tests(dir).await;
+        let db = crate::config_db::ConfigDb::in_memory("test-pass").unwrap();
+        let p = db
+            .create_auth_provider(&CreateAuthProviderRequest {
+                name: "okta".parse().unwrap(),
+                provider_type: "oidc".into(),
+                enabled: true,
+                priority: 0,
+                display_name: None,
+                client_id: Some("cid".into()),
+                client_secret: None,
+                issuer_url: Some(A.into()),
+                scopes: "openid".into(),
+                extra_config: None,
+            })
+            .unwrap()
+            .id;
+        for (name, key, sub) in [
+            ("alice", "AKALICE000000001", "sub-1"),
+            ("bob", "AKBOB00000000001", "sub-2"),
+        ] {
+            let u = db
+                .test_iam()
+                .create_external_user(name, key, "secret")
+                .unwrap();
+            db.create_external_identity(u.id, p, sub, None, None, None, true)
+                .unwrap();
+        }
+        Arc::get_mut(&mut state).unwrap().config_db = Some(Arc::new(tokio::sync::Mutex::new(db)));
+        let session = |provider: &str, id: i64| {
+            state.sessions.create_session(
+                None,
+                AuthMethod::External {
+                    provider_name: provider.into(),
+                    user: crate::iam::user_ref::UserRef::bound_for_tests(id),
+                },
+                SessionKind::S3BrowserLift,
+            )
+        };
+        let tokens = [session("okta", 1), session("other", 2)];
+        (state, p, tokens)
+    }
+
+    async fn put(state: &Arc<AdminState>, p: i64, ua: &str, body: serde_json::Value) -> StatusCode {
+        let (mut parts, ()) = axum::http::Request::builder()
+            .header(header::IF_MATCH, "*")
+            .body(())
+            .unwrap()
+            .into_parts();
+        let sent = RowPrecondition::from_request_parts(&mut parts, &())
+            .await
+            .unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(header::USER_AGENT, ua.parse().unwrap());
+        update_provider(
+            State(state.clone()),
+            AdminPath(p),
+            headers,
+            sent,
+            VersionedJson(serde_json::from_value(body).unwrap()),
+        )
+        .await
+        .status()
+    }
+
+    fn audited(ua: &str) -> Vec<(String, String)> {
+        let mut got: Vec<(String, String)> = recent_audit(ring_limit())
+            .into_iter()
+            .filter(|e| e.ua == ua && e.action != "update_auth_provider")
+            .map(|e| (e.action, e.target))
+            .collect();
+        got.sort();
+        got
+    }
+
+    #[tokio::test]
+    async fn an_issuer_change_ends_the_providers_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, p, [okta, other]) = state(dir.path()).await;
+        let ua = "issuer-edit-test-plain";
+        assert_eq!(
+            put(
+                &state,
+                p,
+                ua,
+                serde_json::json!({ "issuer_url": format!("{A}/") })
+            )
+            .await,
+            StatusCode::OK
+        );
+        assert!(
+            state.sessions.validate(&okta, None),
+            "a trailing `/` is no change"
+        );
+        assert!(audited(ua).is_empty(), "{:?}", audited(ua));
+        assert_eq!(
+            put(&state, p, ua, serde_json::json!({ "issuer_url": B })).await,
+            StatusCode::OK
+        );
+        assert!(
+            !state.sessions.validate(&okta, None),
+            "the okta session ends"
+        );
+        assert!(
+            state.sessions.validate(&other, None),
+            "another provider's stays"
+        );
+        assert_eq!(
+            audited(ua),
+            vec![(
+                "provider_issuer_changed".into(),
+                "okta: idp-a.example.com -> idp-b.example.com, 2 links inactive".into()
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn keep_links_is_audited_and_a_conflict_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, p, _) = state(dir.path()).await;
+        let ua = "issuer-edit-test-keep";
+        let keep = |to: &str| serde_json::json!({ "issuer_url": to, "keep_links": true });
+        assert_eq!(put(&state, p, ua, keep(B)).await, StatusCode::OK);
+        assert_eq!(
+            audited(ua),
+            vec![
+                (
+                    "provider_issuer_changed".into(),
+                    "okta: idp-a.example.com -> idp-b.example.com, 0 links inactive".into()
+                ),
+                ("provider_links_kept".into(), "okta: 2 links moved".into()),
+            ]
+        );
+        {
+            let db = state.config_db.as_ref().unwrap().lock().await;
+            let carol = db
+                .test_iam()
+                .create_external_user("carol", "AKCAROL000000001", "s")
+                .unwrap();
+            let req = serde_json::from_value(serde_json::json!({ "issuer_url": A })).unwrap();
+            db.update_auth_provider(
+                &crate::api::admin::row_version::CheckedRow::for_tests(p),
+                &req,
+            )
+            .unwrap();
+            db.create_external_identity(carol.id, p, "sub-1", None, None, None, true)
+                .unwrap();
+        }
+        let ua = "issuer-edit-test-refused";
+        assert_eq!(put(&state, p, ua, keep(B)).await, StatusCode::CONFLICT);
+        assert_eq!(
+            audited(ua),
+            vec![(
+                "provider_links_kept_refused".into(),
+                "okta: 1 conflicts".into()
+            )]
+        );
     }
 }

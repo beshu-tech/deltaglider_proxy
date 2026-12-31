@@ -7,7 +7,8 @@
 //! the admin gate: the session's next request must still be an admin's.
 
 use super::auth_providers::{
-    CreateMappingRuleRequest, ExternalIdentity, GroupMappingRule, UpdateMappingRuleRequest,
+    CreateMappingRuleRequest, ExternalIdentity, GroupMappingRule, SignInSubject,
+    UpdateMappingRuleRequest,
 };
 use super::restore::{BootstrapPair, IamBackup, IamRestoreMode, ImportResult};
 use super::{ConfigDb, ConfigDbError};
@@ -99,7 +100,7 @@ iam_mutators! {
     fn delete_group_mapping_rule(&self, row: &CheckedRow<GroupMappingRule>) -> Result<(), ConfigDbError>;
     fn create_external_user(&self, name: &str, access_key_id: &str, secret_access_key: &str) -> Result<IamUser, ConfigDbError>;
     #[allow(clippy::too_many_arguments)]
-    fn provision_external_user(&self, name: &str, access_key_id: &str, secret_access_key: &str, provider_id: i64, external_sub: &str, email: Option<&str>, display_name: Option<&str>, raw_claims: Option<&serde_json::Value>, email_verified: bool) -> Result<(IamUser, ExternalIdentity), ConfigDbError>;
+    fn provision_external_user(&self, name: &str, access_key_id: &str, secret_access_key: &str, subject: &SignInSubject, email: Option<&str>, display_name: Option<&str>, raw_claims: Option<&serde_json::Value>, email_verified: bool) -> Result<(IamUser, ExternalIdentity), ConfigDbError>;
     fn add_sign_in_memberships(&self, user_id: i64, group_ids: &[i64]) -> Result<(), ConfigDbError>;
     fn apply_iam_reconcile(&self, diff: &IamDiff, current: &CurrentIam, bind: Option<&super::declarative::DeclaredNames>) -> Result<ReconcileStats, ConfigDbError>;
     fn restore_iam(&self, backup: &IamBackup, mode: IamRestoreMode, bootstrap: Option<&BootstrapPair<'_>>, keep_credential: Option<super::restore::KeepCredential<'_>>) -> Result<ImportResult, ConfigDbError>;

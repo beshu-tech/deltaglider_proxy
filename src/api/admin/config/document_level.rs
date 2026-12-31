@@ -1211,6 +1211,7 @@ access:
             external_identities: vec![EI {
                 user: "dana".into(),
                 provider: "okta".into(),
+                issuer: "https://idp.example.com".into(),
                 subject: "sub".into(),
                 email: None,
                 display_name: None,

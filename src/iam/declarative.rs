@@ -63,6 +63,7 @@ use crate::config_db::auth_providers::{AuthProviderConfig, GroupMappingRule};
 use crate::config_db::ConfigDb;
 use crate::iam::external_auth::mapping::{evaluate_mappings, filter_rules_for_email_verification};
 use crate::iam::external_auth::types::ExternalIdentityInfo;
+use crate::iam::external_auth::IssuerId;
 use crate::iam::permissions::{validate_permissions_with, ConditionPolicy};
 use crate::iam::{normalize_permissions, Group, IamUser, Permission};
 use schemars::JsonSchema;
@@ -169,6 +170,8 @@ pub struct DeclarativeMappingRule {
 pub struct DeclarativeExternalIdentity {
     pub user: String,
     pub provider: String,
+    /// The issuer that made the link (required): the link acts only for it.
+    pub issuer: String,
     /// Stable unique subject from the IdP (`external_sub`).
     pub subject: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -570,6 +573,7 @@ fn named_external_identities(
             Some(DeclarativeExternalIdentity {
                 user,
                 provider,
+                issuer: ident.issuer,
                 subject: ident.external_sub,
                 email: ident.email,
                 display_name: ident.display_name,
@@ -581,13 +585,14 @@ fn named_external_identities(
 }
 
 /// Pure: the YAML binding `y` is already stored as `stored` (same
-/// provider and subject, same user and facts). An absent
+/// provider, issuer and subject, same user and facts). An absent
 /// `email_verified` reads as `false`, as the reconcile writes it.
 fn binding_is_stored(
     y: &DeclarativeExternalIdentity,
     stored: &DeclarativeExternalIdentity,
 ) -> bool {
     y.provider == stored.provider
+        && IssuerId::parse(&y.issuer) == IssuerId::parse(&stored.issuer)
         && y.subject == stored.subject
         && y.user == stored.user
         && y.email == stored.email
@@ -1083,7 +1088,7 @@ fn diff_iam_unchecked(yaml: &DeclarativeIam, db: &CurrentIam) -> Result<IamDiff,
         MappingRulesAction::ReplaceWith(yaml.mapping_rules.clone())
     };
 
-    // #71: OAuth bindings are upserts by (provider, subject), never
+    // #71: OAuth bindings are upserts by (provider, issuer, subject), never
     // deletes. Only a binding that the DB does not already hold as-is
     // is carried, so the preview of an unchanged export counts none.
     // Empty (hand-authored YAML / redacted export) = "leave DB alone".
@@ -1112,6 +1117,13 @@ fn diff_iam_unchecked(yaml: &DeclarativeIam, db: &CurrentIam) -> Result<IamDiff,
     let db_provider_names: HashSet<&str> =
         db.auth_providers.iter().map(|p| p.name.as_str()).collect();
     for ident in &yaml.external_identities {
+        if IssuerId::parse(ident.issuer.trim()).as_str().is_empty() {
+            return Err(format!(
+                "external identity '{}' of user '{}' has no issuer — set `issuer` to \
+                 the issuer URL that made the sign-in link",
+                ident.subject, ident.user
+            ));
+        }
         if !yaml_user_names.contains(ident.user.as_str())
             && !db_user_names.contains(ident.user.as_str())
         {
@@ -1608,6 +1620,10 @@ pub fn validate_declarative_iam(db: &ConfigDb, yaml: &DeclarativeIam) -> Result<
 #[cfg(test)]
 #[path = "declarative_cull_tests.rs"]
 mod cull_tests;
+
+#[cfg(test)]
+#[path = "declarative_issuer_tests.rs"]
+mod issuer_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2548,6 +2564,7 @@ mod tests {
             .push(DeclarativeExternalIdentity {
                 user: user.into(),
                 provider: "okta".into(),
+                issuer: "https://okta.example.com".into(),
                 subject: format!("sub-{user}"),
                 email: Some(format!("{user}@corp.example")),
                 display_name: None,
@@ -3098,7 +3115,7 @@ mod tests {
                 display_name: None,
                 client_id: None,
                 client_secret: Some("cs".into()),
-                issuer_url: None,
+                issuer_url: Some("https://okta.example.com".into()),
                 scopes: "openid".into(),
                 extra_config: None,
             })
@@ -3145,7 +3162,7 @@ mod tests {
             .unwrap()
             .expect("provider restored");
         let ident = restored
-            .find_external_identity(reprovider.id, "sub-123")
+            .find_link_for_tests(reprovider.id, "sub-123")
             .unwrap()
             .expect("binding restored");
         assert_eq!(ident.user_id, reuser.id);
@@ -3231,6 +3248,7 @@ mod tests {
             external_identities: vec![DeclarativeExternalIdentity {
                 user: "ghost".into(),
                 provider: "okta".into(),
+                issuer: "https://idp.example.com".into(),
                 subject: "sub-1".into(),
                 email: None,
                 display_name: None,
@@ -3253,6 +3271,7 @@ mod tests {
         let stored = DeclarativeExternalIdentity {
             user: "dana".into(),
             provider: "corp".into(),
+            issuer: "https://idp.example.com".into(),
             subject: "sub-dana".into(),
             email: Some("dana@example.com".into()),
             display_name: None,

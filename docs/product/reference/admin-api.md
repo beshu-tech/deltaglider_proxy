@@ -359,8 +359,10 @@ Each list holds every such row, and an empty list says that there is none. The p
 | `GET` / `POST` | `/_/api/admin/ext-auth/mappings` | List / create group mapping rules |
 | `PUT` / `DELETE` | `/_/api/admin/ext-auth/mappings/:id` | Update / delete |
 | `POST` | `/_/api/admin/ext-auth/mappings/preview` | Preview which groups a given identity would be assigned |
-| `GET` | `/_/api/admin/ext-auth/identities` | List external identities (read-only, not gated) |
+| `GET` | `/_/api/admin/ext-auth/identities` | List external identities (read-only, not gated); each has the `issuer` that made it |
 | `POST` | `/_/api/admin/ext-auth/sync-memberships` | Re-evaluate mapping rules and sync group memberships |
+
+A sign-in link acts only for the issuer that made it, so a change of a provider's `issuer_url` stops the links of the old issuer, and it ends the sessions that signed in through the provider. To move the links to the new issuer instead, because both URLs name one identity provider, send `"keep_links": true` in the same `PUT`. When a subject of an old-issuer link already has a link of the new issuer, the proxy saves nothing and answers `409`, and the message names the users of those links.
 
 No response carries a provider's `client_secret`: it reads `****`. An OIDC provider's `extra_config` takes only the keys of the [provider settings table](authentication.md#oidc-provider-settings-extra_config), for example `allow_local` and `ca_cert_path` for an identity provider in a private network (see [How to set up SSO](../how-to/set-up-sso.md#an-identity-provider-in-a-private-network)). A body with any other key, or with a value of the wrong type, is refused with `400` and a message that names the key.
 
@@ -387,7 +389,7 @@ A zip restore writes `config.yaml` and `secrets.json` as one config write, and t
 Response on `POST` carries per-resource counters:
 `{users_created, users_skipped, users_renamed, users_need_secret, users_deleted, groups_created, groups_skipped, groups_deleted, memberships_created, external_identities_created, external_identities_skipped}`. `users_deleted` and `groups_deleted` count the rows that a `replace` restore removed. `users_renamed` lists the users that the restore imported under a new name, because another user already had the name. `users_need_secret` lists the users that the restore imported as disabled, because the backup holds no usable secret access key for them: a backup holds no secret for a key that came from a `${env:…}` reference. Set a new secret for each of these users, then enable the user. When a `full` restore replaced the admin password with the one of the backup, the answer has `bootstrap_password` with the sentence "The admin password is now the password of the backup." When a `full` restore kept the admin password although the backup holds another one, `bootstrap_password` is a sentence that gives the reason. When a restore of the configuration kept a bind setting of this node, the answer has `node_settings`: one sentence for each kept setting, with the value that the backup had. When a restore that applied the configuration queued re-encrypt jobs or had configuration warnings, the answer also has `warnings`: one sentence for each re-encrypt job that runs, and then each warning.
 
-`external_identities` are remapped through the imported user + provider ID maps. Orphaned records (user or provider didn't import) are dropped with a WARN log.
+`external_identities` are remapped through the imported user + provider ID maps. Each link keeps its `issuer`. A link of a backup from an older release, which has no `issuer`, takes the `iss` of its claims, else the `issuer_url` of its provider in the backup. Orphaned records (user or provider didn't import) are dropped with a WARN log.
 
 Legacy JSON-only import path is still supported for pre-v0.8.4 scripts.
 

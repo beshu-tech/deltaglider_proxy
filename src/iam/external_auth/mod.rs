@@ -11,6 +11,28 @@ pub mod oidc;
 pub mod settings;
 pub mod types;
 
+/// An OIDC issuer as the proxy compares it: the URL without trailing `/`.
+/// The ID-token check, the discovery check and every stored sign-in link use it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct IssuerId(String);
+
+impl IssuerId {
+    /// The issuer of a URL (`https://idp/` and `https://idp` are one issuer).
+    pub fn parse(url: &str) -> Self {
+        Self(url.trim_end_matches('/').to_string())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for IssuerId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 use parking_lot::RwLock;
 use rand::RngExt;
 use std::collections::HashMap;

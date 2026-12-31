@@ -527,6 +527,17 @@ impl SessionStore {
         before - sessions.len()
     }
 
+    /// End every external-login session made through provider `name`: its
+    /// issuer changed, so its sign-in links changed.
+    pub fn revoke_external_provider(&self, name: &str) -> usize {
+        let mut sessions = self.sessions.write();
+        let before = sessions.len();
+        sessions.retain(|_, info| {
+            !matches!(&info.auth_method, AuthMethod::External { provider_name, .. } if provider_name == name)
+        });
+        before - sessions.len()
+    }
+
     /// Force-logout EVERY session matching a revocation identity (IAM
     /// access_key_id or `provider:user_id` for external logins). Used when a
     /// key is compromised — rotating the key alone does NOT invalidate

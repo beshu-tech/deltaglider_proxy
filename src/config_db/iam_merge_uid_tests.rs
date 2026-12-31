@@ -933,7 +933,7 @@ fn pending_same_name_users_keep_their_own_links_and_groups() {
     assert_eq!(group_grants(&l, "AKBBBBBBBBBBBBB1"), one("r/*"));
     let pid = l.get_auth_provider_by_name("okta").unwrap().unwrap().id;
     let owner = |sub: &str| {
-        let id = l.find_external_identity(pid, sub).unwrap().unwrap().user_id;
+        let id = l.find_link_for_tests(pid, sub).unwrap().unwrap().user_id;
         l.get_user_by_id(id).unwrap().access_key_id
     };
     assert_eq!(owner("sub-l"), "AKAAAAAAAAAAAAA1");
@@ -1349,7 +1349,7 @@ mod model {
                     else {
                         return Ok(());
                     };
-                    let linked = db.find_external_identity(pid, &sub).unwrap().is_some();
+                    let linked = db.find_link_for_tests(pid, &sub).unwrap().is_some();
                     let taken = db.load_users().unwrap().iter().any(|u| u.name == "Alex");
                     if !linked && !taken {
                         let u = db.create_external_user("Alex", &k, "s").unwrap();
@@ -1601,7 +1601,12 @@ fn two_idp_people_on_v30_nodes(mirror: bool) {
         let db = open_unmigrated(&p);
         let pid = db.get_auth_provider_by_name("okta").unwrap().unwrap().id;
         let u = db.create_external_user("Alex", key, "s").unwrap();
-        db.create_external_identity(u.id, pid, sub, None, None, None, true)
+        db.conn
+            .execute(
+                "INSERT INTO external_identities (user_id, provider_id, external_sub, email_verified) \
+                 VALUES (?1, ?2, ?3, 1)",
+                rusqlite::params![u.id, pid, sub],
+            )
             .unwrap();
         p
     };
@@ -2408,7 +2413,7 @@ mod declarative_model {
                         return Ok(());
                     };
                     let sub = format!("sub-{s}");
-                    if db.find_external_identity(pid, &sub).unwrap().is_none() {
+                    if db.find_link_for_tests(pid, &sub).unwrap().is_none() {
                         let u = db
                             .create_external_user(
                                 &format!("ext{}", self.next),

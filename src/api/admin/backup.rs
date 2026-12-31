@@ -2295,16 +2295,8 @@ async fn apply_oauth_client_secrets(state: &Arc<AdminState>, secrets: &BackupSec
     for p in &providers {
         if let Some(cs) = secrets.oauth_client_secrets.get(p.name.as_str()) {
             let req = crate::config_db::auth_providers::UpdateAuthProviderRequest {
-                name: None,
-                provider_type: None,
-                enabled: None,
-                priority: None,
-                display_name: None,
-                client_id: None,
                 client_secret: Some(cs.clone()),
-                issuer_url: None,
-                scopes: None,
-                extra_config: None,
+                ..Default::default()
             };
             match db.update_auth_provider(&CheckedRow::restore(p), &req) {
                 Ok(_) => updated += 1,
@@ -3312,6 +3304,7 @@ storage:
                 id: 1,
                 user_id: 1,
                 provider_id: 1,
+                issuer: "https://accounts.google.com".into(),
                 external_sub: "google-123".into(),
                 email: Some("alice@company.com".into()),
                 display_name: Some("Alice".into()),

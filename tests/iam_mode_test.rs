@@ -752,10 +752,10 @@ access:
           resources: [\"releases/*\"]
 ";
     let with_old_ident = format!(
-        "{seed_with_member}  external_identities:\n    - user: dana\n      provider: corp\n      subject: sub-dana\n      email: old@example.com\n"
+        "{seed_with_member}  external_identities:\n    - user: dana\n      provider: corp\n      issuer: https://idp.example.com\n      subject: sub-dana\n      email: old@example.com\n"
     );
     let with_new_ident = format!(
-        "{seed_with_member}  external_identities:\n    - user: dana\n      provider: corp\n      subject: sub-dana\n      email: fresh@example.com\n"
+        "{seed_with_member}  external_identities:\n    - user: dana\n      provider: corp\n      issuer: https://idp.example.com\n      subject: sub-dana\n      email: fresh@example.com\n"
     );
     let v_before_ident = check(&with_old_ident).await;
     let resp = apply(&with_new_ident, None).await;

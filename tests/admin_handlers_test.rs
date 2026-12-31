@@ -4301,8 +4301,9 @@ async fn a_delete_is_refused_when_the_rows_it_takes_with_it_changed() {
     config_db_batch(
         &server,
         &format!(
-            "INSERT INTO external_identities (user_id, provider_id, external_sub, email) VALUES \
-             ({uid}, {pid}, 'sub-1', 'dana@r54.example'), ({uid}, {p2}, 'sub-2', 'dana@idp2.example');"
+            "INSERT INTO external_identities (user_id, provider_id, external_sub, email, issuer) \
+             VALUES ({uid}, {pid}, 'sub-1', 'dana@r54.example', ''), \
+             ({uid}, {p2}, 'sub-2', 'dana@idp2.example', '');"
         ),
     );
     let links = list("/ext-auth/identities").await;

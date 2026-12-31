@@ -36,6 +36,7 @@ use crate::iam::{
 
 use super::{ConfigDb, ConfigDbError};
 use crate::iam::external_auth::settings::ProviderSettings;
+use crate::iam::external_auth::IssuerId;
 
 impl ConfigDb {
     /// Apply a pre-computed [`IamDiff`] atomically. Assumes the diff
@@ -531,9 +532,11 @@ fn upsert_external_identities(
             // Idempotency: only count (and write) a binding whose stored
             // row differs. Re-applying an unchanged lossless export must
             // stay a no-op — the docstring promises it.
+            let issuer = IssuerId::parse(&ident.issuer);
             if external_identity_matches(
                 tx,
                 *pid,
+                &issuer,
                 &ident.subject,
                 *uid,
                 ident.email.as_deref(),
@@ -545,9 +548,10 @@ fn upsert_external_identities(
             }
             tx.execute(
                 "INSERT INTO external_identities \
-                 (user_id, provider_id, external_sub, email, display_name, raw_claims, email_verified) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
-                 ON CONFLICT(provider_id, external_sub) DO UPDATE SET \
+                 (user_id, provider_id, external_sub, email, display_name, raw_claims, \
+                 email_verified, issuer) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
+                 ON CONFLICT(provider_id, issuer, external_sub) DO UPDATE SET \
                    user_id = excluded.user_id, \
                    email = excluded.email, \
                    display_name = excluded.display_name, \
@@ -561,6 +565,7 @@ fn upsert_external_identities(
                     ident.display_name,
                     claims_json,
                     verified as i32,
+                    issuer.as_str(),
                 ],
             )?;
             stats.external_identities_applied += 1;
@@ -685,6 +690,7 @@ fn query_user_id_by_access_key(
 fn external_identity_matches(
     tx: &rusqlite::Connection,
     provider_id: i64,
+    issuer: &IssuerId,
     subject: &str,
     user_id: i64,
     email: Option<&str>,
@@ -695,8 +701,9 @@ fn external_identity_matches(
     let existing = tx
         .query_row(
             "SELECT user_id, email, display_name, raw_claims, email_verified \
-             FROM external_identities WHERE provider_id = ?1 AND external_sub = ?2",
-            params![provider_id, subject],
+             FROM external_identities \
+             WHERE provider_id = ?1 AND issuer = ?2 AND external_sub = ?3",
+            params![provider_id, issuer.as_str(), subject],
             |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
@@ -813,7 +820,7 @@ users:
 mapping_rules:
   - { provider: corp, match_type: email_domain, match_value: example.com, group: Engineering }
 external_identities:
-  - { user: dana, provider: corp, subject: sub-dana, email: dana@example.com }
+  - { user: dana, provider: corp, issuer: "https://idp.example.com", subject: sub-dana, email: dana@example.com }
 "#,
         );
         let s = reconcile_declarative_iam_at_boot(&db.test_iam(), &first).unwrap();

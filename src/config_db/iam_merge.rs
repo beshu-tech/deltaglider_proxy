@@ -48,6 +48,7 @@
 //! that no longer name the same user, to end live sessions bound to them.
 
 use super::{is_safe_sql_ident, ConfigDb, ConfigDbError, SCHEMA_VERSION};
+use crate::iam::external_auth::IssuerId;
 use rusqlite::types::Value;
 use rusqlite::Connection;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -413,7 +414,7 @@ const SPECS: &[Spec] = &[
     },
     Spec {
         table: "external_identities",
-        key: Key::Columns(&["provider_id", "external_sub"]),
+        key: Key::Columns(&["provider_id", "issuer", "external_sub"]),
         has_id: true,
         fks: &[
             ("user_id", Parent::Users),
@@ -1024,7 +1025,8 @@ impl MergeOutcome {
 
     /// THE local user ids whose sessions end. Rule 1 owns id moves: every on-disk id whose
     /// holder uid changes or goes. Rule 2: a person of this node's side (the disk file in
-    /// a rebase) renamed (split, `resolve_unique`), disabled, or linked to a renamed provider.
+    /// a rebase) renamed (split, `resolve_unique`), disabled, or linked to a provider whose
+    /// name or issuer changed.
     fn stale_user_ids(&self, new_ids: Option<&HashMap<String, i64>>) -> Vec<i64> {
         let (remote, merged) = (&self.remote, &self.merged);
         let holder: HashMap<i64, &String> = new_ids
@@ -1047,12 +1049,15 @@ impl MergeOutcome {
             &self.local
         };
         let rows = |t: &str| own.get(t).into_iter().flatten();
+        let issuer = |e: &Entity| IssuerId::parse(&text(e.row.get("issuer_url")));
         let renamed_providers: HashSet<&String> = rows("auth_providers")
             .filter(|(uid, e)| {
                 merged
                     .get("auth_providers")
                     .and_then(|t| t.get(*uid))
-                    .is_some_and(|(m, _)| col(m, "name") != col(e, "name"))
+                    .is_some_and(|(m, _)| {
+                        col(m, "name") != col(e, "name") || issuer(m) != issuer(e)
+                    })
             })
             .map(|(uid, _)| uid)
             .collect();
@@ -2150,12 +2155,12 @@ mod tests {
         assert_eq!(report.stale_user_ids, vec![alice.id]);
 
         let ext = local
-            .find_external_identity(provider, "sub-alice")
+            .find_link_for_tests(provider, "sub-alice")
             .unwrap()
             .unwrap();
         assert_eq!(ext.user_id, alice_now, "the identity follows alice");
         let ext = local
-            .find_external_identity(provider, "sub-bob")
+            .find_link_for_tests(provider, "sub-bob")
             .unwrap()
             .unwrap();
         assert_eq!(ext.user_id, bob_id);
@@ -2849,8 +2854,8 @@ mod merge_identity_tests {
         local
             .merge_iam_from(&t.remote, Some(&t.base), PASS, 0)
             .unwrap();
-        let ix = local.find_external_identity(p, "sub-x").unwrap().unwrap();
-        let iy = local.find_external_identity(p, "sub-y").unwrap().unwrap();
+        let ix = local.find_link_for_tests(p, "sub-x").unwrap().unwrap();
+        let iy = local.find_link_for_tests(p, "sub-y").unwrap().unwrap();
         assert_ne!(
             ix.user_id, iy.user_id,
             "two IdP subjects are bound to one IAM user after the merge"
@@ -2945,7 +2950,7 @@ mod merge_identity_tests {
         tick();
         {
             let remote = open(&t.remote);
-            let ext = remote.find_external_identity(p, "sub-b").unwrap().unwrap();
+            let ext = remote.find_link_for_tests(p, "sub-b").unwrap().unwrap();
             remote
                 .update_external_identity(ext.id, Some("bob@corp"), None, None, true)
                 .unwrap();
@@ -2953,7 +2958,7 @@ mod merge_identity_tests {
         let report = local
             .merge_iam_from(&t.remote, Some(&t.base), PASS, 0)
             .unwrap();
-        let ext = local.find_external_identity(p, "sub-b").unwrap();
+        let ext = local.find_link_for_tests(p, "sub-b").unwrap();
         assert!(
             ext.is_some_and(|e| e.user_id == user_id(&local, "robert")),
             "the identity binding is gone (conflicts reported: {:?})",

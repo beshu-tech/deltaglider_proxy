@@ -1232,9 +1232,48 @@ CREATE TRIGGER trg_users_bind_update AFTER UPDATE OF uid, id ON users BEGIN
 END;
 ";
 
-/// v32 -> v33: the node-local user bindings ([`USER_BINDINGS_SQL`]); every user
-/// with a uid gets a token.
+/// Each sign-in link names the issuer that made it: the `iss` of its last
+/// sign-in's claims, else its provider's issuer, without a trailing `/`.
+/// SQLite cannot change a UNIQUE constraint, so the table is rebuilt with
+/// its index and triggers.
+const LINK_ISSUER_SQL: &str = "
+CREATE TABLE external_identities_v33 (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    provider_id INTEGER NOT NULL REFERENCES auth_providers(id) ON DELETE CASCADE,
+    issuer TEXT NOT NULL,
+    external_sub TEXT NOT NULL,
+    email TEXT,
+    display_name TEXT,
+    last_login TEXT,
+    raw_claims TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    email_verified INTEGER NOT NULL DEFAULT 0,
+    sync_mtime INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(provider_id,issuer,external_sub)
+);
+INSERT INTO external_identities_v33 (id, user_id, provider_id, issuer, external_sub, email,
+    display_name, last_login, raw_claims, created_at, email_verified, sync_mtime)
+  SELECT e.id, e.user_id, e.provider_id,
+    rtrim(coalesce(
+      CASE WHEN json_valid(e.raw_claims) THEN nullif(json_extract(e.raw_claims, '$.iss'), '') END,
+      p.issuer_url, ''), '/'),
+    e.external_sub, e.email, e.display_name, e.last_login, e.raw_claims, e.created_at,
+    e.email_verified, e.sync_mtime
+  FROM main.external_identities e LEFT JOIN main.auth_providers p ON p.id = e.provider_id;
+DROP TABLE main.external_identities;
+ALTER TABLE main.external_identities_v33 RENAME TO external_identities;
+CREATE INDEX idx_ext_identity_lookup ON external_identities(provider_id,issuer,external_sub);
+CREATE INDEX idx_ext_identity_user ON external_identities(user_id);
+CREATE TRIGGER trg_external_identities_mtime_ins AFTER INSERT ON external_identities WHEN NEW.sync_mtime = 0 BEGIN UPDATE external_identities SET sync_mtime = CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER) WHERE id = NEW.id; END;
+CREATE TRIGGER trg_external_identities_mtime_upd AFTER UPDATE ON external_identities WHEN NEW.sync_mtime = OLD.sync_mtime BEGIN UPDATE external_identities SET sync_mtime = CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER) WHERE id = NEW.id; END;
+";
+
+/// v32 -> v33: the node-local user bindings ([`USER_BINDINGS_SQL`]), where
+/// every user with a uid gets a token, and the issuer of each sign-in link
+/// ([`LINK_ISSUER_SQL`]).
 fn step_v32_to_v33(tx: &Connection) -> Result<(), ConfigDbError> {
+    tx.execute_batch(LINK_ISSUER_SQL)?;
     tx.execute_batch(USER_BINDINGS_SQL)?;
     tx.execute_batch(
         "INSERT INTO main.user_bindings (uid, id, token) \
@@ -2621,6 +2660,9 @@ mod tests {
         assert_eq!(db.load_users().unwrap().len(), 1);
     }
 }
+
+#[cfg(test)]
+mod issuer_link_tests;
 
 #[cfg(test)]
 mod companion_rekey_tests {

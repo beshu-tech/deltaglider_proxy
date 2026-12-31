@@ -46,8 +46,8 @@ fn setup() -> ConfigDb {
             "alice",
             "AKALICE0000000000",
             "sa",
-            provider.id,
-            "sub-alice",
+            &crate::config_db::auth_providers::SignInSubject::validated_by(&provider, "sub-alice")
+                .unwrap(),
             Some("alice@x.io"),
             None,
             Some(&alice.raw_claims),

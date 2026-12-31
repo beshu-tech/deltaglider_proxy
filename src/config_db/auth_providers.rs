@@ -9,6 +9,7 @@ use super::{ConfigDb, ConfigDbError};
 use crate::admin_entity::AdminEntity;
 use crate::api::admin::row_version::{CheckedDelete, CheckedRow};
 use crate::iam::external_auth::settings::ProviderSettings;
+use crate::iam::external_auth::IssuerId;
 use crate::names::ProviderName;
 
 // ── Auth Provider types ──
@@ -38,6 +39,13 @@ pub struct AuthProviderConfig {
     pub extra_config: Option<crate::iam::external_auth::settings::ProviderSettings>,
     pub created_at: String,
     pub updated_at: String,
+}
+
+impl AuthProviderConfig {
+    /// The issuer whose links act for this provider (empty when none is set).
+    pub fn issuer(&self) -> IssuerId {
+        IssuerId::parse(self.issuer_url.as_deref().unwrap_or_default())
+    }
 }
 
 /// Where a provider's client secret goes: issuer, type, `extra_config`. A change of any
@@ -98,9 +106,13 @@ pub struct CreateAuthProviderRequest {
 }
 
 /// Request to update an existing auth provider.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateAuthProviderRequest {
+    /// With a new `issuer_url`: move the sign-in links of the old issuer to
+    /// the new one (both URLs name one identity provider).
+    #[serde(default)]
+    pub keep_links: bool,
     pub name: Option<ProviderName>,
     pub provider_type: Option<String>,
     pub enabled: Option<bool>,
@@ -112,6 +124,32 @@ pub struct UpdateAuthProviderRequest {
     pub issuer_url: Option<String>,
     pub scopes: Option<String>,
     pub extra_config: Option<crate::iam::external_auth::settings::ProviderSettings>,
+}
+
+/// The provider, issuer and subject of one sign-in whose ID token the
+/// provider's issuer validated: the only key of the sign-in lookup and of the
+/// sign-in link insert.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignInSubject {
+    provider_id: i64,
+    issuer: IssuerId,
+    sub: String,
+}
+
+impl SignInSubject {
+    /// Subject `sub` of a token that `provider`'s issuer validated; `None`
+    /// for a provider with no issuer (it signs nobody in).
+    pub(crate) fn validated_by(provider: &AuthProviderConfig, sub: &str) -> Option<Self> {
+        let url = provider
+            .issuer_url
+            .as_deref()
+            .filter(|u| !u.trim().is_empty())?;
+        Some(Self {
+            provider_id: provider.id,
+            issuer: IssuerId::parse(url),
+            sub: sub.to_string(),
+        })
+    }
 }
 
 // ── Group Mapping Rule types ──
@@ -187,6 +225,10 @@ pub struct ExternalIdentity {
     pub id: i64,
     pub user_id: i64,
     pub provider_id: i64,
+    /// The issuer that made the link, without a trailing `/`; the link acts
+    /// only for it. Empty in a backup of an older release.
+    #[serde(default)]
+    pub issuer: String,
     pub external_sub: String,
     pub email: Option<String>,
     pub display_name: Option<String>,
@@ -446,6 +488,23 @@ impl ConfigDb {
                 "UPDATE auth_providers SET issuer_url = ?1 WHERE id = ?2",
                 params![issuer_url, id],
             )?;
+            let (old, new) = (current.issuer(), IssuerId::parse(issuer_url));
+            if req.keep_links && old != new {
+                let clash = Self::conflicts_of_kept_links(&tx, id, &old, &new)?;
+                if !clash.is_empty() {
+                    return Err(ConfigDbError::Refused(format!(
+                        "cannot keep the sign-in links: these users already signed in through \
+                         the new issuer: {}. Remove their sign-in links, or save without \
+                         keeping the links",
+                        clash.join(", ")
+                    )));
+                }
+                tx.execute(
+                    "UPDATE external_identities SET issuer = ?1 \
+                     WHERE provider_id = ?2 AND issuer = ?3",
+                    params![new.as_str(), id, old.as_str()],
+                )?;
+            }
         }
         if let Some(ref scopes) = req.scopes {
             tx.execute(
@@ -466,6 +525,52 @@ impl ConfigDb {
         )?;
         tx.commit()?;
         self.get_auth_provider(id)
+    }
+
+    /// The number of this provider's sign-in links made by `issuer`.
+    pub fn links_of_issuer(
+        &self,
+        provider_id: i64,
+        issuer: &IssuerId,
+    ) -> Result<usize, ConfigDbError> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM external_identities WHERE provider_id = ?1 AND issuer = ?2",
+            params![provider_id, issuer.as_str()],
+            |r| r.get(0),
+        )?;
+        Ok(n as usize)
+    }
+
+    /// The users whose `new`-issuer link has the subject of an `old`-issuer
+    /// link of this provider: a keep-links edit from `old` to `new` is refused.
+    pub fn kept_links_conflicts(
+        &self,
+        provider_id: i64,
+        old: &IssuerId,
+        new: &IssuerId,
+    ) -> Result<Vec<String>, ConfigDbError> {
+        Self::conflicts_of_kept_links(&self.conn, provider_id, old, new)
+    }
+
+    fn conflicts_of_kept_links(
+        conn: &rusqlite::Connection,
+        provider_id: i64,
+        old: &IssuerId,
+        new: &IssuerId,
+    ) -> Result<Vec<String>, ConfigDbError> {
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT u.name FROM external_identities n \
+             JOIN external_identities o ON o.provider_id = n.provider_id \
+               AND o.external_sub = n.external_sub AND o.issuer = ?2 \
+             JOIN users u ON u.id = n.user_id \
+             WHERE n.provider_id = ?1 AND n.issuer = ?3 ORDER BY u.name",
+        )?;
+        let names = stmt
+            .query_map(params![provider_id, old.as_str(), new.as_str()], |r| {
+                r.get(0)
+            })?
+            .collect::<Result<Vec<String>, _>>()?;
+        Ok(names)
     }
 
     /// Delete an auth provider by ID.
@@ -640,7 +745,7 @@ impl ConfigDb {
     pub fn list_external_identities(&self) -> Result<Vec<ExternalIdentity>, ConfigDbError> {
         let mut stmt = self.conn.prepare(
             "SELECT id, user_id, provider_id, external_sub, email, display_name, \
-             last_login, raw_claims, created_at, email_verified \
+             last_login, raw_claims, created_at, email_verified, issuer \
              FROM external_identities ORDER BY id ASC",
         )?;
         let identities = stmt
@@ -649,28 +754,45 @@ impl ConfigDb {
         Ok(identities)
     }
 
-    /// Find an external identity by provider + subject (stable unique ID from IdP).
+    /// THE sign-in lookup: the link of this provider, issuer and subject. A
+    /// link that another issuer made never matches.
     pub fn find_external_identity(
         &self,
-        provider_id: i64,
-        external_sub: &str,
+        subject: &SignInSubject,
     ) -> Result<Option<ExternalIdentity>, ConfigDbError> {
         let result = self
             .conn
             .query_row(
                 "SELECT id, user_id, provider_id, external_sub, email, display_name, \
-                 last_login, raw_claims, created_at, email_verified \
-                 FROM external_identities WHERE provider_id = ?1 AND external_sub = ?2",
-                params![provider_id, external_sub],
+                 last_login, raw_claims, created_at, email_verified, issuer \
+                 FROM external_identities \
+                 WHERE provider_id = ?1 AND issuer = ?2 AND external_sub = ?3",
+                params![subject.provider_id, subject.issuer.as_str(), subject.sub],
                 Self::external_identity_from_row,
             )
             .optional()?;
         Ok(result)
     }
 
-    /// Create a new external identity record.
+    /// The link of this provider's CURRENT issuer and `sub`, for unit tests.
+    #[cfg(test)]
+    pub(crate) fn find_link_for_tests(
+        &self,
+        provider_id: i64,
+        sub: &str,
+    ) -> Result<Option<ExternalIdentity>, ConfigDbError> {
+        let subject = SignInSubject {
+            provider_id,
+            issuer: self.get_auth_provider(provider_id)?.issuer(),
+            sub: sub.to_string(),
+        };
+        self.find_external_identity(&subject)
+    }
+
+    /// A link under the provider's current issuer, for unit tests.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
-    pub fn create_external_identity(
+    pub(crate) fn create_external_identity(
         &self,
         user_id: i64,
         provider_id: i64,
@@ -680,10 +802,12 @@ impl ConfigDb {
         raw_claims: Option<&serde_json::Value>,
         email_verified: bool,
     ) -> Result<ExternalIdentity, ConfigDbError> {
+        let issuer = self.get_auth_provider(provider_id)?.issuer();
         let id = Self::insert_external_identity(
             &self.conn,
             user_id,
             provider_id,
+            &issuer,
             external_sub,
             email,
             display_name,
@@ -701,6 +825,7 @@ impl ConfigDb {
         conn: &rusqlite::Connection,
         user_id: i64,
         provider_id: i64,
+        issuer: &IssuerId,
         external_sub: &str,
         email: Option<&str>,
         display_name: Option<&str>,
@@ -717,9 +842,9 @@ impl ConfigDb {
         // A restored stamp later than now is no stamp: it would win every merge.
         conn.execute(
             "INSERT INTO external_identities (user_id, provider_id, external_sub, email, \
-             display_name, last_login, raw_claims, email_verified) \
+             display_name, last_login, raw_claims, email_verified, issuer) \
              VALUES (?1, ?2, ?3, ?4, ?5, CASE WHEN ?8 THEN datetime('now') \
-             WHEN ?9 <= datetime('now') THEN ?9 END, ?6, ?7)",
+             WHEN ?9 <= datetime('now') THEN ?9 END, ?6, ?7, ?10)",
             params![
                 user_id,
                 provider_id,
@@ -730,6 +855,7 @@ impl ConfigDb {
                 email_verified as i64,
                 now,
                 kept,
+                issuer.as_str(),
             ],
         )?;
         Ok(conn.last_insert_rowid())
@@ -761,7 +887,7 @@ impl ConfigDb {
     ) -> Result<Vec<ExternalIdentity>, ConfigDbError> {
         let mut stmt = self.conn.prepare(
             "SELECT id, user_id, provider_id, external_sub, email, display_name, \
-             last_login, raw_claims, created_at, email_verified \
+             last_login, raw_claims, created_at, email_verified, issuer \
              FROM external_identities WHERE user_id = ?1",
         )?;
         let identities = stmt
@@ -774,7 +900,7 @@ impl ConfigDb {
         self.conn
             .query_row(
                 "SELECT id, user_id, provider_id, external_sub, email, display_name, \
-                 last_login, raw_claims, created_at, email_verified \
+                 last_login, raw_claims, created_at, email_verified, issuer \
                  FROM external_identities WHERE id = ?1",
                 params![id],
                 Self::external_identity_from_row,
@@ -802,6 +928,7 @@ impl ConfigDb {
             raw_claims,
             created_at: row.get(8)?,
             email_verified: row.get::<_, i64>(9)? != 0,
+            issuer: row.get(10)?,
         })
     }
 
@@ -858,8 +985,7 @@ impl ConfigDb {
         name: &str,
         access_key_id: &str,
         secret_access_key: &str,
-        provider_id: i64,
-        external_sub: &str,
+        subject: &SignInSubject,
         email: Option<&str>,
         display_name: Option<&str>,
         raw_claims: Option<&serde_json::Value>,
@@ -871,8 +997,9 @@ impl ConfigDb {
         let ident_id = Self::insert_external_identity(
             &tx,
             user_id,
-            provider_id,
-            external_sub,
+            subject.provider_id,
+            &subject.issuer,
+            &subject.sub,
             email,
             display_name,
             raw_claims,
@@ -965,6 +1092,7 @@ mod tests {
             issuer_url: None,
             scopes: None,
             extra_config: None,
+            keep_links: false,
         }
     }
 
@@ -1053,6 +1181,7 @@ mod tests {
             issuer_url: None,
             scopes: None,
             extra_config: None,
+            keep_links: false,
         };
         let updated = db
             .update_auth_provider(&CheckedRow::for_tests(provider.id), &update)
@@ -1226,16 +1355,12 @@ mod tests {
         assert_eq!(identity.email.as_deref(), Some("alice@company.com"));
 
         // Find by provider + sub
-        let found = db
-            .find_external_identity(provider.id, "google-123")
-            .unwrap();
+        let found = db.find_link_for_tests(provider.id, "google-123").unwrap();
         assert!(found.is_some());
         assert_eq!(found.unwrap().user_id, user.id);
 
         // Not found
-        let missing = db
-            .find_external_identity(provider.id, "unknown-sub")
-            .unwrap();
+        let missing = db.find_link_for_tests(provider.id, "unknown-sub").unwrap();
         assert!(missing.is_none());
 
         // Update
@@ -1337,8 +1462,11 @@ mod tests {
             "alice",
             "AKALICE00001",
             "s",
-            4242,
-            "sub-a",
+            &SignInSubject {
+                provider_id: 4242,
+                issuer: IssuerId::parse("https://idp.example.com"),
+                sub: "sub-a".into(),
+            },
             None,
             None,
             None,
@@ -1577,6 +1705,7 @@ mod tests {
                     issuer_url: None,
                     scopes: None,
                     extra_config: None,
+                    keep_links: false,
                 },
             )
             .unwrap();

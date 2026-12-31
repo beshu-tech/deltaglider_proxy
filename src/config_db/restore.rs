@@ -27,6 +27,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::auth_providers::{AuthProviderConfig, ExternalIdentity, GroupMappingRule};
 use super::{first_free_user_name, ConfigDb, ConfigDbError};
+use crate::iam::external_auth::IssuerId;
 use crate::iam::permissions::{validate_permissions_with, ConditionPolicy};
 use crate::iam::{normalize_permissions, Permission};
 
@@ -763,6 +764,11 @@ fn restore_on(
     }
 
     // ── External identities (remap user + provider; drop dangling ones) ──
+    let backup_issuers: HashMap<i64, Option<&str>> = backup
+        .auth_providers
+        .iter()
+        .map(|p| (p.id, p.issuer_url.as_deref()))
+        .collect();
     for ident in &backup.external_identities {
         let (Some(&uid), Some(&pid)) = (
             user_id_map.get(&ident.user_id),
@@ -775,10 +781,14 @@ fn restore_on(
             result.external_identities_skipped += 1;
             continue;
         };
+        let issuer = link_issuer(
+            ident,
+            backup_issuers.get(&ident.provider_id).copied().flatten(),
+        );
         let exists: bool = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM external_identities \
-             WHERE provider_id = ?1 AND external_sub = ?2)",
-            params![pid, ident.external_sub],
+             WHERE provider_id = ?1 AND issuer = ?2 AND external_sub = ?3)",
+            params![pid, issuer.as_str(), ident.external_sub],
             |r| r.get(0),
         )?;
         if exists {
@@ -789,6 +799,7 @@ fn restore_on(
             conn,
             uid,
             pid,
+            &issuer,
             &ident.external_sub,
             ident.email.as_deref(),
             ident.display_name.as_deref(),
@@ -812,6 +823,26 @@ fn restore_on(
     result.stale_user_ids = before.difference(&after).map(|(id, _)| *id).collect();
     result.stale_user_ids.sort_unstable();
     Ok(result)
+}
+
+/// The issuer of a backup link: its own field, else its claims' `iss`, else
+/// the issuer of its provider in the backup (an older release wrote neither).
+fn link_issuer(ident: &ExternalIdentity, backup_provider_issuer: Option<&str>) -> IssuerId {
+    let claims_iss = ident
+        .raw_claims
+        .as_ref()
+        .and_then(|c| c.get("iss"))
+        .and_then(|v| v.as_str());
+    [
+        Some(ident.issuer.as_str()),
+        claims_iss,
+        backup_provider_issuer,
+    ]
+    .into_iter()
+    .flatten()
+    .find(|s| !s.is_empty())
+    .map(IssuerId::parse)
+    .unwrap_or_else(|| IssuerId::parse(""))
 }
 
 #[cfg(test)]
@@ -1443,6 +1474,7 @@ mod tests {
                     id: 4,
                     user_id: 1,
                     provider_id: 9,
+                    issuer: String::new(),
                     external_sub: "sub-d".into(),
                     email: Some("dana@corp.example".into()),
                     display_name: None,

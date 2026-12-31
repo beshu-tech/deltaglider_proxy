@@ -703,7 +703,7 @@ fn id_token_validation(
     // Both slash forms of the ONE configured URL: the same tolerance as
     // `issuers_match`, so an IdP whose `iss` carries the trailing slash
     // (as its discovery doc did) validates. The host stays pinned.
-    let bare = issuer_url.trim_end_matches('/');
+    let bare = super::IssuerId::parse(issuer_url);
     validation.set_issuer(&[bare.to_string(), format!("{bare}/")]);
     validation
 }
@@ -712,7 +712,7 @@ fn id_token_validation(
 /// "https://idp.example.com" while the discovery doc returns
 /// "https://idp.example.com/" — but rejects any actual host change.
 fn issuers_match(a: &str, b: &str) -> bool {
-    a.trim_end_matches('/') == b.trim_end_matches('/')
+    super::IssuerId::parse(a) == super::IssuerId::parse(b)
 }
 
 /// Extract raw claims from an ID token (decode the payload without verification).

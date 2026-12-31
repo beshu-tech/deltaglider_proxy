@@ -246,6 +246,7 @@ storage:
 #   # external_identities:
 #   #   - user: dana
 #   #     provider: google-sso
+#   #     issuer: https://accounts.google.com   # the issuer that made the link
 #   #     subject: "1234567890"
 #   #     email: dana@acme.example
 #   #     display_name: Dana

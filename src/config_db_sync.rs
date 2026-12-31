@@ -3662,7 +3662,7 @@ mod tests {
     /// (a delete on the peer side propagates), and the IAM rows of both sides
     /// survive. The leftover job row of the copy reaches nothing.
     #[tokio::test]
-    async fn a_v29_bucket_copy_and_base_merge_into_a_v32_node() {
+    async fn a_v29_bucket_copy_and_base_merge_into_a_current_node() {
         let (_fake, sync, dir, _) = node_and_bucket_copy(crate::config_db::SCHEMA_VERSION).await;
         let key = "k".repeat(40);
         let db_path = dir.path().join("deltaglider_config.db");
@@ -3718,7 +3718,10 @@ mod tests {
             .unwrap()
             .expect("a v29 copy is merged, not refused");
         let keys = crate::config_db::ConfigDbKeys::primary_only(&key);
-        assert_eq!(peer_schema_version(&dl.temp_path, &keys).unwrap(), Some(32));
+        assert_eq!(
+            peer_schema_version(&dl.temp_path, &keys).unwrap(),
+            Some(crate::config_db::SCHEMA_VERSION)
+        );
         let report = db
             .merge_iam_from(&dl.temp_path, Some(&sync_base_path(&db_path)), &key, 0)
             .unwrap();
@@ -3733,8 +3736,8 @@ mod tests {
         assert_eq!(names, ["local", "peer"]);
         assert_eq!(
             peer_schema_version(&sync_base_path(&db_path), &keys).unwrap(),
-            Some(32),
-            "reading the base moved it to v32"
+            Some(crate::config_db::SCHEMA_VERSION),
+            "reading the base moved it to the current schema"
         );
         assert!(!sync.needs_upload.load(Ordering::SeqCst));
     }
