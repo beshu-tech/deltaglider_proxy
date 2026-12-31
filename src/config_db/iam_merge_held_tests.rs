@@ -1172,6 +1172,33 @@ fn a_blob_key_and_a_text_key_never_share_a_request_key() {
     assert_eq!(held_count(&db), 1);
 }
 
+/// Only the rowid tells apart two NULL keys, or a text key and a blob with
+/// the same bytes: each row lists with its own key and each discard works.
+#[test]
+fn rows_with_the_same_unreadable_bytes_each_get_their_own_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open(&dir.path().join("r.db"));
+    let blob = hex_upper("unreadable:x");
+    db.conn
+        .execute(
+            &format!(
+                "INSERT INTO iam_held_rows (hold_key, source_table, payload) VALUES \
+                 (NULL, 'groups', ?1), (NULL, 'groups', ?1), \
+                 ('unreadable:x', 'groups', ?1), (X'{blob}', 'groups', ?1)"
+            ),
+            [held_group_payload("viewer", "read", "releases/*")],
+        )
+        .unwrap();
+    let rows = db.load_held_rows(IamMode::Gui).unwrap();
+    let keys: std::collections::BTreeSet<&str> = rows.iter().map(|r| r.key.as_str()).collect();
+    assert_eq!(keys.len(), 4, "{rows:?}");
+    for r in &rows {
+        assert_eq!(r.kind, "unreadable", "{r:?}");
+        db.discard_held_row(&r.key).unwrap().unwrap();
+    }
+    assert_eq!(held_count(&db), 0);
+}
+
 mod property {
     use super::*;
     use proptest::prelude::*;
