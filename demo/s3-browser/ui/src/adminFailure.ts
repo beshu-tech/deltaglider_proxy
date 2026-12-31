@@ -32,6 +32,7 @@ export const ADMIN_ENTITY_NOUN = {
   rule: 'rule',
   event: 'event',
   destination: 'event destination',
+  held_row: 'change',
 } as const;
 
 export type AdminEntity = keyof typeof ADMIN_ENTITY_NOUN;

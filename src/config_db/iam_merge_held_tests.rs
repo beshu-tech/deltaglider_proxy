@@ -8,6 +8,7 @@ use super::super::auth_providers::{
 };
 use super::*;
 use crate::api::admin::row_version::{CheckedDelete, CheckedRow};
+use crate::config_sections::IamMode;
 use crate::iam::Permission;
 use std::path::PathBuf;
 
@@ -719,7 +720,7 @@ fn held_rows_list_with_a_named_line_and_why_a_restore_waits() {
             .unwrap();
     }
     merge(&t);
-    let rows = open(&t.local).load_held_rows().unwrap();
+    let rows = open(&t.local).load_held_rows(IamMode::Gui).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].kind, "mapping_rule");
     assert_eq!(
@@ -730,6 +731,117 @@ fn held_rows_list_with_a_named_line_and_why_a_restore_waits() {
         rows[0].blocked_by.as_deref(),
         Some("Group eng does not exist. Create it first, or discard this change.")
     );
+}
+
+/// Seed one held row by raw SQL: the merge writes only well-formed rows.
+fn seed_held(db: &ConfigDb, key: &str, table: &str, payload: &str) {
+    db.conn
+        .execute(
+            "INSERT INTO iam_held_rows (hold_key, source_table, payload, held_at) \
+             VALUES (?1, ?2, ?3, '2026-12-31 10:00:00')",
+            [key, table, payload],
+        )
+        .unwrap();
+}
+
+fn held_rule_payload(group: &str) -> String {
+    serde_json::json!({
+        "table": "group_mapping_rules",
+        "row": { "group_id": group, "match_field": "email", "match_type": "email_domain",
+                 "match_value": "acme.example", "priority": 0, "provider_id": null },
+        "children": [],
+    })
+    .to_string()
+}
+
+#[test]
+fn held_rows_in_declarative_mode_say_why_a_restore_is_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open(&dir.path().join("d.db"));
+    db.create_group("eng", "", &[]).unwrap();
+    seed_held(
+        &db,
+        "group_mapping_rules:a",
+        "group_mapping_rules",
+        &held_rule_payload("eng"),
+    );
+    assert_eq!(db.load_held_rows(IamMode::Gui).unwrap()[0].blocked_by, None);
+    let rows = db.load_held_rows(IamMode::Declarative).unwrap();
+    assert!(
+        rows[0]
+            .blocked_by
+            .as_deref()
+            .is_some_and(|b| b.contains("declarative IAM mode")),
+        "{rows:?}"
+    );
+}
+
+/// One bad row never hides the others; it is discarded, never restored.
+#[test]
+fn an_unreadable_held_row_is_listed_apart_and_never_restored() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open(&dir.path().join("u.db"));
+    db.create_group("eng", "", &[]).unwrap();
+    seed_held(
+        &db,
+        "group_mapping_rules:a",
+        "group_mapping_rules",
+        &held_rule_payload("eng"),
+    );
+    seed_held(&db, "group_members:b", "group_members", "not json");
+    seed_held(&db, "group_members:c", "group_members", r#"{"row": 7}"#);
+    let unknown = held_rule_payload("eng").replace("group_mapping_rules", "later_table");
+    seed_held(&db, "later_table:d", "later_table", &unknown);
+    let rows = db.load_held_rows(IamMode::Gui).unwrap();
+    let kinds: Vec<(&str, &str)> = rows.iter().map(|r| (r.key.as_str(), r.kind)).collect();
+    assert_eq!(
+        kinds,
+        [
+            ("group_mapping_rules:a", "mapping_rule"),
+            ("group_members:b", "unreadable"),
+            ("group_members:c", "unreadable"),
+            ("later_table:d", "unreadable"),
+        ]
+    );
+    for r in &rows[1..] {
+        assert!(
+            r.blocked_by.as_deref().unwrap().contains("cannot restore"),
+            "{r:?}"
+        );
+        let refused = db.restore_held_row(&r.key).unwrap_err();
+        assert!(matches!(refused, ConfigDbError::Refused(_)), "{refused}");
+    }
+    assert!(rows[3].label.contains("later_table"), "{:?}", rows[3]);
+    assert_eq!(count(&db, RULE, "acme.example"), 0);
+    for key in ["group_members:b", "group_members:c", "later_table:d"] {
+        db.discard_held_row(key).unwrap().unwrap();
+    }
+    assert_eq!(held_count(&db), 1);
+}
+
+#[test]
+fn a_held_group_names_every_permission_its_restore_grants_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open(&dir.path().join("g.db"));
+    let group = serde_json::json!({
+        "table": "groups",
+        "row": { "name": "eng", "description": "" },
+        "children": [
+            { "effect": "Allow", "actions": "[\"read\",\"list\"]", "resources": "[\"releases/*\"]" },
+            { "effect": "Deny", "actions": "[\"delete\"]", "resources": "[\"*\"]",
+              "conditions_json": "{\"IpAddress\":{\"aws:SourceIp\":\"10.0.0.0/8\"}}" },
+        ],
+    })
+    .to_string();
+    seed_held(&db, "groups:a", "groups", &group);
+    seed_held(&db, "groups:b", "groups", r#"{"row": {"name": "ops"}}"#);
+    let rows = db.load_held_rows(IamMode::Gui).unwrap();
+    assert_eq!(
+        rows[0].label,
+        "Group eng. Restore grants again: (1) Allow read, list on releases/*; \
+         (2) Deny delete on * with conditions"
+    );
+    assert_eq!(rows[1].label, "Group ops with no permission rule");
 }
 
 mod property {

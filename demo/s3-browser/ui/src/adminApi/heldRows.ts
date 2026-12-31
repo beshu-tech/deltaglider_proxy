@@ -1,10 +1,13 @@
 // === Rows a sync merge kept aside ===
 import { adminJson, adminRequest } from './core';
 
+/** The `kind` values of a kept-aside row (`Kind::slug` in src/config_db/held.rs); `unreadable` = this release cannot read it. */
+export const HELD_ROW_KINDS = ['mapping_rule', 'membership', 'group', 'user', 'provider', 'unreadable'] as const;
+
 /** One kept-aside row, as `GET /api/admin/iam/held` names it. */
 export interface HeldRow {
   key: string;
-  kind: 'rule' | 'membership' | 'group' | 'user' | 'provider';
+  kind: (typeof HELD_ROW_KINDS)[number];
   label: string;
   /** Why Restore cannot run now (a sentence), or null when it can. */
   blocked_by: string | null;

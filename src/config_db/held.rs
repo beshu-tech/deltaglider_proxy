@@ -7,6 +7,7 @@
 use super::auth_providers::CreateMappingRuleRequest;
 use super::iam_merge::HELD_TABLE;
 use super::{ConfigDb, ConfigDbError};
+use crate::config_sections::IamMode;
 use crate::iam::Permission;
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
@@ -17,7 +18,8 @@ use serde_json::{Map, Value};
 pub struct HeldRow {
     /// The content address of the row (`<table>:<hash>`).
     pub key: String,
-    /// `mapping_rule`, `membership`, `group`, `user` or `provider`.
+    /// `mapping_rule`, `membership`, `group`, `user`, `provider`, or `unreadable`
+    /// for a row that this release cannot read.
     pub kind: &'static str,
     /// What the row is, for example "Sign-in mapping rule email domain example.com → group eng".
     pub label: String,
@@ -27,26 +29,107 @@ pub struct HeldRow {
     pub held_at: String,
 }
 
-/// A parsed payload: the source table and its columns (FKs as names).
+/// The kind of a held row, from its source table; the only tables a merge holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    MappingRule,
+    Membership,
+    Group,
+    User,
+    Provider,
+}
+
+impl Kind {
+    /// `None` for a table that this release does not hold.
+    fn of(table: &str) -> Option<Self> {
+        Some(match table {
+            "group_mapping_rules" => Self::MappingRule,
+            "group_members" => Self::Membership,
+            "groups" => Self::Group,
+            "users" => Self::User,
+            "auth_providers" => Self::Provider,
+            _ => return None,
+        })
+    }
+
+    fn slug(self) -> &'static str {
+        match self {
+            Self::MappingRule => "mapping_rule",
+            Self::Membership => "membership",
+            Self::Group => "group",
+            Self::User => "user",
+            Self::Provider => "provider",
+        }
+    }
+}
+
+/// Why a row that this release cannot read is never restored.
+const UNREADABLE: &str =
+    "This node cannot read this change, so it cannot restore it. Discard it, or upgrade this node.";
+
+/// Why no row is restored in declarative IAM mode (the server refuses it with 403).
+const DECLARATIVE: &str =
+    "Restore is off in declarative IAM mode, because the YAML file holds the \
+     IAM state. Add the item to the YAML file, then discard this change.";
+
+/// A held row as read: a payload of a known table, or one that this release cannot read.
+enum Held {
+    Known(Payload),
+    Unreadable { table: String },
+}
+
+impl Held {
+    /// Fail closed: an unknown table or a malformed payload is `Unreadable`.
+    fn read(table: Option<&str>, payload: Option<&str>) -> Self {
+        let table = table.unwrap_or("");
+        match Kind::of(table).and_then(|kind| Payload::parse(kind, payload?)) {
+            Some(p) => Self::Known(p),
+            None => Self::Unreadable {
+                table: table.chars().take(64).collect(),
+            },
+        }
+    }
+
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Known(p) => p.kind.slug(),
+            Self::Unreadable { .. } => "unreadable",
+        }
+    }
+
+    fn label(&self) -> String {
+        match self {
+            Self::Known(p) => p.label(),
+            Self::Unreadable { table } => {
+                format!("A kept-aside change that this node cannot read (table {table:?})")
+            }
+        }
+    }
+}
+
+/// A parsed payload: the kind and its columns (FKs as names).
 struct Payload {
-    table: String,
+    kind: Kind,
     row: Map<String, Value>,
     children: Vec<Map<String, Value>>,
 }
 
 impl Payload {
-    fn parse(table: &str, text: &str) -> Result<Self, ConfigDbError> {
-        let v: Value = serde_json::from_str(text)
-            .map_err(|e| ConfigDbError::Other(format!("kept-aside row is not JSON: {e}")))?;
-        let obj = |v: Option<&Value>| v.and_then(Value::as_object).cloned().unwrap_or_default();
-        let children = v
-            .get("children")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().map(|c| obj(Some(c))).collect())
-            .unwrap_or_default();
-        Ok(Self {
-            table: table.to_string(),
-            row: obj(v.get("row")),
+    /// `None` unless `row` is an object and `children`, when present, is a list of objects.
+    fn parse(kind: Kind, text: &str) -> Option<Self> {
+        let v: Value = serde_json::from_str(text).ok()?;
+        let row = v.get("row")?.as_object()?.clone();
+        let children = match v.get("children") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(c) => c
+                .as_array()?
+                .iter()
+                .map(|c| c.as_object().cloned())
+                .collect::<Option<Vec<_>>>()?,
+        };
+        Some(Self {
+            kind,
+            row,
             children,
         })
     }
@@ -59,19 +142,9 @@ impl Payload {
         self.text(col).unwrap_or("")
     }
 
-    fn kind(&self) -> &'static str {
-        match self.table.as_str() {
-            "group_mapping_rules" => "mapping_rule",
-            "group_members" => "membership",
-            "groups" => "group",
-            "users" => "user",
-            _ => "provider",
-        }
-    }
-
     fn label(&self) -> String {
-        match self.table.as_str() {
-            "group_mapping_rules" => {
+        match self.kind {
+            Kind::MappingRule => {
                 let provider = match self.text("provider_id") {
                     Some(p) => format!(" (provider {p})"),
                     None => String::new(),
@@ -83,22 +156,18 @@ impl Payload {
                     self.name("group_id"),
                 )
             }
-            "group_members" => format!(
+            Kind::Membership => format!(
                 "{} in group {}",
                 self.name("user_id"),
                 self.name("group_id")
             ),
-            "groups" => format!(
-                "Group {} with {} permission rule(s)",
-                self.name("name"),
-                self.children.len()
-            ),
-            "users" => format!(
+            Kind::Group => group_label(self.name("name"), &self.permissions()),
+            Kind::User => format!(
                 "User {} (access key {})",
                 self.name("name"),
                 self.name("access_key_id")
             ),
-            _ => format!(
+            Kind::Provider => format!(
                 "Provider {} ({})",
                 self.name("name"),
                 self.name("provider_type")
@@ -133,6 +202,39 @@ impl Payload {
     }
 }
 
+/// A held group and every permission that its restore grants again, in short form.
+fn group_label(name: &str, perms: &[Permission]) -> String {
+    if perms.is_empty() {
+        return format!("Group {name} with no permission rule");
+    }
+    let join = |v: &[String]| {
+        if v.is_empty() {
+            "(none)".to_string()
+        } else {
+            v.join(", ")
+        }
+    };
+    let rules: Vec<String> = perms
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let cond = if p.conditions.is_some() {
+                " with conditions"
+            } else {
+                ""
+            };
+            format!(
+                "({}) {} {} on {}{cond}",
+                i + 1,
+                p.effect,
+                join(&p.actions),
+                join(&p.resources)
+            )
+        })
+        .collect();
+    format!("Group {name}. Restore grants again: {}", rules.join("; "))
+}
+
 /// What a restore writes, resolved against the live tables.
 enum Plan {
     Rule(CreateMappingRuleRequest),
@@ -164,8 +266,8 @@ impl ConfigDb {
 
     /// Pure of writes: what a restore of `p` would write, or why it is refused.
     fn restore_plan(&self, p: &Payload) -> Result<Plan, String> {
-        match p.table.as_str() {
-            "group_mapping_rules" => {
+        match p.kind {
+            Kind::MappingRule => {
                 let group_id = self.require("groups", "Group", p.name("group_id"))?;
                 let provider_id = match p.text("provider_id") {
                     Some(name) => Some(self.require("auth_providers", "Provider", name)?),
@@ -200,11 +302,11 @@ impl ConfigDb {
                 }
                 Ok(Plan::Rule(req))
             }
-            "group_members" => Ok(Plan::Membership {
+            Kind::Membership => Ok(Plan::Membership {
                 group_id: self.require("groups", "Group", p.name("group_id"))?,
                 user_id: self.require("users", "User", p.name("user_id"))?,
             }),
-            "groups" => match self.id_by_name("groups", p.name("name")) {
+            Kind::Group => match self.id_by_name("groups", p.name("name")) {
                 Ok(None) => Ok(Plan::Group),
                 Ok(Some(_)) => Err(format!(
                     "A group named {} exists. Rename it first, or discard this change.",
@@ -212,12 +314,12 @@ impl ConfigDb {
                 )),
                 Err(e) => Err(e.to_string()),
             },
-            "users" => Err(
+            Kind::User => Err(
                 "A user is not restored: its secret key is not kept. Create the user again, \
                  then discard this change."
                     .into(),
             ),
-            _ => Err(
+            Kind::Provider => Err(
                 "A provider is not restored: its client secret is not kept. Create the provider \
                  again, then discard this change."
                     .into(),
@@ -225,34 +327,41 @@ impl ConfigDb {
         }
     }
 
-    /// The rows a sync merge kept aside, oldest first.
-    pub fn load_held_rows(&self) -> Result<Vec<HeldRow>, ConfigDbError> {
+    /// The rows a sync merge kept aside, oldest first. A row that this release
+    /// cannot read is listed as `unreadable`; it can be discarded, never restored.
+    pub fn load_held_rows(&self, mode: IamMode) -> Result<Vec<HeldRow>, ConfigDbError> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT hold_key, source_table, payload, held_at FROM {HELD_TABLE} \
              ORDER BY held_at, hold_key"
         ))?;
         let rows = stmt
             .query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                ))
+                let text = |i| -> rusqlite::Result<Option<String>> {
+                    Ok(r.get_ref(i)?.as_str().ok().map(str::to_string))
+                };
+                Ok((text(0)?, text(1)?, text(2)?, text(3)?))
             })?
             .collect::<Result<Vec<_>, _>>()?;
-        rows.into_iter()
-            .map(|(key, table, payload, held_at)| {
-                let p = Payload::parse(&table, &payload)?;
-                Ok(HeldRow {
+        Ok(rows
+            .into_iter()
+            .filter_map(|(key, table, payload, held_at)| {
+                // A key that is not text cannot be named in a request.
+                let key = key?;
+                let held = Held::read(table.as_deref(), payload.as_deref());
+                let blocked_by = match &held {
+                    Held::Unreadable { .. } => Some(UNREADABLE.to_string()),
+                    Held::Known(_) if mode == IamMode::Declarative => Some(DECLARATIVE.to_string()),
+                    Held::Known(p) => self.restore_plan(p).err(),
+                };
+                Some(HeldRow {
                     key,
-                    kind: p.kind(),
-                    label: p.label(),
-                    blocked_by: self.restore_plan(&p).err(),
-                    held_at,
+                    kind: held.kind(),
+                    label: held.label(),
+                    blocked_by,
+                    held_at: held_at.unwrap_or_default(),
                 })
             })
-            .collect()
+            .collect())
     }
 
     /// How many rows a sync merge kept aside.
@@ -264,24 +373,31 @@ impl ConfigDb {
             })?)
     }
 
-    fn take_held(&self, key: &str) -> Result<Option<Payload>, ConfigDbError> {
-        let found: Option<(String, String)> = self
+    fn take_held(&self, key: &str) -> Result<Option<Held>, ConfigDbError> {
+        let found = self
             .conn
             .query_row(
                 &format!("SELECT source_table, payload FROM {HELD_TABLE} WHERE hold_key = ?1"),
                 params![key],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| {
+                    let text = |i| -> rusqlite::Result<Option<String>> {
+                        Ok(r.get_ref(i)?.as_str().ok().map(str::to_string))
+                    };
+                    Ok((text(0)?, text(1)?))
+                },
             )
             .optional()?;
-        found.map(|(t, p)| Payload::parse(&t, &p)).transpose()
+        Ok(found.map(|(t, p)| Held::read(t.as_deref(), p.as_deref())))
     }
 
     /// Put a kept-aside row back into the live tables and drop it from the
     /// held table. `Ok(None)`: no such row (restored or discarded already).
     /// Refused with a named sentence when a parent is missing or a name is taken.
     pub(super) fn restore_held_row(&self, key: &str) -> Result<Option<String>, ConfigDbError> {
-        let Some(p) = self.take_held(key)? else {
-            return Ok(None);
+        let p = match self.take_held(key)? {
+            None => return Ok(None),
+            Some(Held::Unreadable { .. }) => return Err(ConfigDbError::Refused(UNREADABLE.into())),
+            Some(Held::Known(p)) => p,
         };
         let plan = self.restore_plan(&p).map_err(ConfigDbError::Refused)?;
         let tx = self.savepoint()?;
@@ -310,13 +426,13 @@ impl ConfigDb {
 
     /// Drop a kept-aside row. `Ok(None)`: no such row.
     pub(super) fn discard_held_row(&self, key: &str) -> Result<Option<String>, ConfigDbError> {
-        let Some(p) = self.take_held(key)? else {
+        let Some(held) = self.take_held(key)? else {
             return Ok(None);
         };
         self.conn.execute(
             &format!("DELETE FROM {HELD_TABLE} WHERE hold_key = ?1"),
             params![key],
         )?;
-        Ok(Some(p.label()))
+        Ok(Some(held.label()))
     }
 }

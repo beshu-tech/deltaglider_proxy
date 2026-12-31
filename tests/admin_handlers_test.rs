@@ -6232,13 +6232,32 @@ async fn kept_aside_rows_are_listed_restored_and_discarded() {
         &format!(
             "INSERT INTO iam_held_rows (hold_key, source_table, payload) VALUES \
              ('group_mapping_rules:k1', 'group_mapping_rules', '{rule}'), \
-             ('group_members:k2', 'group_members', '{member}');"
+             ('group_members:k2', 'group_members', '{member}'), \
+             ('later_table:k3', 'later_table', '{{}}');"
         ),
     );
     let (code, v) = json_of(admin.get(api("/iam/held")).send().await.unwrap()).await;
     assert_eq!(code, StatusCode::OK, "{v}");
     let rows = v["rows"].as_array().unwrap();
-    assert_eq!(rows.len(), 2, "{v}");
+    assert_eq!(rows.len(), 3, "{v}");
+    // A row of a table this release does not know: listed, never restored, discarded.
+    let odd = rows.iter().find(|r| r["key"] == "later_table:k3").unwrap();
+    assert_eq!(odd["kind"], "unreadable", "{v}");
+    assert!(
+        odd["blocked_by"]
+            .as_str()
+            .unwrap()
+            .contains("cannot restore"),
+        "{v}"
+    );
+    let odd_restore = admin.post(api("/iam/held/later_table:k3/restore"));
+    let (code, v) = json_of(odd_restore.send().await.unwrap()).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{v}");
+    let odd_discard = admin.delete(api("/iam/held/later_table:k3"));
+    assert_eq!(
+        odd_discard.send().await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
     let first = rows.iter().find(|r| r["kind"] == "mapping_rule").unwrap();
     assert_eq!(
         first["label"],
@@ -6273,7 +6292,8 @@ async fn kept_aside_rows_are_listed_restored_and_discarded() {
     assert_audited(&admin, &ep, "iam_held_restore", "s57.example").await;
     let (code, v) = json_of(restore().send().await.unwrap()).await;
     assert_eq!(code, StatusCode::NOT_FOUND, "{v}");
-    assert_eq!(v["error"], "held_row_gone", "{v}");
+    assert_eq!(v["error"], "not_found", "{v}");
+    assert_eq!(v["entity"], "held_row", "{v}");
 
     let reader = create_user(
         &admin,

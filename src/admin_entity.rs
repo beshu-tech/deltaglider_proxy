@@ -21,10 +21,11 @@ pub enum AdminEntity {
     Rule,
     Event,
     Destination,
+    HeldRow,
 }
 
 impl AdminEntity {
-    pub const ALL: [AdminEntity; 12] = [
+    pub const ALL: [AdminEntity; 13] = [
         Self::User,
         Self::Group,
         Self::Provider,
@@ -37,6 +38,7 @@ impl AdminEntity {
         Self::Rule,
         Self::Event,
         Self::Destination,
+        Self::HeldRow,
     ];
 
     /// The machine name in the `entity` field of the error body.
@@ -54,6 +56,7 @@ impl AdminEntity {
             Self::Rule => "rule",
             Self::Event => "event",
             Self::Destination => "destination",
+            Self::HeldRow => "held_row",
         }
     }
 
@@ -72,6 +75,7 @@ impl AdminEntity {
             Self::Rule => "rule",
             Self::Event => "event",
             Self::Destination => "event destination",
+            Self::HeldRow => "change",
         }
     }
 

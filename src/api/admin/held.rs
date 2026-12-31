@@ -21,11 +21,7 @@ pub struct HeldRowsResponse {
 }
 
 fn gone() -> AdminError {
-    AdminError::coded(
-        "held_row_gone",
-        StatusCode::NOT_FOUND,
-        "This change is no longer kept aside: it was restored or discarded.",
-    )
+    AdminError::gone(crate::admin_entity::AdminEntity::HeldRow)
 }
 
 /// GET /api/admin/iam/held: the rows a sync merge kept aside.
@@ -36,7 +32,8 @@ pub async fn list_held_rows(
         .config_db
         .as_ref()
         .ok_or_else(AdminError::no_config_db)?;
-    let rows = db.lock().await.load_held_rows()?;
+    let mode = state.config.read().await.iam_mode;
+    let rows = db.lock().await.load_held_rows(mode)?;
     Ok(Json(HeldRowsResponse { rows }))
 }
 
