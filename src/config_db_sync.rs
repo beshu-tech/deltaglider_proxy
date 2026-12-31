@@ -964,10 +964,7 @@ impl ConfigDbSync {
                         return Err(UploadError::Conflict);
                     }
                     UploadError::Other(_) => {
-                        return Err(UploadError::Other(format!(
-                            "Failed to upload config DB to S3: {}",
-                            e
-                        )));
+                        return Err(UploadError::Other(upload_failure_text(&self.bucket, &e)));
                     }
                 }
             }
@@ -1530,6 +1527,17 @@ where
         "{} ({})",
         aws_sdk_s3::error::DisplayErrorContext(e),
         sdk_error_signal(e)
+    )
+}
+
+/// The text of a failed upload: the step, the bucket and the store's answer.
+fn upload_failure_text<E>(bucket: &str, e: &aws_sdk_s3::error::SdkError<E>) -> String
+where
+    E: aws_sdk_s3::error::ProvideErrorMetadata + std::error::Error + 'static,
+{
+    format!(
+        "Upload of the config DB to the sync bucket '{bucket}' failed: {}",
+        describe_sdk_error(e)
     )
 }
 
@@ -2584,7 +2592,13 @@ mod tests {
         // Proven: the write is attempted, and fails on the dead endpoint.
         match sync.upload(vec![1, 2, 3]).await {
             Err(UploadError::Other(e)) => {
-                assert_ne!(e, crate::coordination::if_match::NOT_PROVEN)
+                assert_ne!(e, crate::coordination::if_match::NOT_PROVEN);
+                // The text names the step, the bucket and the cause, not only "service error".
+                assert!(
+                    e.starts_with("Upload of the config DB to the sync bucket 'coord' failed: ")
+                        && e.contains("transport code="),
+                    "{e}"
+                );
             }
             other => panic!("the dead endpoint must fail the write: {other:?}"),
         }
