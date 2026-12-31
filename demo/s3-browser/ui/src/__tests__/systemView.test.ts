@@ -170,6 +170,11 @@ describe('config database sync', () => {
     expect(syncState('cfg', 'cfg')).toMatchObject({ tone: 'ok', value: 'Active' });
     expect(syncState('cfg', null)).toMatchObject({ tone: 'warn', value: 'Starts after a restart' });
     expect(syncState(undefined, 'cfg')).toMatchObject({ tone: 'warn', value: 'Turns off after a restart' });
+    const failing = { healthy: false, pending_upload: true, push_error: 'Upload failed: NoSuchKey', pull_error: null, last_error_at: 1_798_700_000, last_pull_ok_at: null, last_push_ok_at: null };
+    expect(syncState('cfg', 'cfg', failing)).toMatchObject({ tone: 'bad', value: 'Failing' });
+    expect(syncState('cfg', 'cfg', failing).below).toContain('Upload failed: NoSuchKey');
+    expect(syncState('cfg', 'cfg', { ...failing, healthy: true })).toMatchObject({ tone: 'ok', value: 'Active' });
+    expect(syncState('cfg', null, failing).value).toBe('Starts after a restart');
   });
 });
 

@@ -66,6 +66,9 @@ export const qk = {
       (bucket ? ['legacy-key-usage', name, bucket] : ['legacy-key-usage', name]) as readonly string[],
   },
 
+  /** The config database sync health of this instance (null without a sync bucket). */
+  syncStatus: () => ['sync-status'] as const,
+
   // The multi-instance encryption witness verdict (null on one instance).
   encryptionWitness: () => ['encryption-witness'] as const,
 

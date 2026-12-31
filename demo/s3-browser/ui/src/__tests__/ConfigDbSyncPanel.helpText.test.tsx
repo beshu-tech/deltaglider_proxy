@@ -31,3 +31,28 @@ test('the Sync bucket field offers no example names', async () => {
   expect(screen.queryByText('Try:')).toBeNull();
   expect(screen.queryByText('prod-dgp-config')).toBeNull();
 });
+
+// R59-2: the pill read "Active" while the uploads failed.
+test('a sync whose upload fails shows Failing and the error, not Active', async () => {
+  mockFetch()
+    .on('GET', '/_/api/admin/config/section/advanced', json({ config_sync_bucket: 'dgp-iam-state' }))
+    .on('GET', '/_/api/admin/config', json({ env_overrides: [], config_sync_bucket: 'dgp-iam-state' }))
+    .on(
+      'GET',
+      '/_/api/admin/config/sync',
+      json({ status: { healthy: false, pending_upload: true, push_error: 'Upload of the config DB to the sync bucket failed: NoSuchKey', pull_error: null, last_error_at: 1_798_700_000, last_pull_ok_at: null, last_push_ok_at: null } }),
+    );
+  renderWithQuery(<ConfigDbSyncPanel />);
+  expect(await screen.findByText('Failing · dgp-iam-state')).toBeInTheDocument();
+  expect(screen.getByText(/Upload of the config DB to the sync bucket failed: NoSuchKey/)).toBeInTheDocument();
+  expect(screen.queryByText(/Active/)).toBeNull();
+});
+
+test('a healthy sync shows Active', async () => {
+  mockFetch()
+    .on('GET', '/_/api/admin/config/section/advanced', json({ config_sync_bucket: 'dgp-iam-state' }))
+    .on('GET', '/_/api/admin/config', json({ env_overrides: [], config_sync_bucket: 'dgp-iam-state' }))
+    .on('GET', '/_/api/admin/config/sync', json({ status: { healthy: true, pending_upload: false, push_error: null, pull_error: null, last_error_at: null, last_pull_ok_at: 1, last_push_ok_at: 1 } }));
+  renderWithQuery(<ConfigDbSyncPanel />);
+  expect(await screen.findByText('Active · dgp-iam-state')).toBeInTheDocument();
+});

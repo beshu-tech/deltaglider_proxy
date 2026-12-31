@@ -253,3 +253,34 @@ test('the Dashboard shows the paused-disk alert like every Settings page (R1-24)
   // The header may also name a panel that did not load (R19-15): the paused-disk alert is one of the alerts.
   await waitFor(() => expect(screen.getAllByRole('alert').map((a) => a.textContent).join(' ')).toContain('Uploads are paused: the disk is full.'));
 });
+
+const FAILING = {
+  status: {
+    healthy: false,
+    pending_upload: true,
+    push_error: "Upload of the config DB to the sync bucket 'r59-sync' failed: service error: NoSuchKey (status=404 code=NoSuchKey)",
+    pull_error: null,
+    last_error_at: 1_798_700_000,
+    last_pull_ok_at: null,
+    last_push_ok_at: null,
+  },
+};
+
+test('R59-2: a sync whose upload fails says so, with the error and the time, not "Active"', async () => {
+  http.on('GET', SECTION, versioned({ config_sync_bucket: 'r59-sync' }));
+  http.on('GET', '/_/api/admin/config', config({ config_sync_bucket: 'r59-sync' }));
+  http.on('GET', '/_/api/admin/config/sync', json(FAILING));
+  view();
+  expect(await screen.findByText('Failing')).toBeInTheDocument();
+  expect(screen.getByText(/Upload of the config DB to the sync bucket 'r59-sync' failed: service error: NoSuchKey/)).toBeInTheDocument();
+  expect(screen.queryByText('Active')).toBeNull();
+});
+
+test('R59-2: a healthy sync reads "Active"', async () => {
+  http.on('GET', SECTION, versioned({ config_sync_bucket: 'r59-sync' }));
+  http.on('GET', '/_/api/admin/config', config({ config_sync_bucket: 'r59-sync' }));
+  http.on('GET', '/_/api/admin/config/sync', json({ status: { ...FAILING.status, healthy: true, pending_upload: false, push_error: null, last_error_at: null } }));
+  view();
+  expect(await screen.findByText('Active')).toBeInTheDocument();
+  expect(screen.queryByText('Failing')).toBeNull();
+});

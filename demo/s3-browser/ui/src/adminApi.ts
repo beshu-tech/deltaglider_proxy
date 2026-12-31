@@ -30,4 +30,5 @@ export * from './adminApi/bulkObjects';
 export * from './adminApi/deltaEfficiency';
 export * from './adminApi/bucketScan';
 export * from './adminApi/encryptionWitness';
+export * from './adminApi/syncStatus';
 export * from './adminApi/storage';

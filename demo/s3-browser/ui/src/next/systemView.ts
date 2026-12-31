@@ -6,6 +6,7 @@ import { envOverrideHelp, type EnvOverride } from '../envOverrides';
 import type { StatusTone } from '../kit/Status';
 import { limitSizeError } from '../limitSize';
 import { sizeWords, storageCardCopy, type StorageTone } from '../storageStatusView';
+import { syncProblem, type SyncStatus } from '../syncStatus';
 import { v } from '../validation';
 
 const GIB = 1024 * 1024 * 1024;
@@ -229,12 +230,16 @@ export function logPatch(radio: string, custom: string): { log_level: string } {
 export const syncError = (text: string): string | undefined => v.optional(v.bucketName())(text) ?? undefined;
 export const syncPatch = (text: string): { config_sync_bucket: string | null } => ({ config_sync_bucket: text.trim() || null });
 
-/** Off, running on the stored bucket, or waiting for a restart (the stored bucket is not the running one). */
-export function syncState(stored: string | undefined, running: string | null | undefined): { tone: StatusTone; value: string; below: string } {
+/** Off, running on the stored bucket (or failing, by its health), or waiting for a restart (the stored bucket is not the running one). */
+export function syncState(stored: string | undefined, running: string | null | undefined, health?: SyncStatus | null): { tone: StatusTone; value: string; below: string } {
   const s = stored ?? '';
   const r = running ?? '';
   if (!s && !r) return { tone: 'neutral', value: 'Off', below: 'This instance does not share its user database' };
-  if (s === r) return { tone: 'ok', value: 'Active', below: `Shares the user database through the bucket ${s}` };
+  if (s === r) {
+    const problem = syncProblem(health);
+    if (problem) return { tone: 'bad', value: 'Failing', below: `Shares the user database through the bucket ${s}. ${problem}` };
+    return { tone: 'ok', value: 'Active', below: `Shares the user database through the bucket ${s}` };
+  }
   if (!s) return { tone: 'warn', value: 'Turns off after a restart', below: `It still shares the user database through ${r}` };
   return { tone: 'warn', value: 'Starts after a restart', below: `The bucket ${s} takes effect at the next start` };
 }

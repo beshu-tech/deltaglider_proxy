@@ -15,6 +15,7 @@ import { useToast } from '../kit/toastContext';
 import { NO_VALUE } from '../kit/logic';
 import { useAdminConfig, useIamMode } from '../queries/config';
 import { useEncryptionWitness, usePublishEncryptionWitness } from '../queries/encryptionWitness';
+import { useSyncStatus } from '../queries/syncStatus';
 import { qk } from '../queries/keys';
 import { downBackendsSentences } from '../backendHealth';
 import { useDownBackends } from '../queries/backends';
@@ -75,6 +76,7 @@ export function SystemView({ onSessionExpired }: { onSessionExpired: () => void 
   const status = useStorageStatus();
   const down = useDownBackends();
   const witness = useEncryptionWitness();
+  const syncHealth = useSyncStatus(Boolean(config.data?.config_sync_bucket));
   const publish = usePublishEncryptionWitness();
   const { readOnly: iamWritesOff } = useIamMode(onSessionExpired);
   const [open, setOpen] = useState<Open>(null);
@@ -93,6 +95,7 @@ export function SystemView({ onSessionExpired }: { onSessionExpired: () => void 
   const importNote = useId();
   useSessionExpiredOn(advanced.error, onSessionExpired);
   useSessionExpiredOn(witness.error, onSessionExpired);
+  useSessionExpiredOn(syncHealth.error, onSessionExpired);
   const close = () => setOpen(null);
 
   // The warning of a bucket links here with ?focus=encryption-witness.
@@ -153,7 +156,7 @@ export function SystemView({ onSessionExpired }: { onSessionExpired: () => void 
   const limits = cfg.limits ?? null;
   const limitRows = limits ? derivedLimitRows(limits) : [];
   const tls = tlsSummary(body?.tls);
-  const sync = syncState(body?.config_sync_bucket, cfg.config_sync_bucket);
+  const sync = syncState(body?.config_sync_bucket, cfg.config_sync_bucket, syncHealth.data);
 
   const download = async () => {
     if (downloading.current) return;

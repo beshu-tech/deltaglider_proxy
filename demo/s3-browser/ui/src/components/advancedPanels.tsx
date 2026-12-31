@@ -34,6 +34,9 @@ import {
   SyncOutlined,
 } from '@ant-design/icons';
 import { useAdminConfig, useEnvOverride } from '../queries/config';
+import { useSyncStatus } from '../queries/syncStatus';
+import { syncProblem } from '../syncStatus';
+import { Alert } from './Alert';
 import { useColors } from '../ThemeContext';
 import { SPACE, TYPE, useCardStyles } from './shared-styles';
 import { useSectionEditor } from '../useSectionEditor';
@@ -809,10 +812,14 @@ export function ConfigDbSyncPanel({ onSessionExpired }: PanelProps) {
   const cardStyle = useStackCardStyle();
   const subset = useAdvancedSubset(SYNC_INITIAL, onSessionExpired, 'system/sync');
   const { value, setValue } = subset;
+  const { data: config } = useAdminConfig({ onSessionExpired });
+  const health = useSyncStatus(Boolean(config?.config_sync_bucket));
   const gate = loadGate(subset);
   if (gate) return gate;
 
   const enabled = !!(value.config_sync_bucket && value.config_sync_bucket.length > 0);
+  // Only the running bucket has a health: an unsaved edit shows "Pending restart" instead.
+  const problem = enabled && !subset.isDirty ? syncProblem(health.data) : null;
 
   return (
     <PanelShell>
@@ -843,8 +850,10 @@ export function ConfigDbSyncPanel({ onSessionExpired }: PanelProps) {
             enabled={enabled}
             dirty={subset.isDirty}
             bucket={value.config_sync_bucket}
+            failing={problem !== null}
           />
         </div>
+        {problem && <Alert type="error" showIcon style={{ marginBottom: 16 }} title="The sync does not work" description={problem} />}
 
         <FormField
           label={
@@ -893,12 +902,14 @@ function SyncStatusPill({
   enabled,
   dirty,
   bucket,
+  failing,
 }: {
   enabled: boolean;
   dirty: boolean;
   bucket?: string;
+  failing: boolean;
 }) {
-  const { ACCENT_BLUE, ACCENT_AMBER, TEXT_MUTED, BORDER } = useColors();
+  const { ACCENT_BLUE, ACCENT_AMBER, ACCENT_RED, TEXT_MUTED, BORDER } = useColors();
 
   let dotColor: string;
   let bg: string;
@@ -910,6 +921,11 @@ function SyncStatusPill({
     bg = tint(ACCENT_AMBER, 8);
     border = tint(ACCENT_AMBER, 28);
     label = 'Pending restart';
+  } else if (enabled && failing) {
+    dotColor = ACCENT_RED;
+    bg = tint(ACCENT_RED, 8);
+    border = tint(ACCENT_RED, 28);
+    label = `Failing · ${bucket}`;
   } else if (enabled) {
     dotColor = ACCENT_BLUE;
     bg = tint(ACCENT_BLUE, 8);
