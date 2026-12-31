@@ -300,7 +300,7 @@ export default function BackendEncryptionEditor({
                when an env var makes the encryption read-only. */}
             {!pending &&
               (conversions ?? []).map((c) => (
-                <ConversionStatusLine key={c.bucket} bucket={c.bucket} view={c.view} backend={backendName} capability={capability} />
+                <ConversionStatusLine key={c.bucket} bucket={c.bucket} view={c.view} backend={backendName} capability={capability} legacyKey={current.shim_active} />
               ))}
           </div>
         </div>

@@ -63,6 +63,8 @@ interface Props {
    *  Resume, and the UI disables it with the reason. */
   backend?: string;
   capability?: BackendCapabilityVerdict;
+  /** The backend keeps a decrypt-only legacy key: the waiting objects are under it, not unencrypted. */
+  legacyKey?: boolean;
 }
 
 
@@ -194,21 +196,21 @@ const DOT = <span aria-hidden> · </span>;
 
 /** The conversion state as the continuation of the bucket card's "Now:"
  *  line; nothing without a conversion. */
-export function ConversionStatusInline({ bucket, view, backend, capability }: Props) {
+export function ConversionStatusInline({ bucket, view, backend, capability, legacyKey }: Props) {
   const state = conversionRowState(view);
   if (!state || !view) return null;
-  return <InlineBody bucket={bucket} view={view} state={state} blocked={resumeBlockedReason(backend, capability)} />;
+  return <InlineBody bucket={bucket} view={view} state={state} blocked={resumeBlockedReason(backend, capability)} legacyKey={legacyKey} />;
 }
 
-type BodyProps = { bucket: string; view: ConversionView; state: ConversionRowState; blocked: string | null };
+type BodyProps = { bucket: string; view: ConversionView; state: ConversionRowState; blocked: string | null; legacyKey?: boolean };
 
-function InlineBody({ bucket, view, state, blocked }: BodyProps) {
+function InlineBody({ bucket, view, state, blocked, legacyKey }: BodyProps) {
   const { actions, error } = useActions(bucket, view, state, blocked);
   return (
     <span data-testid="conversion-status" data-state={state.kind}>
       {DOT}
       <Text type={state.kind === 'stopped' ? 'warning' : 'secondary'} style={{ fontSize: 12 }}>
-        {conversionPhrase(state)}
+        {conversionPhrase(state, legacyKey)}
       </Text>
       {actions.map((a, i) => (
         <span key={i}>
@@ -223,13 +225,13 @@ function InlineBody({ bucket, view, state, blocked }: BodyProps) {
 
 /** One line of the backend card: the bucket's name as a label, then the
  *  state as a sentence; nothing without a conversion. */
-export function ConversionStatusLine({ bucket, view, backend, capability }: Props) {
+export function ConversionStatusLine({ bucket, view, backend, capability, legacyKey }: Props) {
   const state = conversionRowState(view);
   if (!state || !view) return null;
-  return <LineBody bucket={bucket} view={view} state={state} blocked={resumeBlockedReason(backend, capability)} />;
+  return <LineBody bucket={bucket} view={view} state={state} blocked={resumeBlockedReason(backend, capability)} legacyKey={legacyKey} />;
 }
 
-function LineBody({ bucket, view, state, blocked }: BodyProps) {
+function LineBody({ bucket, view, state, blocked, legacyKey }: BodyProps) {
   const { actions, error } = useActions(bucket, view, state, blocked);
   return (
     <div
@@ -239,7 +241,7 @@ function LineBody({ bucket, view, state, blocked }: BodyProps) {
     >
       <code style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>{bucket}</code>
       <Text type={state.kind === 'stopped' ? 'warning' : 'secondary'} style={{ fontSize: 12 }}>
-        {sentence(conversionPhrase(state))}
+        {sentence(conversionPhrase(state, legacyKey))}
       </Text>
       {actions}
       {error && <PlainErrorAlert error={error} style={{ flexBasis: '100%' }} />}

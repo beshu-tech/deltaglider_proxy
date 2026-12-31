@@ -237,6 +237,32 @@ test('a backend card: one row per bucket in conversion', () => {
   expect(rows[1]).toHaveTextContent(/^downloadsThe conversion stopped before it finished; .*\./);
 });
 
+test('R58-3: with a legacy key the bucket card says the waiting objects are under the old key', () => {
+  renderGroup(
+    bucketKeyEff({ legacy_key_id: 'old', conversion: view({ job_on_this_node: { id: 7, status: 'cancelled', percent: null } }) }),
+  );
+  const row = screen.getByTestId('conversion-status');
+  expect(row).toHaveTextContent('the re-encrypt job was cancelled; objects under the old key stay readable while the legacy key is kept');
+  expect(row).not.toHaveTextContent(/unencrypted/);
+});
+
+test('R58-3: with a legacy key the backend line says the same, also when the deadline passed', () => {
+  renderWithQuery(
+    <BackendEncryptionEditor
+      backendName="hetzner-fsn1"
+      current={{ mode: 'aes256-gcm-proxy', has_key: true, key_id: 'k', shim_active: true, legacy_key_id: 'old' }}
+      onApply={vi.fn()}
+      conversions={[
+        { bucket: 'releases', view: view({ job_on_this_node: { id: 3, status: 'cancelled', percent: null } }) },
+        { bucket: 'downloads', view: view({ open: false }) },
+      ]}
+    />,
+  );
+  const rows = screen.getAllByTestId('conversion-status');
+  expect(rows[0]).toHaveTextContent('The re-encrypt job was cancelled; objects under the old key stay readable while the legacy key is kept.');
+  expect(rows[1]).toHaveTextContent('The conversion stopped before it finished; objects under the old key stay readable while the legacy key is kept.');
+});
+
 test('turning on a backend key over objects names the count first; Cancel sends nothing', async () => {
   const backend = {
     name: 'hetzner-fsn1', backend_type: 's3', path: null, endpoint: 'https://fsn1.example', region: 'eu-central-1',

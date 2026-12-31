@@ -6,7 +6,7 @@
 
 - In the new and the classic interface, the check before a single download asks the proxy again and never reads the answer from the browser cache (UX hunt r58). Before, Firefox could answer it from its cache, so a `deny` rule added after the details pane loaded was missed and the download started and was then cancelled.
 - In the new interface, the dialog that offers a re-encrypt after an encryption change says "2 of 2 selected" when every bucket starts selected (UX hunt r58). Before, it said "Nothing is selected until you choose it".
-- In the new interface, the Conversions row of a backend that keeps a legacy key says "objects under the old key stay readable while the legacy key is kept" (UX hunt r58). Before, it said "unencrypted objects stay readable", although the objects are encrypted under the old key.
+- In the new and the classic interface, the conversion row of a backend or bucket that keeps a legacy key says "objects under the old key stay readable while the legacy key is kept" (UX hunt r58). Before, it said "unencrypted objects stay readable", although the objects are encrypted under the old key.
 - In the new interface, the description of Clear Legacy Key says "Clear Legacy Key is off until you press Check Usage" while no check has run (UX hunt r58). Before, the button was off with no reason.
 - In the new interface, a failure toast is announced to a screen reader at once (an alert region), and the other toasts stay polite (UX hunt r58).
 - In the new interface, Add Permission Rule of a user that another admin changed says "Press Add Rule again to save it with the current rules" (UX hunt r57). Before, it said "Reload it and make your change again", and the dialog has no reload.

@@ -408,7 +408,7 @@ export default function BucketEncryptionGroup({
         {!editing && conversionRowState(eff.conversion) ? (
           // Resume is a job request, not a config write: offered also
           // when an env var makes the encryption read-only.
-          <ConversionStatusInline bucket={bucket} view={eff.conversion} backend={eff.backend} capability={capability} />
+          <ConversionStatusInline bucket={bucket} view={eff.conversion} backend={eff.backend} capability={capability} legacyKey={Boolean(eff.legacy_key_id)} />
         ) : (
           '.'
         )}
