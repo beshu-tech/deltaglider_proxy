@@ -1409,3 +1409,100 @@ fn a_suffixed_name_keeps_its_head_and_fits_the_limit() {
         assert!(third.ends_with("-2"), "{third}");
     }
 }
+
+/// An old file opened as it is: no migration step runs.
+fn open_unmigrated(p: &Path) -> ConfigDb {
+    let (conn, _) = super::super::open_encrypted(p, PASS, "test").unwrap();
+    ConfigDb {
+        conn,
+        local_path: p.to_path_buf(),
+        s3_etag: None,
+        connection_id: super::super::next_connection_id(),
+        read_only: false,
+    }
+}
+
+/// (external subject → access key) of every link.
+fn links_to_keys(db: &ConfigDb) -> BTreeMap<String, String> {
+    db.conn
+        .prepare(
+            "SELECT e.external_sub, u.access_key_id FROM external_identities e \
+             JOIN users u ON u.id = e.user_id",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+fn two_idp_people_on_v30_nodes(mirror: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("base.db");
+    {
+        let old = ConfigDb::create_v29_for_test(&base, PASS);
+        okta(&old, "https://a.example");
+        super::super::step_v29_to_v30(&old.conn).unwrap();
+        old.conn.pragma_update(None, "user_version", 30).unwrap();
+        old.conn
+            .execute("UPDATE sync_state SET sync_generation = 1", [])
+            .unwrap();
+    }
+    let node = |name: &str, key: &str, sub: &str| -> PathBuf {
+        let p = dir.path().join(name);
+        std::fs::copy(&base, &p).unwrap();
+        let db = open_unmigrated(&p);
+        let pid = db.get_auth_provider_by_name("okta").unwrap().unwrap().id;
+        let u = db.create_external_user("Alex", key, "s").unwrap();
+        db.create_external_identity(u.id, pid, sub, None, None, None, true)
+            .unwrap();
+        p
+    };
+    let x = node("x.db", "AKALEXX000001", "sub-x");
+    tick();
+    let y = node("y.db", "AKALEXY000001", "sub-y");
+    let (local, remote) = if mirror { (&y, &x) } else { (&x, &y) };
+    open_unmigrated(remote)
+        .conn
+        .execute("UPDATE sync_state SET sync_generation = 2", [])
+        .unwrap();
+    for p in [&base, &x, &y] {
+        let db = open(p);
+        let version: i32 = db
+            .conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, super::super::SCHEMA_VERSION);
+        if p != &base {
+            assert_eq!(uid_in(&db, "users", "Alex"), n_uid("users", "Alex"));
+        }
+    }
+    let l = open(local);
+    l.merge_iam_from(remote, Some(&base), PASS, 0).unwrap();
+    let want: BTreeMap<String, String> = [
+        ("sub-x".to_string(), "AKALEXX000001".to_string()),
+        ("sub-y".to_string(), "AKALEXY000001".to_string()),
+    ]
+    .into();
+    assert_eq!(links_to_keys(&l), want, "each person keeps their own user");
+    let n = names(&l, "users");
+    assert_eq!(n.len(), 2, "{n:?}");
+    assert_eq!(n[0], "Alex");
+    assert!(n[1].starts_with("Alex-"), "{n:?}");
+    assert!(
+        l.load_users().unwrap().iter().all(|u| u.enabled),
+        "two keys, so no user is disabled"
+    );
+}
+
+/// Test 10: two IdP people sign in as Alex on two v30 nodes before a sync. After
+/// the v32 upgrade the merge keeps two users, each with their own link and key.
+#[test]
+fn review3_two_idp_people_on_v30_nodes_stay_two_users_after_the_upgrade() {
+    two_idp_people_on_v30_nodes(false);
+}
+
+#[test]
+fn review3_two_idp_people_on_v30_nodes_stay_two_users_after_the_upgrade_mirror() {
+    two_idp_people_on_v30_nodes(true);
+}
