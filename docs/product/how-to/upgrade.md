@@ -64,7 +64,7 @@ The proxy is a single stateful binary. Every upgrade has three steps: back up, s
 
 Patch and minor upgrades inside one major version (for example from 1.18 to 1.19) need no extra steps. Read the [changelog](../changelog.md) entries of the versions that you skip, because a minor release can still change a default.
 
-Schema migrations of the config DB run automatically on the first start. The config DB was on schema v29 from 2.2 to 2.3, and the next release moves it to schema v30. A migration is one-way: a binary refuses a config DB whose schema is newer than the one it knows, so an older binary cannot open a database that a newer binary migrated.
+Schema migrations of the config DB run automatically on the first start. The config DB was on schema v29 from 2.2 to 2.3 and on schema v30 in 2.4, and the next release moves it to schema v32. A migration is one-way: a binary refuses a config DB whose schema is newer than the one it knows, so an older binary cannot open a database that a newer binary migrated.
 
 A major upgrade (for example from 1.19 to 2.0) has steps that you must do before the new version starts. Follow the upgrade notes of that version in this guide and the [release notes](https://github.com/beshu-tech/deltaglider_proxy/releases), and always export a Full Backup before you start.
 
@@ -509,6 +509,23 @@ A file that has `storage.backend` or `storage.backend_encryption` beside a non-e
 The environment variables keep their names. `DGP_ENCRYPTION_KEY` and `DGP_SSE_KMS_KEY_ID` set the encryption of the backend named `default`. `DGP_DATA_DIR`, `DGP_S3_ENDPOINT` and `DGP_S3_REGION` replace the definition of the backend named `default`. When no backend has that name, the proxy ignores these three variables and prints a warning at start.
 
 A backup that a release before this one made can hold the secrets of the single backend under the names `storage` and `backend_encryption` in `secrets.json`. The next release refuses to restore such a backup, because it would lose the key of the encrypted objects. To restore it, unzip the backup, move the value of `storage` to `storage_backends.default` and the value of `backend_encryption` to `backend_encryption_named.default` in `secrets.json`, convert `config.yaml` with `config lint`, and update the SHA-256 hashes of both files in `manifest.json`. Then zip the files again. You can also restore the backup with the earlier release, upgrade, and make a new backup.
+
+## Sync, then upgrade every instance at the same time: config DB schema v32 (next release)
+
+The next release moves the config DB from schema v30 (release 2.4) to schema v32 when it opens the file. The move adds a `uid` column to the users, groups, and authentication providers, and it gives every existing row an identity that comes from its table and its name. The config sync then matches these rows by their identity, not by their name, so two rows that two instances create with one name stay two rows. [How to run multiple instances](run-multiple-instances.md#3-decide-where-operators-edit-iam) explains the merge.
+
+This ends the config sync with release 2.4:
+
+- A node of the next release migrates a v30 copy from the sync bucket on a temporary file, merges its IAM rows, and then uploads a v32 copy.
+- A node of release 2.4 refuses that v32 copy as a copy from a newer release. It keeps its own database, and it does not see the IAM changes of the other nodes until you upgrade it.
+
+Let every instance finish a sync before the upgrade. Make no IAM change for one poll interval (5 minutes), or send `POST /_/api/admin/config/sync-now` to each instance. The move gives two rows with one name the same identity, because the identity comes from the name. When two instances each create a group or a provider with one name and neither copy reaches the other instance before the upgrade, the first merge after the upgrade joins the two rows into one row, as release 2.4 does. Two such users with different access keys stay two users, and one of them is renamed. A row that an instance creates after the upgrade has a random identity, so it never joins another row.
+
+Then stop every instance that shares the `config_sync_bucket`, upgrade all of them, and start them. Before the upgrade, stop the proxy and copy `deltaglider_config.db` and `deltaglider_jobs.db` to a safe place, so that a rollback can start from those copies. Release 2.4 refuses the local v32 file.
+
+In declarative mode, the reconcile gives each user, group, and provider of the document the identity of its name, so every instance computes the same identities. When you switch a sync group from `iam_mode: gui` to `iam_mode: declarative`, switch every instance at the same time.
+
+An IAM backup (`iam.json`) of the next release holds the identity of each user and group (`uid`) and of each provider (`provider_uids`). Release 2.4 refuses such a backup because it does not know these fields: restore it with the next release. A restore matches the rows by identity. A row of the backup whose name or access key another identity holds is skipped, and the result lists it in `other_identities`.
 
 ## Upgrade every instance at the same time: config DB schema v30 (next release)
 

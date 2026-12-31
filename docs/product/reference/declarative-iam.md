@@ -102,6 +102,8 @@ Mapping rules are wipe-and-rebuild (no stable per-row identity beyond the tuple 
 
 **ID preservation.** When a user exists in both YAML and DB by name, the row stays (UPDATE), never DELETE+INSERT. `external_identities` reference `user_id`, so rotating an access key via YAML preserves the OAuth linkage.
 
+**Identities.** Every user, group and provider row has an identity (`uid`) that the config sync uses to match rows across instances. In declarative mode, every apply gives each user, group and provider of the YAML the identity that comes from its name, in the same transaction as the reconcile. Every instance therefore computes the same identity for the same name. A row that an instance renamed while it was in `iam_mode: gui` also takes the identity of its new name. A user that a sign-in made and that the YAML does not list keeps its identity.
+
 ## External identities
 
 Two surfaces treat external identities differently:
