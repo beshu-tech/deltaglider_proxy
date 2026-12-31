@@ -994,7 +994,7 @@ async fn ha_node_waits_for_a_deleted_synced_copy_to_come_back() {
     };
     let error = status["push_error"].as_str().unwrap_or_default();
     assert!(
-        error.contains("is gone from the sync bucket") && error.contains("HTTP 404 NoSuchKey"),
+        error.contains("is not in the sync bucket") && error.contains("HTTP 404 NoSuchKey"),
         "{status}"
     );
     assert!(

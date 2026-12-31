@@ -393,8 +393,8 @@ impl ConfigDbSync {
     }
 
     /// The operator's reset: drop the floor of this sync target to 0 and delete the merge base,
-    /// so the next pull accepts the bucket's copy. The record that this node synced stays, so
-    /// the node still never creates the copy. Returns the floor it dropped.
+    /// so the next pull accepts the bucket's copy. The record that this node synced stays (or is
+    /// written), so the node still never creates the copy. Returns the floor it dropped.
     pub async fn reset_generation_floor(&self) -> Result<i64, String> {
         let Some(db) = &self.jobs_db else {
             return Err("this instance has no jobs database, so it keeps no floor".to_string());
@@ -1676,10 +1676,11 @@ where
 fn copy_gone_text(bucket: &str, key: &str, detail: Option<&str>) -> String {
     let detail = detail.map(|d| format!(" ({d})")).unwrap_or_default();
     format!(
-        "The synced copy '{key}' is gone from the sync bucket '{bucket}'{detail}. This instance \
+        "The synced copy '{key}' is not in the sync bucket '{bucket}'{detail}. This instance \
          keeps its changes and writes no new copy, because a new copy can undo changes that \
-         another instance made. Put the deleted object back, for example its last version if \
-         the bucket keeps versions; the next upload then goes on"
+         another instance made. If you moved the sync bucket, copy the object from the old \
+         bucket; otherwise put the deleted object back, for example its last version if the \
+         bucket keeps versions. The next upload then goes on"
     )
 }
 
@@ -1942,13 +1943,15 @@ pub async fn upload_with_reconcile(
                     warn!("Config DB sync ({context}): download of the synced copy failed: {e}");
                 }
                 if sync.last_etag.read().await.is_some() {
-                    last_err = UploadError::NoCopyKnown;
+                    // The copy is known now: the next try (or the poll flush) sends `If-Match`.
+                    last_err = UploadError::Conflict;
                 } else {
                     last_err = UploadError::Other(match sync.copy_exists().await {
                         Ok(false) => copy_gone_text(&sync.bucket, &sync.object_key, None),
                         Ok(true) => format!(
-                            "The synced copy '{}' in the sync bucket '{}' was not merged (see the \
-                             pull error). This instance writes no copy until it merges one",
+                            "The synced copy '{}' in the sync bucket '{}' is not merged yet. This \
+                             instance writes no copy until it merges one; the next poll tries \
+                             again (a pull error, when there is one, says why)",
                             sync.object_key, sync.bucket
                         ),
                         Err(e) => format!(
@@ -3574,9 +3577,13 @@ mod tests {
     }
 
     async fn bucket_bytes(sync: &ConfigDbSync) -> Vec<u8> {
+        bucket_bytes_of(sync, "b").await
+    }
+
+    async fn bucket_bytes_of(sync: &ConfigDbSync, bucket: &str) -> Vec<u8> {
         sync.s3_client
             .get_object()
-            .bucket("b")
+            .bucket(bucket)
             .key("k.db")
             .send()
             .await
@@ -4269,8 +4276,8 @@ mod tests {
         assert!(sync.has_pending_upload());
         let error = sync.status().push_error.unwrap_or_default();
         assert!(
-            error.starts_with("The synced copy 'k.db' is gone from the sync bucket 'b'")
-                && error.contains("Put the deleted object back"),
+            error.starts_with("The synced copy 'k.db' is not in the sync bucket 'b'")
+                && error.contains("put the deleted object back"),
             "{error}"
         );
         drop(sync);
@@ -4336,7 +4343,7 @@ mod tests {
         assert_eq!(fake.stored_count("b/k.db"), 0, "no new copy");
         let error = sync_a.status().push_error.unwrap_or_default();
         assert!(
-            error.starts_with("The synced copy 'k.db' is gone from the sync bucket 'b'"),
+            error.starts_with("The synced copy 'k.db' is not in the sync bucket 'b'"),
             "{error}"
         );
 
@@ -4421,13 +4428,93 @@ mod tests {
             .status()
             .push_error
             .unwrap_or_default()
-            .contains("is gone from the sync bucket"));
+            .contains("is not in the sync bucket"));
 
         fake.insert_object("b/k.db", &last_version, &[]);
         poll_round(&restarted, &db, &key, &iam, &None, None).await;
         assert!(!restarted.has_pending_upload());
         assert_eq!(
             user_names_in(&bucket_bytes(&restarted).await, &key),
+            ["dana", "zed"]
+        );
+    }
+
+    /// Two new nodes race the first create: one creates it, the other merges it and lands its row.
+    #[tokio::test]
+    async fn two_new_nodes_that_race_the_first_create_both_land_their_rows() {
+        let (endpoint, fake) = crate::storage::fake_s3::start().await;
+        let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let key = "k".repeat(40);
+        let iam: SharedIamState = Arc::new(arc_swap::ArcSwap::from_pointee(IamState::Disabled));
+        let (sync_a, db_a) = fake_node(&endpoint, dir_a.path(), &key).await;
+        let (sync_b, db_b) = fake_node(&endpoint, dir_b.path(), &key).await;
+        add_user(&db_a, "anna").await;
+        add_user(&db_b, "bert").await;
+        let (ra, rb) = tokio::join!(
+            upload_with_reconcile(&sync_a, &db_a, &key, &iam, &None, None, "a"),
+            upload_with_reconcile(&sync_b, &db_b, &key, &iam, &None, None, "b"),
+        );
+        ra.unwrap();
+        rb.unwrap();
+        assert_eq!(fake.stored_count("b/k.db"), 1);
+        poll_round(&sync_a, &db_a, &key, &iam, &None, None).await;
+        poll_round(&sync_b, &db_b, &key, &iam, &None, None).await;
+        assert_eq!(
+            user_names_in(&bucket_bytes(&sync_a).await, &key),
+            ["anna", "bert"]
+        );
+        assert_eq!(local_names(&db_a).await, ["anna", "bert"]);
+        assert_eq!(local_names(&db_b).await, ["anna", "bert"]);
+    }
+
+    /// A node that synced with bucket `b` and restarts on an empty bucket `c` creates no
+    /// copy there, also after a floor reset, and says what to do. The copied object lands it.
+    #[tokio::test]
+    async fn a_moved_sync_bucket_parks_a_node_that_synced_until_the_object_is_copied() {
+        let (endpoint, fake) = crate::storage::fake_s3::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let key = "k".repeat(40);
+        let iam: SharedIamState = Arc::new(arc_swap::ArcSwap::from_pointee(IamState::Disabled));
+        let jobs = Arc::new(Mutex::new(
+            crate::config_db::JobsDb::in_memory(&key).unwrap(),
+        ));
+        let db_path = dir.path().join("deltaglider_config.db");
+        let db = Some(Arc::new(Mutex::new(
+            ConfigDb::open_or_create(&db_path, &key).unwrap(),
+        )));
+        let sync = fake_sync(&endpoint, "b", &db_path, &key, &jobs).await;
+        add_user(&db, "dana").await;
+        upload_with_reconcile(&sync, &db, &key, &iam, &None, None, "a")
+            .await
+            .unwrap();
+        let old_copy = bucket_bytes(&sync).await;
+        drop(sync);
+
+        let moved = fake_sync(&endpoint, "c", &db_path, &key, &jobs).await;
+        moved.seed_generation_floor(&db).await;
+        add_user(&db, "zed").await;
+        for step in ["first upload", "upload after a floor reset"] {
+            assert!(
+                upload_with_reconcile(&moved, &db, &key, &iam, &None, None, "a")
+                    .await
+                    .is_err(),
+                "{step}"
+            );
+            assert_eq!(fake.stored_count("c/k.db"), 0, "{step}: no new copy");
+            let error = moved.status().push_error.unwrap_or_default();
+            assert!(
+                error.starts_with("The synced copy 'k.db' is not in the sync bucket 'c'")
+                    && error.contains("If you moved the sync bucket, copy the object"),
+                "{step}: {error}"
+            );
+            moved.reset_generation_floor().await.unwrap();
+        }
+
+        fake.insert_object("c/k.db", &old_copy, &[]);
+        poll_round(&moved, &db, &key, &iam, &None, None).await;
+        assert!(!moved.has_pending_upload(), "the parked change lands");
+        assert_eq!(
+            user_names_in(&bucket_bytes_of(&moved, "c").await, &key),
             ["dana", "zed"]
         );
     }

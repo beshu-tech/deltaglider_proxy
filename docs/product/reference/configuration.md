@@ -841,7 +841,7 @@ The instance also keeps a generation floor for each sync target (the endpoint, t
 
 A copy or a merge base whose generation is 0 cannot be ordered, so the instance merges such a copy as a union with no deletes. A copy below config DB schema v29 is not merged, and the next upload of the instance replaces it. A copy on schema v29 (releases 2.2 and 2.3) is moved to schema v30 on a temporary file and then merged. An instance on an older release does not merge a copy from an upgraded instance (it logs that the copy has a newer schema), so upgrade every instance at the same time.
 
-The sync poller starts once, at boot. When you enable or change `config_sync_bucket` at runtime, the proxy persists the change, but it does **not** take effect until a restart. The apply response flags this with a `requires_restart` warning.
+The sync poller starts once, at boot. When you enable or change `config_sync_bucket` at runtime, the proxy persists the change, but it does **not** take effect until a restart. The apply response flags this with a `requires_restart` warning. Before the restart, copy the synced object (the config sync object key) from the old bucket to the new one. An instance that synced before never creates that object, because a copy made from its own rows could undo changes that another instance made. When the new bucket does not hold the object, every such instance keeps its changes, uploads nothing and shows "The synced copy '…' is not in the sync bucket '…'" in its sync status until you copy the object.
 
 ## Multi-backend routing
 

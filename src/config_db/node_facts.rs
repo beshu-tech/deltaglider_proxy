@@ -37,12 +37,13 @@ impl JobsDb {
         })
     }
 
-    /// Drop the floor of `target` to 0: the operator's explicit reset. The row stays,
-    /// so [`Self::synced_before`] stays true.
+    /// Drop the floor of `target` to 0: the operator's explicit reset. It keeps (or writes)
+    /// the row, so [`Self::synced_before`] is true after it: a reset never makes a creator.
     pub fn reset_sync_floor(&self, target: &str) -> Result<(), ConfigDbError> {
         self.durable(|conn| {
             conn.execute(
-                "UPDATE sync_floors SET generation = 0 WHERE target = ?1",
+                "INSERT INTO sync_floors (target, generation) VALUES (?1, 0) \
+                 ON CONFLICT(target) DO UPDATE SET generation = 0",
                 [target],
             )?;
             Ok(())
@@ -125,13 +126,14 @@ mod tests {
         );
     }
 
-    /// A reset keeps the fact that the node synced; only a raise records it.
+    /// A reset keeps (or writes) the fact that the node synced.
     #[test]
     fn a_reset_never_makes_a_node_that_synced_look_new() {
         let db = db();
         assert!(!db.synced_before("a").unwrap());
         db.reset_sync_floor("a").unwrap();
-        assert!(!db.synced_before("a").unwrap(), "a reset records nothing");
+        assert!(db.synced_before("a").unwrap(), "a reset writes the row");
+        assert_eq!(db.sync_floor("a").unwrap(), 0);
         db.raise_sync_floor("a", 5).unwrap();
         db.reset_sync_floor("a").unwrap();
         assert!(db.synced_before("a").unwrap());
