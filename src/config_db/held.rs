@@ -7,9 +7,10 @@
 use super::auth_providers::CreateMappingRuleRequest;
 use super::iam_merge::HELD_TABLE;
 use super::{ConfigDb, ConfigDbError};
+use crate::api::admin::external_auth::validate_mapping_rule;
+use crate::api::admin::users::group_name_error;
 use crate::config_sections::IamMode;
-use crate::iam::permissions::{validate_permissions_with, ConditionPolicy};
-use crate::iam::Permission;
+use crate::iam::{validate_permissions, Permission};
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -73,20 +74,29 @@ const DECLARATIVE: &str =
     "Restore is off in declarative IAM mode, because the YAML file holds the \
      IAM state. Add the item to the YAML file, then discard this change.";
 
-/// The key columns of a held row: `hold_key`, its type and its hex form (see `request_key`).
-const KEY_COLUMNS: &str = "hold_key, typeof(hold_key), hex(hold_key)";
+/// The prefix of a request key that names a row by its rowid; no real key starts with it.
+const UNREADABLE_KEY: &str = "unreadable:";
 
-/// The held row that a request key names: its text key, or `unreadable:<hex>`.
-const KEY_MATCH: &str = "(hold_key = ?1 OR 'unreadable:' || hex(hold_key) = ?1)";
+/// One row of the held table as stored, with the key that a request names it by.
+struct StoredHeld {
+    rowid: i64,
+    /// The stored text key, or `unreadable:<rowid>:<hex of the key>`: unique per row.
+    key: String,
+    /// The key is UTF-8 text without the `unreadable:` prefix: only such a row can be restored.
+    proper_key: bool,
+    table: Option<String>,
+    payload: Option<String>,
+    held_at: Option<String>,
+}
 
-/// The key that a request names for a row read with `KEY_COLUMNS` at columns 0..3, and whether it is
-/// the stored text key. A key that is not UTF-8 text gets `unreadable:<hex>`, so it can be discarded.
-fn request_key(r: &rusqlite::Row<'_>) -> rusqlite::Result<(String, bool)> {
-    let is_text = r.get_ref(1)?.as_str() == Ok("text");
-    if let (true, Ok(key)) = (is_text, r.get_ref(0)?.as_str()) {
-        return Ok((key.to_string(), true));
+impl StoredHeld {
+    fn held(&self) -> Held {
+        Held::read(
+            self.proper_key,
+            self.table.as_deref(),
+            self.payload.as_deref(),
+        )
     }
-    Ok((format!("unreadable:{}", r.get::<_, String>(2)?), false))
 }
 
 /// A text column, or `None` when it is not UTF-8 text.
@@ -101,12 +111,12 @@ enum Held {
 }
 
 impl Held {
-    /// Fail closed: a key that is not text, an unknown table or a payload that
+    /// Fail closed: a key that is not a proper text key, an unknown table or a payload that
     /// does not pass `Payload::parse` is `Unreadable`.
-    fn read(text_key: bool, table: Option<&str>, payload: Option<&str>) -> Self {
+    fn read(proper_key: bool, table: Option<&str>, payload: Option<&str>) -> Self {
         let table = table.unwrap_or("");
         let parsed = Kind::of(table)
-            .filter(|_| text_key)
+            .filter(|_| proper_key)
             .and_then(|kind| Payload::parse(kind, payload?));
         match parsed {
             Some(p) => Self::Known(p),
@@ -204,8 +214,8 @@ fn permissions_of(children: Option<&Value>) -> Option<Vec<Permission>> {
             })
         })
         .collect::<Option<Vec<_>>>()?;
-    // Statement defects are unreadable; a condition this release cannot evaluate is contained, as at boot.
-    validate_permissions_with(&perms, ConditionPolicy::Contain).ok()?;
+    // The admin API's rule: a restore never makes a group that a create would refuse.
+    validate_permissions(&perms).ok()?;
     Some(perms)
 }
 
@@ -216,20 +226,26 @@ impl Payload {
         let v: Value = serde_json::from_str(text).ok()?;
         let row = v.get("row")?.as_object()?;
         Some(match kind {
-            Kind::MappingRule => Self::Rule {
-                group: text_of(row, "group_id")?,
-                provider: nullable_text_of(row, "provider_id")?,
-                priority: row.get("priority")?.as_i64()?,
-                match_type: text_of(row, "match_type")?,
-                match_field: text_of(row, "match_field")?,
-                match_value: text_of(row, "match_value")?,
-            },
+            Kind::MappingRule => {
+                let (match_type, match_value) =
+                    (text_of(row, "match_type")?, text_of(row, "match_value")?);
+                // The admin API's rule: a known match_type, and an email_regex that compiles.
+                validate_mapping_rule(&match_type, &match_value).ok()?;
+                Self::Rule {
+                    group: text_of(row, "group_id")?,
+                    provider: nullable_text_of(row, "provider_id")?,
+                    priority: row.get("priority")?.as_i64()?,
+                    match_type,
+                    match_field: text_of(row, "match_field")?,
+                    match_value,
+                }
+            }
             Kind::Membership => Self::Membership {
                 group: text_of(row, "group_id")?,
                 user: text_of(row, "user_id")?,
             },
             Kind::Group => Self::Group {
-                name: text_of(row, "name")?,
+                name: text_of(row, "name").filter(|n| group_name_error(n).is_none())?,
                 description: nullable_text_of(row, "description")?.unwrap_or_default(),
                 permissions: permissions_of(v.get("children"))?,
             },
@@ -438,34 +454,53 @@ impl ConfigDb {
     /// `held_row_count` counts. A row that this release cannot read is listed as
     /// `unreadable`; it can be discarded, never restored.
     pub fn load_held_rows(&self, mode: IamMode) -> Result<Vec<HeldRow>, ConfigDbError> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {KEY_COLUMNS}, source_table, payload, held_at FROM {HELD_TABLE} \
-             ORDER BY held_at, hold_key"
-        ))?;
-        let rows = stmt
-            .query_map([], |r| {
-                let (key, text_key) = request_key(r)?;
-                Ok((key, text_key, text(r, 3)?, text(r, 4)?, text(r, 5)?))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(rows
+        Ok(self
+            .stored_held()?
             .into_iter()
-            .map(|(key, text_key, table, payload, held_at)| {
-                let held = Held::read(text_key, table.as_deref(), payload.as_deref());
+            .map(|row| {
+                let held = row.held();
                 let blocked_by = match &held {
                     Held::Unreadable { .. } => Some(UNREADABLE.to_string()),
                     Held::Known(_) if mode == IamMode::Declarative => Some(DECLARATIVE.to_string()),
                     Held::Known(p) => self.restore_plan(p).err(),
                 };
                 HeldRow {
-                    key,
+                    key: row.key,
                     kind: held.kind(),
                     label: held.label(),
                     blocked_by,
-                    held_at: held_at.unwrap_or_default(),
+                    held_at: row.held_at.unwrap_or_default(),
                 }
             })
             .collect())
+    }
+
+    /// Every held row, oldest first, with its request key.
+    fn stored_held(&self) -> Result<Vec<StoredHeld>, ConfigDbError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT rowid, hold_key, typeof(hold_key), hex(hold_key), source_table, payload, \
+             held_at FROM {HELD_TABLE} ORDER BY held_at, hold_key"
+        ))?;
+        let rows = stmt
+            .query_map([], |r| {
+                let rowid: i64 = r.get(0)?;
+                let is_text = r.get_ref(2)?.as_str() == Ok("text");
+                let proper = match r.get_ref(1)?.as_str() {
+                    Ok(k) if is_text && !k.starts_with(UNREADABLE_KEY) => Some(k.to_string()),
+                    _ => None,
+                };
+                let hex: String = r.get(3)?;
+                Ok(StoredHeld {
+                    rowid,
+                    proper_key: proper.is_some(),
+                    key: proper.unwrap_or_else(|| format!("{UNREADABLE_KEY}{rowid}:{hex}")),
+                    table: text(r, 4)?,
+                    payload: text(r, 5)?,
+                    held_at: text(r, 6)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
     }
 
     /// How many rows a sync merge kept aside.
@@ -477,29 +512,31 @@ impl ConfigDb {
             })?)
     }
 
-    fn take_held(&self, key: &str) -> Result<Option<Held>, ConfigDbError> {
-        let found = self
-            .conn
-            .query_row(
-                &format!(
-                    "SELECT {KEY_COLUMNS}, source_table, payload FROM {HELD_TABLE} \
-                     WHERE {KEY_MATCH}"
-                ),
-                params![key],
-                |r| Ok((request_key(r)?.1, text(r, 3)?, text(r, 4)?)),
-            )
-            .optional()?;
-        Ok(found.map(|(k, t, p)| Held::read(k, t.as_deref(), p.as_deref())))
+    /// THE lookup of a request key: exactly one held row (its rowid and content),
+    /// `None` when no row has the key, refused when more than one has it.
+    fn find_held(&self, key: &str) -> Result<Option<(i64, Held)>, ConfigDbError> {
+        let mut found = self.stored_held()?.into_iter().filter(|r| r.key == key);
+        let Some(row) = found.next() else {
+            return Ok(None);
+        };
+        if found.next().is_some() {
+            return Err(ConfigDbError::Refused(
+                "More than one kept-aside change has this key, so none is changed.".into(),
+            ));
+        }
+        Ok(Some((row.rowid, row.held())))
     }
 
     /// Put a kept-aside row back into the live tables and drop it from the
     /// held table. `Ok(None)`: no such row (restored or discarded already).
     /// Refused with a named sentence when a parent is missing or a name is taken.
     pub(super) fn restore_held_row(&self, key: &str) -> Result<Option<String>, ConfigDbError> {
-        let p = match self.take_held(key)? {
+        let (rowid, p) = match self.find_held(key)? {
             None => return Ok(None),
-            Some(Held::Unreadable { .. }) => return Err(ConfigDbError::Refused(UNREADABLE.into())),
-            Some(Held::Known(p)) => p,
+            Some((_, Held::Unreadable { .. })) => {
+                return Err(ConfigDbError::Refused(UNREADABLE.into()))
+            }
+            Some((rowid, Held::Known(p))) => (rowid, p),
         };
         let plan = self.restore_plan(&p).map_err(ConfigDbError::Refused)?;
         let tx = self.savepoint()?;
@@ -519,8 +556,8 @@ impl ConfigDb {
             }
         }
         tx.execute(
-            &format!("DELETE FROM {HELD_TABLE} WHERE {KEY_MATCH}"),
-            params![key],
+            &format!("DELETE FROM {HELD_TABLE} WHERE rowid = ?1"),
+            params![rowid],
         )?;
         tx.commit()?;
         Ok(Some(p.label()))
@@ -528,12 +565,12 @@ impl ConfigDb {
 
     /// Drop a kept-aside row. `Ok(None)`: no such row.
     pub(super) fn discard_held_row(&self, key: &str) -> Result<Option<String>, ConfigDbError> {
-        let Some(held) = self.take_held(key)? else {
+        let Some((rowid, held)) = self.find_held(key)? else {
             return Ok(None);
         };
         self.conn.execute(
-            &format!("DELETE FROM {HELD_TABLE} WHERE {KEY_MATCH}"),
-            params![key],
+            &format!("DELETE FROM {HELD_TABLE} WHERE rowid = ?1"),
+            params![rowid],
         )?;
         Ok(Some(held.label()))
     }

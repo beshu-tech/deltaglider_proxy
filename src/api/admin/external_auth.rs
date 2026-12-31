@@ -1395,7 +1395,7 @@ fn validate_match_type(match_type: &str) -> Result<(), String> {
 /// pair. Enforces the known `match_type` set and, for `email_regex`, that the
 /// value compiles as a regex. Shared by `create_mapping` and `update_mapping`
 /// so the two handlers can't drift.
-fn validate_mapping_rule(match_type: &str, match_value: &str) -> Result<(), String> {
+pub(crate) fn validate_mapping_rule(match_type: &str, match_value: &str) -> Result<(), String> {
     validate_match_type(match_type)?;
     if match_type == "email_regex"
         && crate::iam::external_auth::mapping::compile_email_regex(match_value).is_err()

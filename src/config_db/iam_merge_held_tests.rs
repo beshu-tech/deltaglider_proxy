@@ -850,28 +850,36 @@ fn a_held_group_names_every_permission_its_restore_grants_again() {
 }
 
 /// Review proof (s57b): a held group whose permission rows are malformed was
-/// restored with a Deny turned into an Allow and a condition dropped.
+/// restored with a Deny turned into an Allow and a condition dropped. One row
+/// per defect, so each defect alone must make its row unreadable.
 #[test]
 fn a_malformed_permission_row_never_restores_wider() {
     let dir = tempfile::tempdir().unwrap();
     let db = open(&dir.path().join("p.db"));
-    // A Deny child without `effect`, and an Allow whose conditions do not parse.
-    let group = serde_json::json!({
-        "table": "groups",
-        "row": { "name": "eng", "description": "" },
-        "children": [
-            { "actions": "[\"delete\"]", "resources": "[\"prod/*\"]" },
-            { "effect": "Allow", "actions": "[\"read\"]", "resources": "[\"*\"]",
-              "conditions_json": "{not json" },
-        ],
-    })
-    .to_string();
-    seed_held(&db, "groups:p", "groups", &group);
+    let defects = [
+        // A Deny child without `effect`.
+        serde_json::json!({ "actions": "[\"delete\"]", "resources": "[\"prod/*\"]" }),
+        // An Allow whose conditions do not parse.
+        serde_json::json!({ "effect": "Allow", "actions": "[\"read\"]", "resources": "[\"*\"]",
+            "conditions_json": "{not json" }),
+    ];
+    for (i, child) in defects.iter().enumerate() {
+        let group = serde_json::json!({
+            "table": "groups",
+            "row": { "name": format!("eng{i}"), "description": "" },
+            "children": [child],
+        })
+        .to_string();
+        seed_held(&db, &format!("groups:p{i}"), "groups", &group);
+    }
     let rows = db.load_held_rows(IamMode::Gui).unwrap();
-    assert_eq!(rows[0].kind, "unreadable", "{:?}", rows[0]);
-    let refused = db.restore_held_row("groups:p").unwrap_err();
-    assert!(matches!(refused, ConfigDbError::Refused(_)), "{refused}");
-    assert!(db.load_groups().unwrap().iter().all(|g| g.name != "eng"));
+    assert_eq!(rows.len(), defects.len());
+    for r in &rows {
+        assert_eq!(r.kind, "unreadable", "{r:?}");
+        let refused = db.restore_held_row(&r.key).unwrap_err();
+        assert!(matches!(refused, ConfigDbError::Refused(_)), "{refused}");
+    }
+    assert!(db.load_groups().unwrap().is_empty());
 }
 
 /// Every column that a restore reads must be present with its type; nothing defaults.
@@ -1002,6 +1010,35 @@ fn a_held_row_with_a_missing_or_mistyped_column_is_unreadable() {
             "group_members",
             r#"{"row": {"group_id": "eng"}}"#.to_string(),
         ),
+        // The admin API refuses each of these, so a restore refuses them too.
+        (
+            "groups",
+            serde_json::json!({ "row": { "name": "bad name!", "description": "" },
+                "children": [ok_child.clone()] })
+            .to_string(),
+        ),
+        (
+            "groups",
+            with(&|c| {
+                c.insert(
+                    "conditions_json".into(),
+                    r#"{"Bogus": {"s3:prefix": "a"}}"#.into(),
+                );
+            }),
+        ),
+        (
+            "group_mapping_rules",
+            rule_with(&|r| {
+                r.insert("match_type".into(), "email".into());
+            }),
+        ),
+        (
+            "group_mapping_rules",
+            rule_with(&|r| {
+                r.insert("match_type".into(), "email_regex".into());
+                r.insert("match_value".into(), "(((".into());
+            }),
+        ),
     ];
     for (i, (table, payload)) in bad.iter().enumerate() {
         seed_held(&db, &format!("{table}:{i:02}"), table, payload);
@@ -1048,22 +1085,91 @@ fn a_held_row_with_a_key_that_is_not_text_is_listed_and_discarded() {
         .unwrap();
     let rows = db.load_held_rows(IamMode::Gui).unwrap();
     assert_eq!(rows.len() as i64, db.held_row_count().unwrap());
-    let mut keys: Vec<(&str, &str)> = rows.iter().map(|r| (r.key.as_str(), r.kind)).collect();
-    keys.sort_unstable();
-    assert_eq!(
-        keys,
-        [
-            ("unreadable:", "unreadable"),
-            ("unreadable:00FF", "unreadable")
-        ]
-    );
-    for key in ["unreadable:00FF", "unreadable:"] {
-        let refused = db.restore_held_row(key).unwrap_err();
+    let mut hex: Vec<(&str, &str)> = rows
+        .iter()
+        .map(|r| (r.key.rsplit(':').next().unwrap(), r.kind))
+        .collect();
+    hex.sort_unstable();
+    assert_eq!(hex, [("", "unreadable"), ("00FF", "unreadable")]);
+    for r in &rows {
+        assert!(r.key.starts_with("unreadable:"), "{r:?}");
+        let refused = db.restore_held_row(&r.key).unwrap_err();
         assert!(matches!(refused, ConfigDbError::Refused(_)), "{refused}");
-        db.discard_held_row(key).unwrap().unwrap();
+        db.discard_held_row(&r.key).unwrap().unwrap();
     }
     assert_eq!(held_count(&db), 0);
     assert_eq!(count(&db, RULE, "acme.example"), 0);
+}
+
+fn held_group_payload(name: &str, actions: &str, resource: &str) -> String {
+    serde_json::json!({
+        "table": "groups",
+        "row": { "name": name, "description": "" },
+        "children": [ { "effect": "Allow", "actions": format!("[\"{actions}\"]"),
+                        "resources": format!("[\"{resource}\"]"), "conditions_json": null } ],
+    })
+    .to_string()
+}
+
+fn hex_upper(text: &str) -> String {
+    text.bytes().map(|b| format!("{b:02X}")).collect()
+}
+
+/// Review proof (s57c): a text key spelled like the unreadable alias of
+/// another row named both rows; restore took one, discard removed both.
+#[test]
+fn an_unreadable_alias_never_acts_on_another_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open(&dir.path().join("a.db"));
+    let alias = format!("unreadable:{}", hex_upper("groups:a"));
+    seed_held(
+        &db,
+        "groups:a",
+        "groups",
+        &held_group_payload("root", "*", "*"),
+    );
+    seed_held(
+        &db,
+        &alias,
+        "groups",
+        &held_group_payload("viewer", "read", "releases/*"),
+    );
+    let rows = db.load_held_rows(IamMode::Gui).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|r| r.key != alias), "{rows:?}");
+    let other = rows.iter().find(|r| r.key != "groups:a").unwrap();
+    assert_eq!(other.kind, "unreadable", "{other:?}");
+    assert!(db.restore_held_row(&alias).unwrap().is_none());
+    assert!(db.discard_held_row(&alias).unwrap().is_none());
+    let refused = db.restore_held_row(&other.key).unwrap_err();
+    assert!(matches!(refused, ConfigDbError::Refused(_)), "{refused}");
+    assert!(db.load_groups().unwrap().is_empty());
+    assert_eq!(held_count(&db), 2);
+    db.discard_held_row(&other.key).unwrap().unwrap();
+    let left = db.load_held_rows(IamMode::Gui).unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].key, "groups:a");
+}
+
+/// Review proof (s57c): a blob key and a text key with the same alias shared
+/// one request key, so one discard removed both rows.
+#[test]
+fn a_blob_key_and_a_text_key_never_share_a_request_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open(&dir.path().join("b.db"));
+    db.conn
+        .execute(
+            "INSERT INTO iam_held_rows (hold_key, source_table, payload) \
+             VALUES (X'00FF', 'groups', ?1), ('unreadable:00FF', 'groups', ?1)",
+            [held_group_payload("viewer", "read", "releases/*")],
+        )
+        .unwrap();
+    let rows = db.load_held_rows(IamMode::Gui).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_ne!(rows[0].key, rows[1].key, "{rows:?}");
+    assert!(rows.iter().all(|r| r.kind == "unreadable"), "{rows:?}");
+    db.discard_held_row(&rows[0].key).unwrap().unwrap();
+    assert_eq!(held_count(&db), 1);
 }
 
 mod property {
