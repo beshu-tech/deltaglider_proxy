@@ -305,7 +305,7 @@ fn object_write_lock_key(storage: &str, key: &ObjectKey) -> String {
 }
 
 impl<S: StorageBackend> DeltaGliderEngine<S> {
-    /// The per-object write lock (review C4). Always taken BEFORE the
+    /// The per-object write lock. Always taken BEFORE the
     /// per-deltaspace prefix lock (the store takes that one). Idle entries
     /// are pruned like the prefix locks. Not re-entrant: a task that holds
     /// the guard of a key and asks for it again waits forever.
@@ -470,7 +470,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         key: &str,
         precondition: &Precondition,
     ) -> Result<Option<(FileMetadata, super::metadata::StoredForms)>, ConditionalError> {
-        // Fail closed (review C4): only NotFound means "absent". Any
+        // Fail closed: only NotFound means "absent". Any
         // other HEAD error used to read as absent, so `If-None-Match: *`
         // overwrote.
         let existing = match self.head_with_forms(bucket, key).await {

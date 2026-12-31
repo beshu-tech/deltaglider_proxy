@@ -1,5 +1,5 @@
 /**
- * Compatibility review C7: the migrate dialog said "uploads and deletes
+ * The migrate dialog said "uploads and deletes
  * get a temporary 503" also for a read-only bucket (an encrypted bucket
  * on a backend without atomic writes). There writes get 403 before, and
  * during, the migration; the migration is the way out.

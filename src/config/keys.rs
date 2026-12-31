@@ -5,7 +5,7 @@
 //! it writes. The engine wrapper, the config rules (collisions, apply
 //! gates, notes), the re-encrypt target, the preserve-on-apply step and
 //! the backend summaries all call [`resolve_site_keys`], so they cannot
-//! disagree on an id or on which keys exist (issue #116 review G).
+//! disagree on an id or on which keys exist.
 
 use super::*;
 use crate::storage::EncryptionKey;

@@ -25,7 +25,7 @@ impl DynEngine {
     /// on the old engine (a replication or lifecycle run, a multipart
     /// upload) writes with the per-bucket policy that this engine
     /// publishes ([`DeltaGliderEngine::publish_encryption`], called when
-    /// the engine is installed). Review D: each engine had its own slot,
+    /// the engine is installed). Before, each engine had its own slot,
     /// and a long run kept writing an overridden bucket in its old form.
     pub async fn new_sharing(
         config: &Config,

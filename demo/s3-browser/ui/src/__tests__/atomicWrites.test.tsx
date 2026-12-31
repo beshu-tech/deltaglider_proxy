@@ -38,7 +38,7 @@ test('a non-CAS backend: the bucket key choice is disabled, with the reason and 
   expect(within(group).getByRole('radio', { name: /Off for this bucket/ })).toBeEnabled();
   const notice = screen.getByTestId('atomic-writes-missing');
   expect(notice).toHaveTextContent('Encryption with a proxy key is not available on backend b2: it does not support atomic writes (conditional writes), which encryption needs');
-  // The doc link reads as a label, not as a raw URL (review finding 12).
+  // The doc link reads as a label, not as a raw URL.
   expect(within(notice).getByRole('link', { name: 'the backend check guide' })).toHaveAttribute('href', expect.stringContaining('backend-capability-validation'));
   expect(within(notice).getByRole('button', { name: /Check again/ })).toBeInTheDocument();
 });
@@ -59,7 +59,7 @@ test('the backend encryption editor disables rotation on a non-CAS backend and s
     />,
   );
   expect(screen.getByRole('button', { name: /Rotate key/ })).toBeDisabled();
-  // Unknown is "could not verify", never "does not support" (review finding 2d).
+  // Unknown is "could not verify", never "does not support".
   const notice = screen.getByTestId('atomic-writes-missing');
   expect(notice).toHaveTextContent('the proxy could not verify that it supports atomic writes');
   expect(notice).not.toHaveTextContent('does not support');
@@ -162,7 +162,7 @@ test('the synthesized single backend without atomic writes: the bucket card offe
   const group = screen.getByRole('radiogroup', { name: 'Encryption of this bucket' });
   expect(within(group).getByRole('radio', { name: /Encrypt with a bucket key/ })).toBeDisabled();
   const notice = screen.getByTestId('atomic-writes-missing');
-  // The server's own sentence (one source of wording, review finding 13).
+  // The server's own sentence.
   expect(notice).toHaveTextContent("Encryption with a proxy key needs atomic writes, which backend 'default' does not provide");
   expect(within(notice).getByRole('button', { name: /Check again/ })).toBeInTheDocument();
 });

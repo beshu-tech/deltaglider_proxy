@@ -1,5 +1,5 @@
 /**
- * Review finding 9: Resume on a bucket whose backend has no proven atomic
+ * Resume on a bucket whose backend has no proven atomic
  * writes. The server refuses it (a conversion keeps writing), so the UI
  * disables it and says why, visibly. A refusal the server still sends
  * shows as an alert with a clickable doc link, not as a toast.

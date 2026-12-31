@@ -304,7 +304,7 @@ fn an_active_bucket_key_never_leaves_in_one_step() {
     ));
     assert!(kept.dropped_bucket_keys(&old, &[], &[]).is_empty());
     // Removing a decrypt-only key needs the confirmation of its id
-    // (review A: before, it had no gate at all).
+    // (before, it had no gate at all).
     let mut no_legacy = kept.clone();
     no_legacy.buckets.get_mut("db-archive").unwrap().encryption = None;
     let errs = no_legacy.dropped_bucket_keys(&kept, &[], &[]);
@@ -323,7 +323,7 @@ fn an_active_bucket_key_never_leaves_in_one_step() {
     assert!(moved.dropped_bucket_keys(&old, &[], &[]).is_empty());
 }
 
-/// Review A, the executed probe: `releases` and `downloads` share the key
+/// `releases` and `downloads` share the key
 /// id `shared-a`. Before, each step passed because the OTHER bucket still
 /// held the id: `releases` dropped its block, then `downloads` rotated and
 /// dropped its legacy key, and the objects of `releases` under
@@ -365,7 +365,7 @@ fn a_changed_bucket_encryption_names_the_reencrypt_job() {
     assert!(notes[0].contains("local-2026"), "{}", notes[0]);
     assert!(notes[0].contains("re-encrypt job"), "{}", notes[0]);
     assert!(new.bucket_encryption_notes(&new, &[], &[]).is_empty());
-    // Review X3: the apply started this bucket's conversion and queued its
+    // The apply started this bucket's conversion and queued its
     // job, so no note asks the operator to start one.
     assert!(new
         .bucket_encryption_notes(&old, &["DB-Archive"], &[])
@@ -426,7 +426,7 @@ fn a_keyless_bucket_override_is_refused_on_apply() {
         .any(|w| w.contains("bucket 'db-archive'") && w.contains("refuses every write")),);
 }
 
-/// Review E: the override belongs to the stored bucket, so a client that
+/// The override belongs to the stored bucket, so a client that
 /// names the REAL bucket `real-archive` of `db-archive: { alias:
 /// real-archive }` gets the override from the resolver, as the engine
 /// wrapper (indexed by real bucket) writes it. Before, the resolver
@@ -452,7 +452,7 @@ fn the_resolver_finds_the_override_by_real_bucket() {
     );
 }
 
-/// Review of P3: a misplaced encryption field was dropped without a word,
+/// A misplaced encryption field was dropped without a word,
 /// so the backend stored plaintext. An unknown field in a backend
 /// definition or an encryption block is a load error that names it (the
 /// definition is flattened next to `name` and `encryption`).
@@ -560,7 +560,7 @@ fn a_listed_bucket_takes_the_encryption_of_the_backend_that_holds_it() {
     assert!(BucketPlace::listed(&cfg, &row("stray", "gone")).is_none());
 }
 
-/// Review P2 (defects 1 and 2): a bucket that does not exist on its
+/// A bucket that does not exist on its
 /// storage holds no object, so its keys can leave without a scan or a
 /// confirmation: the rollback of a failed create, and the removal of a
 /// policy whose bucket was never created.

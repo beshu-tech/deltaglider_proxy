@@ -597,7 +597,7 @@ async fn async_main(
         .await?
         .with_reference_lock(reference_lock.clone())
         .with_memory_budget(ingest_memory);
-    // #63 + browser review #24: create the buckets DECLARED in storage.buckets
+    // #63: create the buckets DECLARED in storage.buckets
     // on their backend (a filesystem dir, or an S3 CreateBucket when missing),
     // so their first write doesn't 404. Only declared intent — never on the
     // write path. Idempotent; a failure is logged, not fatal.
@@ -1278,8 +1278,7 @@ async fn async_main(
         // admission chain's source-ip predicates depend on this — without
         // it, operator-authored deny rules keyed on `source_ip_list` would
         // be silently inert in the default deployment (no reverse proxy
-        // setting X-Forwarded-For). See adversarial review of Phase 3b.2.b
-        // for the failure mode.
+        // setting X-Forwarded-For).
         deltaglider_proxy::serve::serve_tls(listener, rustls_config, handle, app, limits).await?;
     } else {
         info!(

@@ -1203,7 +1203,7 @@ mod tests {
         assert_eq!(cache.write_block("photos", &undetermined), None);
     }
 
-    /// Source guard (finding 1 of the N2 review): the write rule judges
+    /// Source guard: the write rule judges
     /// the backend a bucket's writes REALLY go to. Only this module asks
     /// `write_block`, always with a home from the router
     /// (`bucket_home`/`bucket_home_now`, or the backend a storage listing

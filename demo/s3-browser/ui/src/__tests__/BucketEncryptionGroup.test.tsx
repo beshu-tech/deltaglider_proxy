@@ -284,7 +284,7 @@ test('a refusal of the server shows in the group', async () => {
   expect(await screen.findByText(/needs a witness/)).toBeInTheDocument();
 });
 
-/** Review P2, defect 3: the confirmation covers the key id too. */
+/** The confirmation covers the key id too. */
 test('a key id edited after the confirmation clears it, and a stale key file must be downloaded again', async () => {
   // No timer after the keys: the parent must hold the new state when the keystroke returns.
   const user = userEvent.setup({ delay: null });

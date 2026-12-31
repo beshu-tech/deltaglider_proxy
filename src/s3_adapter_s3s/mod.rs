@@ -435,7 +435,7 @@ async fn no_such_key_or_bucket(
 /// Policy context for the per-key checks the adapter runs itself (batch
 /// delete, copy-source read). The middleware authorizes only the
 /// request line; without `aws:SourceIp` here an IP-conditioned Deny is
-/// skipped (X-ray H17, review S14). The context-free `can()` is `cfg(test)`,
+/// skipped. The context-free `can()` is `cfg(test)`,
 /// so production code cannot call it.
 fn request_policy_context(ext: &axum::http::Extensions) -> iam_rs::Context {
     policy_context_for_ip(ext.get::<crate::api::auth::RequestClientIp>().map(|c| c.0))

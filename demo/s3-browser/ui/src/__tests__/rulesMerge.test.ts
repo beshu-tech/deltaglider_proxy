@@ -51,7 +51,7 @@ test('the switch and the tick merge as flat fields', () => {
   expect(out.merged.tick_interval).toBe('2h');
 });
 
-test('review B1 for rules: the server removed x and added z, I edited x: z stays, x is a conflict', () => {
+test('the server removed x and added z, I edited x: z stays, x is a conflict', () => {
   const b = cfg([withRuleUid(rule('x')), withRuleUid(rule('y'))]);
   const mine = cfg([{ ...b.rules[0], prefix: 'logs/' }, b.rules[1]]);
   const server = cfg([rule('z', 'z/'), rule('y')]);

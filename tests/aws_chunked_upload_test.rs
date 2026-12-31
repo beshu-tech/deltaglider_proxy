@@ -346,7 +346,7 @@ async fn unsigned_trailer_with_a_wrong_checksum_is_bad_digest() {
 }
 
 // ============================================================================
-// Review C1: the SAME framing through a server that verifies SigV4.
+// The SAME framing through a server that verifies SigV4.
 //
 // The tests above run in open-access mode without an Authorization header, so
 // s3s never decodes the framing and the adapter must. Real SDK traffic is

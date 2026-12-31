@@ -1,4 +1,4 @@
-// Browser-review item 23: WCAG AA contrast (4.5:1) of the text tokens on the
+// WCAG AA contrast (4.5:1) of the text tokens on the
 // surfaces they sit on, in both themes, and of the primary button text.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

@@ -1221,7 +1221,7 @@ async fn an_access_section_round_trip_keeps_declarative_secrets() {
     );
 }
 
-/// Review A8: OIDC discovery runs in the background, never under the config
+/// OIDC discovery runs in the background, never under the config
 /// write guard. The apply answers at once with an IdP that never answers,
 /// and every LIST and config read stays fast.
 #[tokio::test]

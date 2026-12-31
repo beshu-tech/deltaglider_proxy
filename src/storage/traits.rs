@@ -1236,7 +1236,7 @@ pub trait StorageBackend: Send + Sync {
 
     /// Ensure a bucket DECLARED in config exists. Filesystem backends `mkdir`
     /// the bucket dir (#63); S3 backends create a missing bucket (browser
-    /// review #24: both kinds of backend behave the same, so a declared
+    /// Both kinds of backend behave the same, so a declared
     /// bucket works on its first write). A bucket is never created implicitly
     /// on the WRITE path — that's a deliberate refusal, see
     /// `filesystem::require_bucket_exists`. Called once at startup for each
@@ -2452,7 +2452,7 @@ pub trait StorageBackendExt: StorageBackend {
     }
 
     /// Store a reference whose data is on a local file, WITHOUT
-    /// heap-loading it where the backend can avoid it (review M1.4).
+    /// heap-loading it where the backend can avoid it.
     fn put_reference_from_file(
         &self,
         bucket: &str,

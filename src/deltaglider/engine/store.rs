@@ -644,7 +644,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         .await
     }
 
-    /// `PUT photos/` with an empty body (review D3): a zero-byte folder
+    /// `PUT photos/` with an empty body: a zero-byte folder
     /// marker, the object S3 clients create for an empty folder. The backend
     /// stores it as-is (never encrypted, never a delta), so an S3 listing
     /// still shows it as a zero-byte `photos/`.
@@ -1358,7 +1358,7 @@ impl<S: StorageBackend> DeltaGliderEngine<S> {
         }
         // ONE timed, combined reservation for both spools (ref + delta) — two raw
         // sequential acquire()s self-deadlock when 2×size > budget, the exact
-        // class the GET path uses acquire_pair to prevent (mega-review finding).
+        // class the GET path uses acquire_pair to prevent.
         // The ref spool holds the REFERENCE, which can be larger than this object
         // — reserve it at the reference's actual size so the byte-budget isn't
         // under-accounted under concurrency (→ ENOSPC).

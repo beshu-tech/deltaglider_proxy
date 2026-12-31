@@ -152,7 +152,7 @@ pub struct ImportResult {
     /// Skipped because their group or provider is not imported, or an
     /// equal rule already exists (merge mode).
     pub rules_skipped: u32,
-    /// Rules kept with a condition the proxy cannot evaluate (review A13):
+    /// Rules kept with a condition the proxy cannot evaluate:
     /// stored and contained (an Allow grants nothing; a Deny applies
     /// without its condition), so a restore loses no user over it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1220,7 +1220,7 @@ mod tests {
         assert!(crate::iam::permissions::is_admin(&boot.permissions, None));
     }
 
-    /// Review A13: a backup user whose condition the save would refuse is
+    /// A backup user whose condition the save would refuse is
     /// kept (contained), not skipped: a Replace restore deleted it for good.
     #[test]
     fn restore_keeps_a_user_whose_condition_the_save_refuses() {
@@ -1254,7 +1254,7 @@ mod tests {
         );
     }
 
-    /// Review A14: a Replace restore of a backup with no user, when the
+    /// A Replace restore of a backup with no user, when the
     /// caller has no other credential, is refused and changes nothing.
     #[test]
     fn a_restore_that_empties_the_users_is_refused_unless_allowed() {
@@ -1365,7 +1365,7 @@ mod tests {
         assert!(r.stale_user_ids.is_empty());
     }
 
-    /// Lead review of #3: an OAuth-provisioned user (auth_source
+    /// An OAuth-provisioned user (auth_source
     /// "external") stays external through a backup round trip, in both
     /// modes; a backup without the field restores a local user.
     #[test]

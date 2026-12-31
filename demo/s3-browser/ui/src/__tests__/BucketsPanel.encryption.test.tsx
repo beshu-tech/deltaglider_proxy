@@ -131,7 +131,7 @@ test('after enabling a bucket key, the page offers the re-encrypt job for that b
   await waitFor(() => expect(screen.getAllByText('Encrypted · bucket key db-archive-2026-10').length).toBeGreaterThan(0));
 });
 
-/** Review of 2026-10-31, finding 8: a small conversion closes in about a
+/** A small conversion closes in about a
  *  second, so the refetched list shows no conversion; the apply response
  *  says that the apply started it, and the page offers no second job. */
 test('a conversion that the apply started and that already closed: no re-encrypt offer', async () => {
@@ -181,7 +181,7 @@ test('a conversion without a job: the message gives the reason and the advice', 
   expect(screen.queryByText(/A re-encrypt job encrypts its existing objects/)).toBeNull();
 });
 
-/** Review P2, defect 4: an open editor cannot apply while staged edits wait. */
+/** An open editor cannot apply while staged edits wait. */
 test('review & apply waits for staged edits', async () => {
   renderWithQuery(<BucketsPanel />);
   const user = await expand('db-archive');
@@ -194,7 +194,7 @@ test('review & apply waits for staged edits', async () => {
   await waitFor(() => expect(review).toBeDisabled());
 });
 
-/** Review P2, defect 2: settings with a key for a bucket that does not
+/** Settings with a key for a bucket that does not
  *  exist can be removed, at once, with a confirmation that says so; the
  *  name cannot change (a rename would move the key). */
 test('settings with a key for a missing bucket can be removed', async () => {

@@ -10,7 +10,7 @@
 //! maintenance job rewrites the destination (that ends on its own): it lets
 //! the rule's cursor move on, so the outbox is pruned, and makes the rule
 //! due. The scheduler runs that catch-up walk as soon as the destination
-//! accepts writes again (compatibility review C4).
+//! accepts writes again.
 
 use crate::config_db::job_store::RuleKind;
 

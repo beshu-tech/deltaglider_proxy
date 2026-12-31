@@ -1,5 +1,5 @@
 /**
- * Review finding 12: the states of a backend's atomic writes in the admin
+ * The states of a backend's atomic writes in the admin
  * UI. The first check (no verdict yet: writes wait with 503) shows on the
  * backend card; "could not verify" reads differently from "does not
  * support" and uses the server's words; a read-only alert does not say

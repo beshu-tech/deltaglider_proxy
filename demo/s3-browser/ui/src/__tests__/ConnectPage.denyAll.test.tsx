@@ -1,5 +1,5 @@
 /**
- * Review A14: with no IAM user, no bootstrap pair and no
+ * With no IAM user, no bootstrap pair and no
  * `authentication: none`, S3 refuses every request. The connect page then
  * offers the admin password (the only way in) and says why, instead of the
  * access-key form nobody can fill.

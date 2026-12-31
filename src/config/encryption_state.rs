@@ -839,7 +839,7 @@ mod tests {
             .is_empty());
     }
 
-    /// Review of P3: the buckets that no config names had no subject, so a
+    /// The buckets that no config names had no subject, so a
     /// new default backend passed with no change and no gate.
     #[test]
     fn the_default_route_is_a_subject() {

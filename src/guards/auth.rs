@@ -4,7 +4,7 @@
 
 use crate::source_scan::rust_files;
 
-/// Review B1: what S3 does with no IAM user has ONE derivation
+/// What S3 does with no IAM user has ONE derivation
 /// (`Config::empty_iam_outcome` → `IamState::from_outcome`). Production
 /// code outside `iam/mod.rs` may match on `IamState::Disabled` /
 /// `IamState::Legacy`, never build one: a hand-built `Disabled` was how
@@ -277,7 +277,7 @@ fn the_principal_guard_sees_aliases_and_qualified_forms() {
     );
 }
 
-/// Review B5: a permission's condition block is parsed in ONE place,
+/// A permission's condition block is parsed in ONE place,
 /// `iam::permissions::parse_conditions`, which save-time validation and
 /// the policy build share; a second parser would drift from it.
 #[test]
@@ -348,7 +348,7 @@ fn the_condition_block_guard_sees_a_second_parser() {
     assert_eq!(n("fn eval(b: &ConditionBlock) { b.len(); }"), 0);
 }
 
-/// Review B2: a rate-limit success clears only the account whose
+/// A rate-limit success clears only the account whose
 /// secret the same fn proved: `record_proven()` follows an
 /// `enter_with_account(` and a secret check in its fn. Nothing clears a
 /// per-IP count (`RateLimiter::record_success` is gone).
@@ -520,7 +520,7 @@ fn the_ui_never_authorises_by_a_display_name() {
     );
 }
 
-/// Review A14 and the open-access confirmation: every admin path that can
+/// Every admin path that can
 /// remove IAM users decides `check_user_removal` (directly, through
 /// `import_lockout_check`, or `keep_credential` for the restore) BEFORE the
 /// write, in the same function. A bare `check_lockout` does not count: it

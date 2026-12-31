@@ -3852,7 +3852,7 @@ async fn test_scan_prefix_usage() {
 // conditional PUT atomicity
 // ============================================================================
 
-/// Review C5: ListObjectsV2 must honour `start-after` (and a continuation
+/// ListObjectsV2 must honour `start-after` (and a continuation
 /// token must win over it).
 #[tokio::test]
 async fn test_list_v2_honours_start_after() {
@@ -3905,7 +3905,7 @@ async fn test_list_v2_honours_start_after() {
     assert_eq!(keys(out), vec!["sa/c.txt"], "a continuation token wins");
 }
 
-/// Review C2: with `encoding-type=url` S3 URL-encodes the keys it returns.
+/// With `encoding-type=url` S3 URL-encodes the keys it returns.
 /// aws-cli always sets it and decodes with `unquote_plus`, so a raw `+`
 /// came back as a space and `%` sequences were mangled.
 #[tokio::test]
@@ -3960,7 +3960,7 @@ async fn test_list_encoding_type_url_encodes_keys() {
     );
 }
 
-/// Review C8: S3 caps user metadata at 2 KB and answers 400. The proxy used
+/// S3 caps user metadata at 2 KB and answers 400. The proxy used
 /// to pass it to storage: 500 on S3, "disk full" from xattrs on filesystem.
 #[tokio::test]
 async fn test_oversized_user_metadata_is_400() {
@@ -3992,7 +3992,7 @@ async fn test_oversized_user_metadata_is_400() {
     assert!(ok.status().is_success(), "metadata under the limit is fine");
 }
 
-/// Review C4: `If-None-Match: *` is create-only. Concurrent creators of one
+/// `If-None-Match: *` is create-only. Concurrent creators of one
 /// key used to all pass the check and all write (4/4 succeeded).
 #[tokio::test]
 async fn test_concurrent_if_none_match_star_admits_one_writer() {
@@ -4030,7 +4030,7 @@ async fn test_concurrent_if_none_match_star_admits_one_writer() {
 }
 
 // ============================================================================
-// Review second pass (failing tests for findings)
+// Regression tests
 // ============================================================================
 
 /// The conditional check runs only in PutObject.

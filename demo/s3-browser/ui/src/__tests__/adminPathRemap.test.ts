@@ -87,7 +87,7 @@ test('slash trimming + empty + unknown → dashboard', () => {
   assert.equal(resolveAdminPath('totally/unknown', isKnown), 'dashboard');
 });
 
-// Browser-review item 20: an unknown admin deep link rendered the dashboard
+// An unknown admin deep link rendered the dashboard
 // under the wrong URL, with no word. It now gets a not-found view that links
 // the nearest real page.
 test('unknown paths are detected; the nearest page shares the longest prefix', () => {

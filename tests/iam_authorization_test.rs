@@ -659,7 +659,7 @@ async fn test_batch_delete_enforces_prefix_carveout() {
     );
 }
 
-/// Review S14: the per-key checks inside DeleteObjects must see
+/// The per-key checks inside DeleteObjects must see
 /// `aws:SourceIp`. A Deny conditioned on the client IP was skipped by the
 /// context-free check, so the key was deleted.
 /// The test client connects from 127.0.0.1, which is outside 10.0.0.0/8.

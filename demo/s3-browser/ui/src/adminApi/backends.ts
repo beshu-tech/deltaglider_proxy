@@ -130,7 +130,7 @@ export async function getBucketOrigins(): Promise<BucketOriginListResponse> {
  * POST /api/admin/buckets: route + optional own `encryption` block + the
  * create, in ONE config write on the server. The server checks the name
  * before it changes anything, and a failed create takes the route and the
- * block back (issue #116 P2, review defect 1).
+ * block back.
  */
 export async function createBucketOnBackend(
   name: string,

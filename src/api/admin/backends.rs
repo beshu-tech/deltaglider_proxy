@@ -652,7 +652,7 @@ pub struct EncryptionPreviewQuery {
 /// created on backend `B` without an encryption block of its own: the
 /// backend's encryption, or the block of settings that this name already
 /// has (pre-provisioned). The create dialog shows this answer instead of
-/// resolving it itself (issue #116 P2, review defect 5).
+/// resolving it itself.
 pub async fn bucket_encryption_preview(
     State(state): State<Arc<AdminState>>,
     AdminPath(bucket): AdminPath<super::path_guard::AdminBucket>,
@@ -1069,7 +1069,7 @@ pub struct LegacyKeyUsageQuery {
 /// `GET /backends/:name/legacy-key-usage` — how many objects and delta
 /// references of this backend still carry the legacy key id. With
 /// `?bucket=<name>`, the legacy key id of that bucket's override, counted
-/// in EVERY bucket stored on the backend (review A: a scan of the bucket
+/// in EVERY bucket stored on the backend (a scan of the bucket
 /// alone said safe_to_clear while a neighbour that shared the id still
 /// held objects under it). The removal of a bucket's legacy key is then
 /// gated by `Config::dropped_bucket_keys` (confirmation header). The count is

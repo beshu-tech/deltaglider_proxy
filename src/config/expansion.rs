@@ -759,7 +759,7 @@ mod tests {
         assert!(expand_env_doc_with("k: a#${env:UNSET_X}\n", lookup).is_err());
     }
 
-    /// Review: a ref in a TRAILING comment (`k: v  # ${env:UNSET}`) failed the
+    /// A ref in a TRAILING comment (`k: v  # ${env:UNSET}`) failed the
     /// load; only whole-line comments were skipped.
     #[test]
     fn a_ref_in_a_trailing_comment_is_not_expanded() {

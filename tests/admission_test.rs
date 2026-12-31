@@ -689,7 +689,7 @@ admission:
     assert_eq!(trace["admission"]["matched"], "deny-bad");
 }
 
-/// M4 from deep correctness review (sub-case b): bucket `public: true`
+/// Bucket `public: true`
 /// AND an operator-authored admission block referencing that same
 /// bucket. Operator block should fire BEFORE the synthesised
 /// public-prefix block; both should coexist in the chain without
@@ -789,7 +789,7 @@ blocks:
     assert_eq!(trace["admission"]["matched"], "public-prefix:docs");
 }
 
-// ── review second pass (failing tests for findings) ──────────────────────
+// ── regression tests ──────────────────────
 
 /// Admission uses the resolved client IP. A client
 /// that is not a trusted proxy writes its own `X-Forwarded-For`, so one

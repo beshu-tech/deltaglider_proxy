@@ -399,7 +399,7 @@ mod tests {
 
     #[test]
     fn extract_request_info_normalizes_ipv4_mapped_ipv6() {
-        // Adversarial review C2: an IPv4 client arriving over an IPv6
+        // An IPv4 client arriving over an IPv6
         // socket on a dual-stack kernel presents as `::ffff:a.b.c.d`.
         // `IpNet::contains` treats that differently from a bare V4 IP,
         // so an operator's `203.0.113.0/24` deny rule would miss it.

@@ -1,5 +1,5 @@
 /**
- * Browser-review item 23 (focus management): closing the object inspector
+ * Closing the object inspector
  * or the ⌘K palette dropped keyboard focus on <body>, so the next Tab
  * started from the top of the page. Focus now goes back to the element that
  * had it before the overlay opened, else to the main content region.

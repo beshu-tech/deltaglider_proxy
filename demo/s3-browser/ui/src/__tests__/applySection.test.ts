@@ -72,7 +72,7 @@ test('a 409 throws ConfigConflictError, and its text says a retry is safe', asyn
   expect(sectionApplyErrorText(new Error('boom'), 'Failed')).not.toMatch(/another tab/);
 });
 
-test('review N4: the dry run has no form without a read (no write without an If-Match)', async () => {
+test('the dry run has no form without a read (no write without an If-Match)', async () => {
   http.on('POST', VALIDATE, () => reply(200, { ok: true, warnings: [] }));
   // @ts-expect-error a dry run needs the read that its body came from
   await dryRunSection('storage', {}, undefined).catch(() => undefined);

@@ -344,7 +344,7 @@ export function buildBucketPayload(
   /** Baseline buckets whose server policy must survive (`policyMustSurvive`:
    *  the bucket's own encryption, or fields this panel does not model): a
    *  removed row of one of them clears the edited fields only, never
-   *  `null` (issue #116 review C). */
+   *  `null`. */
   unmodeledNames: readonly string[] = []
 ): BucketPayloadResult {
   const cleaned = rows.filter((r) => r.name.trim());

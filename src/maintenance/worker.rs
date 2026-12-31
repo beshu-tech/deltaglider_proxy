@@ -549,7 +549,7 @@ impl JobKind for MigrateJob<'_> {
     async fn run(&self, _: &RunCtx) -> Result<(), Stop> {
         let j = &self.0;
         // A migrate reads its source as the job too: a read-only bucket
-        // with plaintext history moves out (compatibility review C1); the
+        // with plaintext history moves out; the
         // copy reports each unsealed object it encrypts on the target.
         crate::storage::encrypting::conversion::as_conversion_job(
             conversion_reads::PROOF,
@@ -736,7 +736,7 @@ pub(crate) async fn run_job(deps: JobDeps<'_>, holder: Holder<'_>, job: JobRun) 
         ..holder
     };
     // A row on the coordination bucket (queued by an older release, which
-    // admitted it) fails before any phase touches that bucket (review B3).
+    // admitted it) fails before any phase touches that bucket.
     let reserved = state
         .engine
         .load()
@@ -3147,7 +3147,7 @@ mod tests {
         );
     }
 
-    /// Review of #166: background writes are now counted, and a long
+    /// Background writes are now counted, and a long
     /// replication copy has no request deadline, so a drain that waited
     /// past its ceiling for one FAILED the migrate / re-encrypt / backfill.
     /// It defers now; a drain stuck on client writes alone still fails.
@@ -3339,7 +3339,7 @@ mod tests {
     /// A `counting` phase resumed from a persisted cursor keeps the count
     /// of the pages before the cursor, so `objects_total` is the whole
     /// bucket (it restarted at 0, and the bar reached 99 % early).
-    /// Review B3: a job row on the coordination bucket that an older
+    /// A job row on the coordination bucket that an older
     /// release accepted resumes after the upgrade; it fails before any
     /// phase reads or rewrites that bucket.
     #[tokio::test]

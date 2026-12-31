@@ -1035,7 +1035,7 @@ async fn test_reencrypt_resumes_after_graceful_shutdown() {
     }
 }
 
-// ── review second pass (failing tests for findings) ──────────────────────
+// ── regression tests ──────────────────────
 
 async fn busy_bucket(bucket: &str) -> (TestServer, reqwest::Client) {
     let server = TestServer::builder()

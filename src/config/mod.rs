@@ -2112,7 +2112,7 @@ impl Config {
                 backend = held.to_string();
             }
         }
-        // The override belongs to the STORED bucket (review E): match on
+        // The override belongs to the STORED bucket: match on
         // (raw backend, real bucket), as the engine wrapper does, so the
         // real name of an alias resolves to the alias's override.
         let storage = self

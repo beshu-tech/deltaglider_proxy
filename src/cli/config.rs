@@ -527,7 +527,7 @@ async fn apply_async(
 
     let mut req = client.post(&url).json(&serde_json::json!({ "yaml": yaml }));
     if !confirm.key_removal.is_empty() {
-        // Issue #116 review A: the server refuses to drop a bucket's
+        // Issue #116: the server refuses to drop a bucket's
         // legacy key id unless the request confirms it.
         req = req.header("x-dgp-confirm-key-removal", confirm.key_removal.join(","));
     }
@@ -915,7 +915,7 @@ mod tests {
         assert_eq!(lint(path.to_str().unwrap()), EXIT_REJECTED);
     }
 
-    /// Review A13: `config lint` passed a declarative YAML that the apply
+    /// `config lint` passed a declarative YAML that the apply
     /// refuses (and that stopped the boot before the boot contained it).
     #[test]
     fn lint_refuses_a_declarative_rule_the_apply_refuses() {

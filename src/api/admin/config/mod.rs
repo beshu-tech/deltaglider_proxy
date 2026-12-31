@@ -529,7 +529,7 @@ fn preserve_declarative_iam_secrets(
 }
 
 /// Put the saved event-delivery secrets back over the masks of a GET/export
-/// round-trip, matched by destination name and field. R4 (review E11): a
+/// round-trip, matched by destination name and field. R4: a
 /// mask claims that a value exists; when the write cannot restore it (no
 /// saved value: a new or renamed destination, a renamed header), the write
 /// is refused by name, never cleared, dropped or left for the URL policy to

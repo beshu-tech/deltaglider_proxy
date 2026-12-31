@@ -1,5 +1,5 @@
 /**
- * Browser-review item 23 (axe nested-interactive): a Users/Groups list row
+ * A Users/Groups list row
  * was role="button" and held the Duplicate button, so screen readers could
  * not reach the inner button and the row's name swallowed it. Row actions
  * now sit next to the row button, not inside it, and each has a unique name.

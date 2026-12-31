@@ -2368,7 +2368,7 @@ mod request_count_tests {
         gate
     }
 
-    /// Owner decision (#10 of the P3 review): a witness refusal on the
+    /// Owner decision: a witness refusal on the
     /// destination stops the run as DEFERRED at the first refused write
     /// (cursor kept, no poison entry), not object after object; the next
     /// run after the gate opens copies everything.

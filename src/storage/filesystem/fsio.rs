@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Every probe of the filesystem backend: stat, existence, read, open and
-//! remove (review B11). One rule decides what an I/O error means: only "no
+//! remove. One rule decides what an I/O error means: only "no
 //! file at this path" ([`absent`]) is an absence. Any other error (EIO,
 //! EACCES, ESTALE) is an error. Read as "absent", a failed stat let a PUT
 //! write a new delta reference over the live one, a delete reclaim the
@@ -291,7 +291,7 @@ pub(super) async fn remove_file(path: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
 
-    /// Review B11: the backend probes the disk only through this module,
+    /// The backend probes the disk only through this module,
     /// so no site reads an I/O error as an absence. A line that must
     /// touch the disk directly says why with `fsio-exempt`.
     #[test]

@@ -2294,7 +2294,7 @@ async fn spooled_copy(
 mod tests {
     use super::*;
 
-    /// Review of #166: an admitted background copy keeps its bucket
+    /// An admitted background copy keeps its bucket
     /// counted, so a maintenance job that arms meanwhile defers until it
     /// ends. A copy that never ends is cut at its object timeout, as a
     /// transient (retryable) failure.
@@ -2965,7 +2965,7 @@ mod tests {
         );
     }
 
-    /// Round-2 review: `ReplicationObjectCopied` reported the stored delta
+    /// `ReplicationObjectCopied` reported the stored delta
     /// size (43 B for a 1 MB object) as `content_length`.
     #[test]
     fn event_content_length_is_the_logical_size_not_the_transfer() {

@@ -956,7 +956,7 @@ async fn trace_get_with_missing_query_uses_defaults() {
 }
 
 // ═══════════════════════════════════════════════════
-// Adversarial review fixes — secret preservation paths
+// Secret preservation paths
 // (coverage gap Y6 flagged; R2 bootstrap guard; Y1 shorthand)
 // ═══════════════════════════════════════════════════
 
@@ -1628,7 +1628,7 @@ async fn section_put_never_persists_env_values_into_the_yaml_file() {
     assert!(!export.contains("ENVKEY"), "{export}");
 }
 
-/// Browser review #9: an apply that adds a webhook URL the SSRF policy
+/// An apply that adds a webhook URL the SSRF policy
 /// refuses is itself refused (it would only fail every delivery), unless
 /// `allow_local: true` opts in to http:// and private addresses.
 #[tokio::test]
@@ -1685,7 +1685,7 @@ async fn apply_refuses_a_local_webhook_unless_allow_local() {
     assert_eq!(body["event_delivery"]["allow_local"], true, "{body}");
 }
 
-/// Browser review #4: two tabs editing one section. The section GET gives
+/// Two tabs editing one section. The section GET gives
 /// an ETag; a PUT with a stale If-Match gets 409 and the current version,
 /// instead of overwriting the other tab's edit. No If-Match: not checked.
 #[tokio::test]
@@ -1906,7 +1906,7 @@ async fn a_delivery_test_reaches_a_saved_destination_that_is_off() {
     assert!(outbox["last_delivery_error"].is_null(), "{outbox}");
 }
 
-/// Lead review of #4: the config version survives a restart (it is keyed
+/// The config version survives a restart (it is keyed
 /// with a key derived from the config DB key, not a per-process one), so a
 /// tab left open across a restart gets no false conflict.
 #[tokio::test]
@@ -2132,7 +2132,7 @@ async fn allowlisted_env_values_never_echo_in_config_write_responses() {
     assert!(!body.contains(SECRET), "validate echoed the value: {body}");
 }
 
-/// Review B6 (c43f7aae fixed the section surface only): a DOCUMENT validate
+/// A DOCUMENT validate
 /// or apply that resolves an allowlisted name echoed its value.
 #[tokio::test]
 async fn allowlisted_env_values_never_echo_in_document_writes() {

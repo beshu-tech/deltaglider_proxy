@@ -61,7 +61,7 @@ test('anyOverlayOpen: probes for AntD modal/drawer/dropdown/menu presence', () =
 });
 
 test('activateOnKey: Enter/Space activate the row itself, never a descendant', () => {
-  // Issue #92 review: Enter on a row's "⋯" button opened the job drawer, because
+  // Issue #92: Enter on a row's "⋯" button opened the job drawer, because
   // the row handled Enter for every descendant.
   let runs = 0;
   let prevented = 0;

@@ -1,5 +1,5 @@
 /**
- * Browser-review item 20: /_/admin/access/userz rendered the dashboard (and
+ * /_/admin/access/userz rendered the dashboard (and
  * rewrote the URL) with no word. It now says the page does not exist and
  * links the nearest real page.
  */

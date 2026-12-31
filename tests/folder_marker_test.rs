@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Review D3: S3 semantics for keys that end in `/`. `PUT photos/` stores a
+//! S3 semantics for keys that end in `/`. `PUT photos/` stores a
 //! zero-byte folder marker, and `DELETE photos/` deletes that one object,
 //! never the keys under it. (The proxy used to sweep the whole subtree.)
 

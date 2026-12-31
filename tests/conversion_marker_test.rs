@@ -1059,7 +1059,7 @@ async fn history_reads_and_a_plant_is_adopted_minio() {
     );
 }
 
-/// Review S1: a backend writer plants an object after the cutoff, then
+/// A backend writer plants an object after the cutoff, then
 /// deletes the marker before the job starts. The job still reports the
 /// plant as adopted: in a bucket that encrypts, every unsealed object that
 /// a client could not read is reported, with or without a marker.
@@ -1093,7 +1093,7 @@ async fn a_deleted_marker_never_makes_the_job_adopt_silently() {
     );
 }
 
-/// Review S2: a replayed marker whose deadline passed is NOT extended by a
+/// A replayed marker whose deadline passed is NOT extended by a
 /// job that did not open it (a plain re-encrypt, a key rotation), so an
 /// object with an old stored time (a version restore) is not served and
 /// sealed as history without a report.
@@ -1139,7 +1139,7 @@ async fn a_job_without_a_run_never_extends_a_replayed_marker() {
     );
 }
 
-/// Review X2: `POST /jobs/reencrypt {open_window: true}` on a bucket with
+/// `POST /jobs/reencrypt {open_window: true}` on a bucket with
 /// an active job opens no window: the request fails before the open, so
 /// no marker is left for a job that does not exist.
 #[tokio::test]
@@ -1525,7 +1525,7 @@ async fn a_recorded_bucket_never_gets_a_boot_window() {
     assert_eq!(c.get("h-00.txt").await.0, 500);
 }
 
-/// Review X1: a restart-based deployment (operator, Helm, GitOps) adds the
+/// A restart-based deployment (operator, Helm, GitOps) adds the
 /// encryption to the config file. The boot finds plaintext, no key claim
 /// and no marker: it opens the window and queues the job of its run.
 /// Clients read the history meanwhile, the job converts everything and

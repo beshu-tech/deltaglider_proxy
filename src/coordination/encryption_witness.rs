@@ -1924,7 +1924,7 @@ mod tests {
         assert!(err.contains("larger than 4096"), "{err}");
     }
 
-    /// Review of P3 (probe-verified): a node that boots with `mode: none`
+    /// A node that boots with `mode: none`
     /// on a bucket that the others encrypt by INHERITANCE was the first
     /// writer of its entry, so the encrypting nodes went mismatch. Now the
     /// inheriting nodes seed it, and plaintext is never seeded.
@@ -1980,7 +1980,7 @@ mod tests {
         format!("      encryption: {{ mode: aes256-gcm-proxy, key: \"{KA}\", key_id: local-a }}\n")
     }
 
-    /// Second review, finding 1 (probe-verified): a bucket encrypted only
+    /// A bucket encrypted only
     /// through the backend's `*` entry was downgraded by a node that booted
     /// with `mode: none` for it: `mismatches` compared only storages with an
     /// entry of their own, so both nodes agreed and the node wrote
@@ -2006,7 +2006,7 @@ mod tests {
         assert!(gate.refusal("local-disk", "releases").is_some());
     }
 
-    /// Second review, finding 4 (probe-verified): a lagging node with the
+    /// A lagging node with the
     /// downgrade header and an empty patch republished its OLD key over the
     /// rotation. A confirmation publishes plaintext intents only.
     #[test]

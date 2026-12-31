@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The listing algebra of a prefix-scoped caller (review S12).
+//! The listing algebra of a prefix-scoped caller.
 //!
 //! A `ListScope::Filtered` caller may see only some keys of a bucket. Its
 //! LIST reads only the prefixes its policy can see (`list_targets`), merges
@@ -224,7 +224,7 @@ pub(crate) struct ProofResume {
     pub inner: Option<String>,
 }
 
-/// One part of a filtered LIST (review S12). A prefix-scoped user's listing
+/// One part of a filtered LIST. A prefix-scoped user's listing
 /// is the merge of these, in key order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ListTarget {
@@ -476,7 +476,7 @@ pub(crate) async fn list_page_for_caller<L: Lister>(
 }
 
 /// Every visible key under `prefix` (no delimiter), at most `max_keys`, and
-/// whether a visible key past them exists (review D7: the admin folder
+/// whether a visible key past them exists (the admin folder
 /// listing walked a whole prefix of hidden keys with no budget). For a
 /// filtered caller the walk spends at most `budget` backend requests IN
 /// ALL, in engine pages of [`FILTERED_SCAN_PAGE_KEYS`] keys (see
@@ -1679,7 +1679,7 @@ mod tests {
         lister.calls.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// Review D7: a folder walk spends ONE budget across its pages, and a
+    /// A folder walk spends ONE budget across its pages, and a
     /// walk that spends it before the end fails: the visible keys of the
     /// first pages are never returned as the whole folder.
     #[tokio::test]

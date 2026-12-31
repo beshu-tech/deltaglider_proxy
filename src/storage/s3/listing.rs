@@ -2017,7 +2017,7 @@ mod delegated_cost_tests {
         }
     }
 
-    /// L1 review: the purge pages through more than 1000 facts keys, jumps
+    /// The purge pages through more than 1000 facts keys, jumps
     /// past `.dg/` to find a client key that sorts after them, and then
     /// deletes nothing; with no client key it deletes them all.
     #[tokio::test]
@@ -2067,7 +2067,7 @@ mod delegated_cost_tests {
         assert!(!left.contains("<Key>"), "all {} keys purged", keys.len());
     }
 
-    /// L1 review: the second pass deletes only keys below `.dg`, so a client
+    /// The second pass deletes only keys below `.dg`, so a client
     /// key written after the first pass survives.
     #[tokio::test]
     async fn the_second_pass_of_the_purge_never_deletes_a_client_key() {
@@ -2095,7 +2095,7 @@ mod delegated_cost_tests {
         assert!(!left.contains(".dg/"), "{left}");
     }
 
-    /// L1 review: a LIST costs nothing for a prefix below `.dg`, and a flat
+    /// A LIST costs nothing for a prefix below `.dg`, and a flat
     /// LIST that starts among old `.dg` keys jumps past them, keeping the
     /// client keys `a/.dg0` and `a/.dg-x` that sort around the directory.
     #[tokio::test]

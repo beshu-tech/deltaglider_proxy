@@ -820,7 +820,7 @@ async fn test_bulk_ops_honour_quota_and_record_events_and_audit() {
     );
 }
 
-/// Browser review #11: a non-admin browser session (S3BrowserLift) may use
+/// A non-admin browser session (S3BrowserLift) may use
 /// the bulk endpoints, and every key is authorized with the user's own IAM
 /// policy, like the S3 API. Allowed keys work; denied keys are reported one
 /// by one.
@@ -1231,7 +1231,7 @@ async fn move_between_two_aliases_of_one_bucket_keeps_the_object() {
     assert_eq!(got.status().as_u16(), 200, "the move deleted the only copy");
 }
 
-/// Review D7: `/objects/list` for a scoped browser session paged the whole
+/// `/objects/list` for a scoped browser session paged the whole
 /// prefix, however many keys the user could not see, with no budget; the
 /// S3 LIST stops at `filtered_list_max_engine_pages`. A folder that holds
 /// more hidden keys than one listing may read is refused (a partial folder

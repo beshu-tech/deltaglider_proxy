@@ -175,7 +175,7 @@ async fn user_names(admin: &reqwest::Client, ep: &str) -> Vec<String> {
     names
 }
 
-/// Browser review #3: a restore is point-in-time. Users and groups that the
+/// A restore is point-in-time. Users and groups that the
 /// backup does not hold are deleted, and users it holds are overwritten.
 /// `iam=merge` keeps the old behaviour (add what is missing, keep the rest).
 #[tokio::test]

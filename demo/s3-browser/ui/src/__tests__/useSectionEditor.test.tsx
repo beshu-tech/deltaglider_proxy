@@ -258,7 +258,7 @@ describe('dirty → validate → apply', () => {
   });
 });
 
-describe('optimistic concurrency (browser review #4)', () => {
+describe('optimistic concurrency', () => {
   test('the PUT carries the loaded version as If-Match', async () => {
     http.on('GET', SECTION, withEtag({ cache_size_mb: 100 }, '"v1"'));
     http.on('POST', `${SECTION}/validate`, json({ ok: true }));

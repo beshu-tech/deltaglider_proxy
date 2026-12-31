@@ -155,7 +155,7 @@ export default function GroupsPanel({ onSessionExpired, onSavingChange, initialG
   };
 
   /**
-   * Wave 11 post-manual-review fix (UX-1):
+   * Wave 11 fix (UX-1):
    * After a successful create, flip out of "creating" mode so the form
    * doesn't keep its stale fields visible. If the caller supplies the
    * new group's id, select it so the operator immediately lands on the

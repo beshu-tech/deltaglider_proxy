@@ -232,7 +232,7 @@ pub fn permission_to_iam_policy(perm: &Permission) -> IAMPolicy {
     // is contained, never evaluated as written: an Allow grants nothing, and
     // a Deny applies without its condition (fail closed). A condition iam-rs
     // cannot evaluate errs every request it reaches, which denied the
-    // user's OTHER grants too (review B5).
+    // user's OTHER grants too.
     if let Some(ref cond_json) = perm.conditions {
         match parse_conditions(&effect, cond_json) {
             Ok(cb) => {
@@ -312,7 +312,7 @@ pub(crate) fn negated_list_key_in_allow(
         && LIST_ONLY_KEYS.iter().any(|k| k.eq_ignore_ascii_case(key))
 }
 
-/// THE rule for a permission's condition block (review B5): parse it, and
+/// THE rule for a permission's condition block: parse it, and
 /// refuse what iam-rs cannot evaluate as meant. Save-time validation
 /// refuses on `Err`; the policy build contains it. Checks, in order:
 /// - a key the proxy does not set (`PROXY_CONTEXT_KEYS`; a misspelled key);
@@ -705,7 +705,7 @@ pub enum ConditionPolicy {
     /// A warning, and the policy build contains the rule (an Allow grants
     /// nothing; a Deny applies without its condition): the boot and the
     /// restore, which must not stop or lose a user over a rule that an
-    /// older release accepted (review A13).
+    /// older release accepted.
     Contain,
 }
 
@@ -1001,7 +1001,7 @@ fn grants_list(perm: &Permission) -> bool {
         .any(|a| matches!(a.as_str(), "*" | "list" | "s3:ListBucket" | "s3:*"))
 }
 
-/// THE listing-Deny rule of both listing predicates (review A9): a name
+/// THE listing-Deny rule of both listing predicates: a name
 /// (key or folder) is hidden when a Deny on LIST covers it. A Deny on READ
 /// alone hides no name: AWS does not hide keys from ListBucket for a
 /// GetObject Deny. An exact List Deny on the folder marker `a/b/` hides the
@@ -1164,7 +1164,7 @@ pub fn user_can_see_common_prefix(
 }
 
 /// Pure: key prefixes that together hold every key `user` can see in
-/// `bucket` (review S12). A filtered LIST walks only these prefixes, so its
+/// `bucket`. A filtered LIST walks only these prefixes, so its
 /// cost follows what the user can see, not the bucket size.
 ///
 /// The set is a SUPERSET of the visible keys; the per-key filter still
@@ -2035,7 +2035,7 @@ mod tests {
         ));
     }
 
-    /// Review A9: a Deny on READ alone hides no name (AWS: a GetObject Deny
+    /// A Deny on READ alone hides no name (AWS: a GetObject Deny
     /// does not hide keys from ListBucket). The B027 guard hid the folder
     /// while the per-key filter listed every key in it.
     #[test]
@@ -2059,7 +2059,7 @@ mod tests {
 
     proptest::proptest! {
         #![proptest_config(proptest::prelude::ProptestConfig::with_cases(512))]
-        /// Review A9 guard: the two listing predicates agree — a key the
+        /// The two listing predicates agree — a key the
         /// per-key filter shows never sits in a folder the folder
         /// predicate hides.
         #[test]
@@ -3185,7 +3185,7 @@ mod tests {
     fn an_unparseable_deny_condition_fails_closed() {
         // Stored data that slipped past validation (an older peer, a legacy
         // row): a Deny whose condition the proxy cannot evaluate applies
-        // WITHOUT the condition (review B5). Dropping it, as before, failed
+        // WITHOUT the condition. Dropping it, as before, failed
         // open: the access it was meant to deny went through.
         let allow = Permission {
             id: 0,
@@ -3288,7 +3288,7 @@ mod tests {
         assert!(expand_permission_templates(&plain, "a*", "AK").is_ok());
     }
 
-    // === visible_key_prefixes (review S12) ===
+    // === visible_key_prefixes ===
 
     fn allow(resources: &[&str], conditions: Option<serde_json::Value>) -> Permission {
         Permission {
@@ -3583,10 +3583,10 @@ mod tests {
     }
 }
 
-/// Review B5 (+ B028/B075 gaps): one rule decides whether iam-rs can
+/// One rule decides whether iam-rs can
 /// evaluate a condition as written; save refuses it, the build contains it.
 #[cfg(test)]
-mod review_b5_tests {
+mod condition_rule_tests {
     use super::*;
 
     fn perm(
@@ -3729,7 +3729,7 @@ mod review_b5_tests {
 
     proptest::proptest! {
         #![proptest_config(proptest::prelude::ProptestConfig::with_cases(768))]
-        /// Review B5 guard: whatever condition a stored rule carries, the
+        /// Whatever condition a stored rule carries, the
         /// policy the proxy builds from it never makes iam-rs fail an
         /// evaluation (an Err denies the user's OTHER grants too).
         #[test]

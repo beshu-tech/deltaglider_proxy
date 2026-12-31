@@ -416,7 +416,7 @@ mod tests {
         assert_eq!(s.refusal("b", t + SIGHTING_TTL, held), None, "expired");
     }
 
-    /// Review finding: a cached foreign claim refused every write until a
+    /// A cached foreign claim refused every write until a
     /// restart, because the refusal ignored the claim's TTL and so the
     /// claim was never read again.
     #[test]
@@ -434,7 +434,7 @@ mod tests {
         assert_eq!(s.refusal("b", later, held), None);
     }
 
-    /// Review finding: after a failed claim write, every write tried again
+    /// After a failed claim write, every write tried again
     /// (a GET, a failed PUT and a warning per write). The TTL is the
     /// backoff, and only the first failure of a streak warns.
     #[test]

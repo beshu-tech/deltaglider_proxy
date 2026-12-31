@@ -766,7 +766,7 @@ pub async fn export_declarative_iam(
     // credentials — the UI warns the operator and the route is admin-gated.
     let snapshot = crate::iam::export_as_declarative_inner(&db, q.include_secrets)
         .map_err(|e| AdminError::internal(format!("export_as_declarative: {}", e)))?;
-    // #71 review: the reconciler keys users by NAME, so a same-name pair cannot
+    // #71: the reconciler keys users by NAME, so a same-name pair cannot
     // be represented in this YAML. User names are unique since schema v25, so
     // this is a safety check: refuse rather than hand back a file that cannot
     // be re-imported.
@@ -920,7 +920,7 @@ pub async fn validate_declarative_iam(
     }))
 }
 
-/// Review A14 and the open-access confirmation: a full-IAM import may not
+/// A full-IAM import may not
 /// leave no credential, nor open access unconfirmed. The validate and the
 /// apply run the same check, under the config DB lock.
 fn import_lockout_check(

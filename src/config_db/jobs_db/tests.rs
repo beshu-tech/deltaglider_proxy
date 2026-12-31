@@ -578,7 +578,7 @@ fn a_failed_atomic_page_leaves_nothing() {
 
 /// A panic inside `atomic` must not leave the savepoint open: the jobs DB is
 /// one shared connection, and an open savepoint would swallow every later
-/// write until the process exits (review of #156).
+/// write until the process exits.
 #[test]
 fn a_panic_inside_atomic_leaves_no_open_savepoint() {
     let (dir, db) = failure_db();

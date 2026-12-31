@@ -28,7 +28,7 @@ pub enum DocumentRefusal {
 pub enum RuleGateRefusal {
     Lifecycle(Vec<String>),
     Replication(Vec<String>),
-    /// Declarative IAM the reconcile would refuse (review A13).
+    /// Declarative IAM the reconcile would refuse.
     DeclarativeIam(Vec<String>),
     /// A duration or count that the proxy cannot use (`config_sections::settings`).
     Values(Vec<String>),

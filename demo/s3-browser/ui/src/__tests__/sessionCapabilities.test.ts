@@ -1,5 +1,5 @@
 /**
- * Browser review #11: a files-only session (access-key sign-in) may use the
+ * A files-only session (access-key sign-in) may use the
  * bulk actions; the server authorizes each key with the user's permissions.
  */
 import { describe, expect, test } from 'vitest';

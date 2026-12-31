@@ -1609,7 +1609,7 @@ async fn every_walk_of_a_missing_data_directory_fails() {
     );
 }
 
-/// Review B11: a stat error on a bucket or listing directory is an error,
+/// A stat error on a bucket or listing directory is an error,
 /// never "no bucket" or "no objects". An empty listing made a mirror tool
 /// delete every copy; a missing bucket made the router pick another backend.
 #[tokio::test]
@@ -1715,7 +1715,7 @@ async fn listing_fixture() -> (tempfile::TempDir, FilesystemBackend) {
     (dir, fs)
 }
 
-/// Review D4: both listing forms name each object by its stored file. The
+/// Both listing forms name each object by its stored file. The
 /// flat listing named a delta without an xattr `x/app-2.zip.delta`, and a
 /// delta with a cloned xattr by the SOURCE's name.
 #[tokio::test]
@@ -1746,7 +1746,7 @@ async fn flat_and_delimited_listings_name_the_same_keys() {
     assert_eq!(delimited, want, "delimited listing");
 }
 
-/// Review D3: an object whose metadata cannot be read is still listed
+/// An object whose metadata cannot be read is still listed
 /// (from its stat, as a delta when its name says so), and the deltaspace
 /// scan counts it. A listing that dropped it let a mirror tool delete the
 /// copies.

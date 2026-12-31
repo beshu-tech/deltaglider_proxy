@@ -1,4 +1,4 @@
-// Browser-review item 14: a 143 MiB file over the 100 MiB max_object_size
+// A 143 MiB file over the 100 MiB max_object_size
 // uploaded 96 MiB before the server refused it. The page checks size and
 // remaining quota BEFORE any byte goes out.
 import assert from 'node:assert/strict';

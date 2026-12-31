@@ -701,7 +701,7 @@ async fn an_apply_with_the_purge_header_deletes_the_plaintext_versions() {
     );
 }
 
-/// Review S3/C1: an apply that makes a bucket stop encrypting closes its
+/// An apply that makes a bucket stop encrypting closes its
 /// marker, and an apply that starts a conversion over a marker that is
 /// still there (a leftover: here a backend writer puts the old one back)
 /// keeps its run id but gets a NEW cutoff, so objects that the bucket

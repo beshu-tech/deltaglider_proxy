@@ -986,7 +986,7 @@ async fn test_unknown_ui_paths_are_404_not_spa_fallback() {
     );
 }
 
-/// Browser review #21: the UI's HTML and JS go out compressed when the
+/// The UI's HTML and JS go out compressed when the
 /// browser accepts it (they were sent raw: several MB per first load).
 #[tokio::test]
 async fn test_ui_assets_are_compressed() {
@@ -3405,7 +3405,7 @@ async fn test_percent_encoded_query_key_cannot_escape_prefix_deny() {
     );
 }
 
-// ── review second pass (failing tests for findings) ──────────────────────
+// ── regression tests ──────────────────────
 
 /// S19: ANY verified request resets the IP's failure counter, and
 /// a presigned link is verified. So a wrong-secret loop that fetches one
@@ -4032,7 +4032,7 @@ async fn open_access_serves_unsigned_and_key_equals_secret_only() {
     );
 }
 
-/// Review of #141 (F42): the 7-day cap on `X-Amz-Expires` holds in open
+/// The 7-day cap on `X-Amz-Expires` holds in open
 /// access too, where no signature is checked. s3s allowed any expiry there.
 #[tokio::test]
 async fn open_access_refuses_a_presigned_expiry_beyond_seven_days() {
@@ -4420,7 +4420,7 @@ async fn bucket_busy_state_only_for_a_principal_that_may_list_the_bucket() {
 }
 
 // ============================================================================
-// Review B1 / N1: what S3 does with an empty IAM user set comes from the
+// What S3 does with an empty IAM user set comes from the
 // LIVE config, never from the state the process started in.
 // ============================================================================
 
@@ -4461,7 +4461,7 @@ async fn unsigned_put_status_and_mode(server: &TestServer, key: &str) -> (Status
 /// the bootstrap secret gave open S3 access, with no `authentication:
 /// none` anywhere: the publish step mapped "no pair" to open access.
 #[tokio::test]
-async fn review_n1_emptying_users_and_the_pair_keeps_s3_closed() {
+async fn emptying_users_and_the_pair_keeps_s3_closed() {
     let server = TestServer::builder()
         .auth(ALICE_AK, ALICE_SK)
         .extra_yaml_section("access", &declarative_alice_yaml())
@@ -4487,7 +4487,7 @@ async fn review_n1_emptying_users_and_the_pair_keeps_s3_closed() {
 /// B1: a proxy started with `authentication: none` that later dropped it
 /// returned to open access when its last IAM user went away.
 #[tokio::test]
-async fn review_b1_removing_authentication_none_then_the_last_user_keeps_s3_closed() {
+async fn removing_authentication_none_then_the_last_user_keeps_s3_closed() {
     // Unsigned requests are the point: the proxy starts in open access.
     let server = TestServer::builder().open_access().build().await;
     let ep = server.endpoint();
@@ -4523,7 +4523,7 @@ async fn review_b1_removing_authentication_none_then_the_last_user_keeps_s3_clos
 /// B1, the other direction: `authentication: none` applied at runtime had
 /// no effect until a restart (and the response said no restart needed).
 #[tokio::test]
-async fn review_b1_authentication_none_applies_at_once() {
+async fn authentication_none_applies_at_once() {
     let server = TestServer::builder()
         .client_credentials_only(ALICE_AK, ALICE_SK)
         .extra_yaml_section("access", &declarative_alice_yaml())
@@ -4874,7 +4874,7 @@ async fn open_access_admission_added_deny_block_needs_no_token() {
 }
 
 // ============================================================================
-// Review A14: an admin change never leaves the proxy with no credential (no
+// An admin change never leaves the proxy with no credential (no
 // IAM user, no bootstrap pair, no `authentication: none`).
 // ============================================================================
 
@@ -4901,11 +4901,11 @@ async fn user_names(admin: &reqwest::Client, ep: &str) -> Vec<(i64, String)> {
 }
 
 #[tokio::test]
-async fn review_a14_the_last_user_delete_without_a_credential_is_refused() {
+async fn the_last_user_delete_without_a_credential_is_refused() {
     let server = TestServer::builder()
         .auth(
             "AKIAREVIEWBOOTA14001",
-            "review-a14-bootstrap-secret-00000000001",
+            "nocred-014-bootstrap-secret-00000000001",
         )
         .build()
         .await;
@@ -4962,7 +4962,7 @@ async fn review_a14_the_last_user_delete_without_a_credential_is_refused() {
 }
 
 #[tokio::test]
-async fn review_a14_an_apply_that_leaves_no_credential_is_refused() {
+async fn an_apply_that_leaves_no_credential_is_refused() {
     let server = TestServer::builder()
         .auth(ALICE_AK, ALICE_SK)
         .extra_yaml_section("access", &declarative_alice_yaml())
@@ -4994,11 +4994,11 @@ async fn review_a14_an_apply_that_leaves_no_credential_is_refused() {
 /// A14: the full-IAM YAML import (validate and apply) refuses a document
 /// that leaves no IAM user while no other credential is left.
 #[tokio::test]
-async fn review_a14_a_full_iam_import_that_leaves_no_credential_is_refused() {
+async fn a_full_iam_import_that_leaves_no_credential_is_refused() {
     let server = TestServer::builder()
         .auth(
             "AKIAREVIEWBOOTA14002",
-            "review-a14-bootstrap-secret-00000000002",
+            "nocred-014-bootstrap-secret-00000000002",
         )
         .build()
         .await;
@@ -5039,11 +5039,11 @@ async fn review_a14_a_full_iam_import_that_leaves_no_credential_is_refused() {
     );
 }
 
-/// Review B2 (B040 left half done): a verified SigV4 request cleared the
+/// A verified SigV4 request cleared the
 /// shared per-IP failure count, so a holder of any working key could guess
 /// other secrets with no lockout, one correct request every few guesses.
 #[tokio::test]
-async fn review_b2_a_verified_request_does_not_clear_the_ip_failure_count() {
+async fn a_verified_request_does_not_clear_the_ip_failure_count() {
     let server = TestServer::builder()
         .auth("testkey", "testsecret")
         .env("DGP_RATE_LIMIT_MAX_ATTEMPTS", "6")
@@ -5074,12 +5074,12 @@ async fn review_b2_a_verified_request_does_not_clear_the_ip_failure_count() {
     );
 }
 
-/// Review A13: a declarative YAML with a rule the save refuses (a negated
+/// A declarative YAML with a rule the save refuses (a negated
 /// condition with several values) started the previous release; this one
 /// stopped with FATAL. Now the boot contains the rule: the proxy starts,
 /// alice works, and dana's contained Allow grants nothing.
 #[tokio::test]
-async fn review_a13_a_contained_rule_does_not_stop_the_boot() {
+async fn a_contained_rule_does_not_stop_the_boot() {
     let yaml = format!(
         "{}  - name: dana\n    access_key_id: AKIAREVIEWDANA000001\n    \
          secret_access_key: review-dana-secret-key-000000000000001\n    permissions:\n      \

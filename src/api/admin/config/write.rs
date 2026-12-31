@@ -512,7 +512,7 @@ fn audit_write(write: &ConfigWrite<'_>) {
     }
 }
 
-/// The OIDC discoveries of the provider sets a write published (review A8).
+/// The OIDC discoveries of the provider sets a write published.
 /// Network I/O: the caller runs them after it drops the config write guard,
 /// and before it answers, so the ext-auth version is bumped first.
 async fn run_discoveries(discoveries: Vec<super::super::external_auth::ProviderDiscovery>) {
@@ -807,7 +807,7 @@ pub(super) fn prepare_with_refs(
     incoming.env_refs = provenance;
     // Every surface: the values this body resolved (a document's parse, a
     // section's resolve, a name admitted by DGP_CONFIG_ENV_ALLOWLIST) are
-    // scrubbed from every later answer, a rejection included (review B6:
+    // scrubbed from every later answer, a rejection included (once
     // only the section surface added them).
     refs.extend(
         incoming
@@ -1063,7 +1063,7 @@ pub(crate) enum HeldRefusal<E> {
 // A `hold` that keeps the config DB lock (the rule delete) must wrap an
 // edit that leaves the IAM fields, the bootstrap pair and `authentication`
 // unchanged: `commit_iam` takes that lock for an IAM change, and a tokio
-// Mutex is not reentrant (the step-2 deadlock of the bugscan review).
+// Mutex is not reentrant.
 pub(crate) async fn run_internal_held<H, E, C>(
     state: &Arc<AdminState>,
     write: Internal<'_>,
@@ -1187,7 +1187,7 @@ where
             conversions,
         })
     };
-    // OIDC discovery is network I/O: after the guard (review A8).
+    // OIDC discovery is network I/O: after the guard.
     drop(cfg);
     run_discoveries(discoveries).await;
     let mut result = result;
@@ -1835,7 +1835,7 @@ mod tests {
         )
     }
 
-    /// Review B6 guard: whatever the surface, the env values the incoming
+    /// Whatever the surface, the env values the incoming
     /// config resolved are in the scrub map after `prepare`, on success and
     /// on a rejection. The match has no `_` arm: a new surface does not
     /// compile until it is listed here.
@@ -1887,7 +1887,7 @@ mod tests {
         }
     }
 
-    /// Review E11: a mask with no saved value (a renamed Slack destination)
+    /// A mask with no saved value (a renamed Slack destination)
     /// cannot be restored. The write must refuse it at the preserve step and
     /// say why, not fail later on the URL policy with advice to set
     /// `allow_local`.

@@ -3037,7 +3037,7 @@ mod tests {
     /// A run that a maintenance job stops is `deferred`, not `succeeded`:
     /// it did not finish its scan. It keeps its cursor and is due again a
     /// minute later, not one rule delay later.
-    /// Owner decision (#10 of the P3 review): a transition whose destination
+    /// Owner decision: a transition whose destination
     /// the encryption witness refuses stops the run as DEFERRED (cursor
     /// kept, no failure), not one failed copy per object. The page is done
     /// again on the next run, after the gate opens.
@@ -3864,7 +3864,7 @@ mod tests {
     /// must never be acted on (set-relative, no resume cursor → data loss).
     /// P4.3: the delete events of one page are one outbox insert (one
     /// commit), not one per deleted object.
-    /// Review of #166: the admission is built from the trimmed write
+    /// The admission is built from the trimmed write
     /// buckets (`rule_write_buckets`), while the delete checks the rule's
     /// raw `bucket`: a name with spaces around it tripped the check. Both
     /// sides compare trimmed now.

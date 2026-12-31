@@ -1,7 +1,7 @@
 /**
  * The analytics hero never reads more than 100% smaller.
  *
- * Pins the browser-review finding: the lead figure was the compression
+ * Pins a defect: the lead figure was the compression
  * ratio × 100 ("2.7× smaller" rendered as "270% smaller"), next to a
  * "63.0% saved" pill. A thing cannot be more than 100% smaller. The lead
  * is now the saved share of the original bytes, the same number as the pill.

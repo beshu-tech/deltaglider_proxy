@@ -85,7 +85,7 @@ async fn test_config_apply_happy_path() {
     );
 }
 
-/// Review X4: `config apply` prints the warnings that the running config
+/// `config apply` prints the warnings that the running config
 /// already produces (`existing_warnings`), so a standing warning (here a
 /// `legacy_key_id` without its key) shows on every apply, also one that
 /// changes nothing.

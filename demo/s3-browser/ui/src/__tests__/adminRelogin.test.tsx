@@ -1,5 +1,5 @@
 /**
- * Lead follow-up to browser-review item 18: EVERY admin request, not only
+ * EVERY admin request, not only
  * the section editors, answers an expired session by asking to sign in again
  * (ReloginModal) and retrying the same request. A react-query CRUD mutation
  * used to fail with 401, and the panel's onSessionExpired signed the user out.

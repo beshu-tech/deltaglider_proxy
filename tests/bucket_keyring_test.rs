@@ -1142,7 +1142,7 @@ async fn removing_a_bucket_override_takes_two_steps() {
 
     env.reencrypt("releases").await;
     assert_eq!(env.at_rest("releases", "old.txt").await, None);
-    // Removing the legacy key needs its id confirmed (review A); the scan
+    // Removing the legacy key needs its id confirmed; the scan
     // covers every bucket on the backend and says it is safe.
     let remove = json!({ "buckets": { "releases": { "encryption": null } } });
     let (code, v) = env.storage_patch(remove.clone()).await;
@@ -1178,7 +1178,7 @@ async fn removing_a_bucket_override_takes_two_steps() {
     assert_eq!(env.get("releases", "old.txt").await, b"under key A");
 }
 
-/// Review A: the legacy-key usage scan of a bucket's key id counts EVERY
+/// The legacy-key usage scan of a bucket's key id counts EVERY
 /// bucket stored on the backend. `downloads` keeps objects under the id
 /// `shared-a` that `releases` retires: the scan for `releases` must not
 /// say safe_to_clear.
@@ -2566,7 +2566,7 @@ async fn the_witness_makes_a_disagreeing_instance_refuse_writes_minio() {
 
 /// A restart-based rollout (an env key, a ConfigMap): the instance that
 /// published `ha-b` stops, and the new instance with `ha-c` keeps refusing
-/// writes: there is no automatic takeover (second review, owner decision;
+/// writes: there is no automatic takeover (owner decision;
 /// before, it took over once the old writer was gone). `witness publish`
 /// converges, and its plaintext form needs the downgrade confirmation.
 #[tokio::test]
@@ -2627,7 +2627,7 @@ async fn a_restart_rollout_converges_by_witness_publish_minio() {
     assert_eq!(out.status.code(), Some(6));
 }
 
-/// Review of P3 (probe-verified): a node that booted with `mode: none` on
+/// A node that booted with `mode: none` on
 /// a bucket that the other node encrypts by INHERITANCE (no block) was the
 /// first writer of its entry, the encrypting node went mismatch, and the
 /// downgrading node wrote plaintext. Now the inheriting node seeds the
@@ -2687,7 +2687,7 @@ async fn the_witness_never_lets_a_downgrade_win_by_boot_minio() {
     assert_eq!(a.raw_put(&data, "a2.txt", b"refused").await.0, 503);
 }
 
-/// Review of P3 (probe-verified): when the only up-to-date node stopped,
+/// When the only up-to-date node stopped,
 /// a lagging node took over and reverted a key rotation. A takeover needs
 /// a config newer than the published entry: the lagging node's config is
 /// older than the rotation, so it keeps refusing.
@@ -2742,7 +2742,7 @@ async fn a_lagging_instance_never_reverts_a_rotation_minio() {
     assert_eq!(c.raw_put(&data, "y.txt", b"refused").await.0, 503);
 }
 
-/// Second review, finding 1 (probe-verified): A encrypts the bucket only
+/// A encrypts the bucket only
 /// through the encryption of its backend (the `*` entry; A does not
 /// name the bucket). B boots with `buckets.<b>.encryption: {mode: none}`.
 /// Both agreed and B wrote plaintext; now B is judged against `*` and
@@ -2962,7 +2962,7 @@ async fn create_with_key(env: &Env, bucket: &str, backend: &str) -> (u16, String
     )
 }
 
-/// Review P2, defect 1 (the probe): the create dialog wrote the policy of
+/// The create dialog wrote the policy of
 /// the typed name before POST /buckets. For an EXISTING bucket the create
 /// then answered 409, but the route to another backend stayed, and the
 /// bucket's objects were gone (NoSuchBucket). The create endpoint now
@@ -3017,7 +3017,7 @@ async fn a_failed_create_takes_the_key_back() {
     );
 }
 
-/// Review P2, defect 2: settings with a key for a bucket that does not
+/// Settings with a key for a bucket that does not
 /// exist (pre-provisioned, or left by an old failed create) can be removed
 /// without a scan or a confirmation: no object can need the key.
 #[tokio::test]
@@ -3070,7 +3070,7 @@ async fn settings_of_a_bucket_that_does_not_exist_can_be_removed() {
     );
 }
 
-/// Review P2, defect 5: the create dialog asks the server what a new
+/// The create dialog asks the server what a new
 /// bucket would get on a backend, also for a name that already has
 /// settings (pre-provisioned with its own block).
 #[tokio::test]
@@ -3126,7 +3126,7 @@ async fn the_encryption_preview_of_a_new_bucket() {
     assert_eq!(v["entity"], "backend", "{v}");
 }
 
-// ── The witness at the library level, against MinIO (final review) ──────
+// ── The witness at the library level, against MinIO ──────
 
 mod witness_lib {
     use super::*;
@@ -3228,7 +3228,7 @@ mod witness_lib {
         String::from_utf8(out.body.collect().await.unwrap().to_vec()).unwrap()
     }
 
-    /// Final review, follow-up 4: a node with a lagging PLAINTEXT config
+    /// A node with a lagging PLAINTEXT config
     /// that starts while the coordination bucket does not answer (here: it
     /// is missing, which was read as "no manifest") witnessed nothing and
     /// wrote plaintext into a bucket that the others encrypt. Now a missing
@@ -3269,7 +3269,7 @@ mod witness_lib {
         );
     }
 
-    /// Final review, follow-up 5: a publish that failed during an apply was
+    /// A publish that failed during an apply was
     /// never retried (a sync writes only absent entries), so the applying
     /// node refused its own change forever. The failed publish is kept and
     /// retried at the next sync.
@@ -3308,7 +3308,7 @@ mod witness_lib {
         assert_eq!(gate.refusal("default", &data), None);
     }
 
-    /// Final review, follow-up 6 (probe): the rollback of a failed create
+    /// The rollback of a failed create
     /// (a restoring transition) ran the apply's publish from the config
     /// with the block to the one without: it published PLAINTEXT with no
     /// confirmation. A rollback restores what the failed change published:

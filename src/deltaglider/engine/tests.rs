@@ -916,7 +916,7 @@ async fn a_proxy_backend_without_a_key_refuses_writes_and_keeps_reads() {
     assert!(wrapped.get_passthrough("b", "", "old.bin").await.is_err());
 }
 
-/// Final review: the refusal of a native SSE bucket on a filesystem
+/// The refusal of a native SSE bucket on a filesystem
 /// backend had a broken string continuation ("is a              filesystem").
 #[test]
 fn a_native_bucket_on_a_filesystem_backend_names_it_in_one_sentence() {

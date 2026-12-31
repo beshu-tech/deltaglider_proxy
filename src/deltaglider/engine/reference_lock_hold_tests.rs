@@ -369,7 +369,7 @@ fn production_code_never_writes_unguarded() {
     );
 }
 
-// ── review second pass (failing tests for findings) ──────────────────
+// ── regression tests ──────────────────
 
 /// A lock that models `S3ReferenceLock::renew`: read the etag, one round
 /// trip, then an If-Match PUT; a changed etag is a 412 → `Ok(false)`.

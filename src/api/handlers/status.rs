@@ -1693,7 +1693,7 @@ mod readiness_tests {
         );
     }
 
-    /// The review's regression: a shutdown refusal written before the auth
+    /// A shutdown refusal written before the auth
     /// gate, as `S3Error::SlowDown`, left the old count-based guard green.
     #[test]
     fn a_drain_refusal_in_the_auth_middleware_is_caught() {

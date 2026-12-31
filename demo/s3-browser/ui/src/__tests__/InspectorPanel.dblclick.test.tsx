@@ -1,7 +1,7 @@
 /**
  * Double-clicking a file row opens the preview.
  *
- * Pins the browser-review finding: the first click of the double-click opens
+ * Pins a defect: the first click of the double-click opens
  * the inspector drawer, so the second click lands on the drawer's mask. The
  * mask closed the drawer and the row never saw a dblclick. The second click
  * of a double-click (event.detail 2) on the mask now opens the preview of the
@@ -53,7 +53,7 @@ test('a single click on the mask closes the drawer', async () => {
   expect(onPreview).not.toHaveBeenCalled();
 });
 
-// Browser-review item 16: README.txt on a compressing bucket said
+// README.txt on a compressing bucket said
 // "Compression disabled for this bucket". It is a passthrough object: the
 // bucket compresses, this file type is simply stored as-is.
 test('a passthrough object on a compressing bucket says it is stored whole', async () => {

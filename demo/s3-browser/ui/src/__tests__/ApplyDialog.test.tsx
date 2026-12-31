@@ -70,7 +70,7 @@ describe('ok response', () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
-  // Browser-review item 24: an Apply with nothing to apply is off.
+  // An Apply with nothing to apply is off.
   test('an empty diff disables Apply', () => {
     renderDialog({ ok: true, diff: {} });
     expect(screen.getByText('Changes (0)')).toBeInTheDocument();
@@ -256,7 +256,7 @@ test('a warning of an encryption change is in plain words, with no mode name and
   expect(text).not.toMatch(/aes256|key id|use none/);
 });
 
-test('review N5: a refused body still names the list changes that "use the server values" dropped', () => {
+test('a refused body still names the list changes that "use the server values" dropped', () => {
   render(
     <ApplyDialog open section="admission" response={{ ok: false, error: 'refused' }} onApply={vi.fn()} onCancel={vi.fn()} notApplied={['Not applied: Request rule n (you added it)']} />,
   );

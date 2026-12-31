@@ -2153,7 +2153,7 @@ mod tests {
         assert_eq!(db.event_outbox_prune_below_floor(0, 100).unwrap(), 0);
     }
 
-    /// Issue #92 review: turning delivery off must not discard the rows
+    /// Issue #92: turning delivery off must not discard the rows
     /// delivery already tried. A failed or retrying row stays for a requeue.
     #[test]
     fn prune_below_floor_keeps_rows_delivery_already_tried() {

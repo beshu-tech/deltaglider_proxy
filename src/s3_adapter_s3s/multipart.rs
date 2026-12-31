@@ -80,7 +80,7 @@ pub(super) async fn upload_part(
     // Cached briefly per bucket: one HeadBucket per upload, not per part.
     crate::api::handlers::ensure_bucket_exists(&svc.state, &input.bucket).await?;
     let max_object_size = svc.state.engine.load().max_object_size();
-    // Review C9: the store's per-upload cap follows the live config.
+    // The store's per-upload cap follows the live config.
     svc.state.multipart.set_max_object_size(max_object_size);
     let part_number = u32::try_from(input.part_number).unwrap_or(0);
     // The part goes straight to a spool file, read once and checked, and
@@ -274,7 +274,7 @@ pub(super) async fn complete_multipart_upload(
             // Admission (quota) + routing decisions run ONLY for the owner: a
             // tombstone/join retry must never be re-admitted — its bytes are
             // already committed, and the freeze/quota gates would wrongly
-            // reject a completion that has in fact succeeded (review MAJOR 1).
+            // reject a completion that has in fact succeeded.
             let total_parts_size: u64 = requested_parts
                 .iter()
                 .filter_map(|(num, _)| svc.state.multipart.get_part_size(&input.upload_id, *num))

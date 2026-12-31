@@ -1,5 +1,5 @@
 /**
- * Browser-review item 24: with no saved choice the UI was always dark. It
+ * With no saved choice the UI was always dark. It
  * now follows prefers-color-scheme, and it saves a theme only when the user
  * picks one (so a later system change still applies until then).
  */

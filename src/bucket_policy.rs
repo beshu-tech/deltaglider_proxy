@@ -370,7 +370,7 @@ impl BucketPolicyRegistry {
     /// THE admission of a bucket name that a client or admin request (or an
     /// admin-born job) will read or write: refused when it is the
     /// coordination bucket. A [`ClientBucket`] exists only past this check,
-    /// so a code path that needs one cannot skip it (review B3).
+    /// so a code path that needs one cannot skip it.
     pub fn client_bucket(&self, bucket: &str) -> Result<ClientBucket, String> {
         match self.reserved_bucket_reason(bucket) {
             Some(reason) => Err(reason),
@@ -1449,7 +1449,7 @@ mod tests {
 
     #[test]
     fn test_normalize_is_idempotent() {
-        // Adversarial review found this: calling normalize() twice on
+        // Calling normalize() twice on
         // the same policy must not fail. After expansion, state is
         // `public: Some(true) + public_prefixes: [""]`, which in
         // earlier drafts tripped the "two sources of truth" error on

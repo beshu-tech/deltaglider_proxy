@@ -1,5 +1,5 @@
 /**
- * Review of 2026-10-31, finding 5: the bucket list refetches every 3 s
+ * The bucket list refetches every 3 s
  * only while a conversion job runs. A conversion that waits for Resume
  * changes on a click (which refetches) or at its deadline, so it refetches
  * once at the deadline and not every 3 s for up to 7 days. Several mounted

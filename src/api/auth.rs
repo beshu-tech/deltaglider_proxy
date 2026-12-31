@@ -45,7 +45,7 @@ pub struct ReplayWindow(pub Duration);
 
 /// One signature in the [`ReplayCache`]. The time base and the claim that
 /// may give the slot back are two fields: a time used as the owner had to
-/// move to change the owner, and that restarted the retry second (review A1).
+/// move to change the owner, and that restarted the retry second.
 #[derive(Debug, Clone, Copy)]
 pub struct ReplaySlot {
     /// When the proxy first saw the signature: the base of the window and of
@@ -1412,7 +1412,7 @@ pub async fn sigv4_auth_middleware(
         LimiterVerdict::Success => {
             // No limiter write: a verified request proves one access key's
             // secret, and the per-IP count holds the guesses at every
-            // secret this address tried (review B2).
+            // secret this address tried.
             if let Some(m) = &metrics {
                 m.auth_attempts_total.with_label_values(&["success"]).inc();
             }
@@ -2204,7 +2204,7 @@ mod replay_cache_tests {
         );
     }
 
-    /// Review A1: a retry that succeeded re-stamped the slot with its own
+    /// A retry that succeeded re-stamped the slot with its own
     /// time, which opened a new retry second. Copies sent less than 1 s
     /// apart were then each served for the whole window.
     #[test]

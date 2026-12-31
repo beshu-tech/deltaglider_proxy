@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Issue #116 review D: a config apply builds a new engine; a run that
+//! Issue #116: a config apply builds a new engine; a run that
 //! still holds the OLD engine (a replication or lifecycle run, a
 //! multipart upload) must write with the per-bucket policy of the apply.
 

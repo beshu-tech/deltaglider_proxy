@@ -591,7 +591,7 @@ pub(crate) fn user_metadata_too_large_message(size: usize) -> String {
 /// metadata (PUT, CreateMultipartUpload, CopyObject REPLACE, form POST).
 /// Oversized metadata used to reach storage and fail there: 500 on S3
 /// (header too large) and ENOSPC ("disk full") from xattrs on the
-/// filesystem backend (review C8). `Err` carries the measured size.
+/// filesystem backend. `Err` carries the measured size.
 pub(crate) fn user_metadata_size_check(
     metadata: &std::collections::HashMap<String, String>,
 ) -> Result<(), usize> {

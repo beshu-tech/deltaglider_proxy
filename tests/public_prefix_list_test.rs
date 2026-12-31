@@ -335,7 +335,7 @@ async fn anonymous_object_metadata_has_no_tool_stamp() {
     );
 }
 
-/// Review S5: object bytes share the admin UI's origin. An uploaded HTML page
+/// Object bytes share the admin UI's origin. An uploaded HTML page
 /// must reach a browser sandboxed, and an anonymous caller must not relabel a
 /// public object with `response-content-type` (S3 refuses that with 400).
 #[tokio::test]

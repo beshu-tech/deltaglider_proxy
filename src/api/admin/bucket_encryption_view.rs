@@ -431,7 +431,7 @@ storage:
         assert_eq!(e.legacy_key_id, None);
         assert_eq!(e.bucket_modes, vec!["none", "aes256-gcm-proxy"]);
         // Without atomic writes on the backend, proxy AES is not offered,
-        // and the view says why (N2 review).
+        // and the view says why.
         let mut no_cas = e.clone();
         apply_capability(
             &mut no_cas,

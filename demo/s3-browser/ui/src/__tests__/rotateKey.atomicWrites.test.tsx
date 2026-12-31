@@ -1,5 +1,5 @@
 /**
- * Review finding 11: a disabled "Rotate key" on a backend without proven
+ * A disabled "Rotate key" on a backend without proven
  * atomic writes says why, visibly and as the button's accessible
  * description (a disabled button gets no hover title on touch, and a
  * screen reader did not hear a reason).

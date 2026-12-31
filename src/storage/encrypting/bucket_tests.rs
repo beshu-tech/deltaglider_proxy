@@ -320,7 +320,7 @@ async fn multipart_complete_follows_the_buckets_policy() {
     );
 }
 
-/// Review of P3: the witness gate lived in `write_key`, so the writes that
+/// The witness gate lived in `write_key`, so the writes that
 /// do not encrypt (a folder marker, a metadata rewrite: on S3 a self-copy
 /// with this node's SSE headers) went through on a refused bucket.
 #[tokio::test]

@@ -1,7 +1,7 @@
 /**
  * Lifecycle run-now asks first, and preview stays on screen.
  *
- * Pins the browser-review finding: "Run Now" on a lifecycle rule deleted at
+ * Pins a defect: "Run Now" on a lifecycle rule deleted at
  * once, with no confirmation, and "Preview" was a toast that vanished. Now
  * run-now opens a dialog that lists the preview candidates (count and bytes)
  * and runs only on its "Run" button, which names the count. Preview opens

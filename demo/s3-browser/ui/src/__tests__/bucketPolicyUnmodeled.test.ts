@@ -9,7 +9,7 @@ import {
   type BucketPolicyRow,
 } from '../components/bucketPolicyPayload';
 
-// Issue #116 review C: the Buckets panel does not model a bucket's
+// Issue #116: the Buckets panel does not model a bucket's
 // `encryption` block (P1 is YAML only). A policy whose only field is
 // `encryption` became an all-default row, and ANY apply (even an edit of
 // another bucket) sent it as `null`, which deletes the policy and its key.

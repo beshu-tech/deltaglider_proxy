@@ -1,4 +1,4 @@
-// Browser-review item 23: every confirmation goes through confirmDialog.
+// Every confirmation goes through confirmDialog.
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';

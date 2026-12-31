@@ -604,7 +604,7 @@ mod classify_tests {
         );
     }
 
-    /// Round-2 review: baselines come out of the same listing as the objects
+    /// Baselines come out of the same listing as the objects
     /// (zero extra requests) instead of being dropped.
     #[test]
     fn classify_reports_baselines_separately() {
@@ -696,7 +696,7 @@ mod classify_tests {
 
     #[test]
     fn late_candidates_cover_the_prefix_chain_regression() {
-        // The adversarial-review CRITICAL: versioned artifacts v1 / v1.2 /
+        // The critical case: versioned artifacts v1 / v1.2 /
         // v1.2.3 all stored as .delta. Raw sort order is REVERSED vs user order
         // ("v1.2.3.delta" < "v1.2.delta" < "v1.delta"), so stopping the fetch at
         // the anchor leaves "v1.delta" unread — and dropping it would remove a
@@ -950,7 +950,7 @@ mod classify_tests {
         SdkError::service_error(inner, http_response(status, Some("req-1")))
     }
 
-    /// Browser review #5: a backend that does not answer (timeout, refused
+    /// A backend that does not answer (timeout, refused
     /// connection) is a 503 the gate can act on, not a 500 "S3 error".
     #[test]
     fn classify_timeout_and_dispatch_failure_as_unavailable() {
@@ -2877,7 +2877,7 @@ mod conditional_delete_tests {
     }
 }
 
-/// Browser review #24: a bucket declared in config and routed to an S3
+/// A bucket declared in config and routed to an S3
 /// backend is created at boot, like a filesystem one (it used to be created
 /// only on filesystem backends, so its first write failed on S3).
 #[cfg(test)]

@@ -365,7 +365,7 @@ pub(super) fn list_cursor<'a>(
         .or(start_after.filter(|s| !s.is_empty()))
 }
 
-/// `encoding-type=url` (review C2): S3 then URL-encodes every key-shaped
+/// `encoding-type=url`: S3 then URL-encodes every key-shaped
 /// field it returns, and aws-cli sets it by default and decodes with
 /// `unquote_plus`. Echoing the flag over raw keys turns `+` into a space and
 /// breaks `%`. Unreserved bytes and `/` stay literal, like S3.

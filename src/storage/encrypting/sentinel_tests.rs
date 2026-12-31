@@ -238,7 +238,7 @@ async fn a_writer_does_not_claim_a_bucket_that_holds_another_key() {
     assert_eq!(claim_of(dir.path(), "releases"), None);
 }
 
-/// Review finding: a bucket in `WriteMode::Refuse` (proxy-AES without a
+/// A bucket in `WriteMode::Refuse` (proxy-AES without a
 /// key) refused its folder markers and metadata rewrites through the
 /// sentinel, and probed first. The sentinel leaves it alone.
 #[tokio::test]
@@ -322,7 +322,7 @@ async fn many_writes_cost_one_probe_and_one_claim_exchange() {
     assert_eq!(calls(FaultPoint::WriteKeyClaim), 1);
 }
 
-/// Review finding: a claim write that fails (a bucket policy that refuses
+/// A claim write that fails (a bucket policy that refuses
 /// it) was retried by every write. The write goes ahead (fail open) and
 /// the claim is tried again only after the backoff.
 #[tokio::test]

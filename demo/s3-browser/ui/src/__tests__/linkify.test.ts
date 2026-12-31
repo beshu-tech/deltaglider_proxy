@@ -33,7 +33,7 @@ test('splitLinkSegments', () => {
   assert.equal(segs[0].kind, 'text');
   assert.equal(segs[1].kind, 'link');
   assert.equal(segs[1].href, '/_/docs/how-to-backend-capability-validation');
-  // Review finding 12: a docs link reads as a label, never as a raw URL.
+  // A docs link reads as a label, never as a raw URL.
   assert.equal(segs[1].text, 'the backend check guide');
 
   // Trailing prose punctuation stays out of the link.

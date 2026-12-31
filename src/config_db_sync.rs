@@ -2649,7 +2649,7 @@ mod tests {
     /// The sync path (boot of an HA node, the poller) publishes the providers
     /// of the merged DB and never waits for their discovery: an identity
     /// provider that accepts a connection and never answers must not hold
-    /// `upload_lock` or the boot (review F14).
+    /// `upload_lock` or the boot.
     #[tokio::test]
     async fn the_sync_rebuild_does_not_wait_for_a_hanging_identity_provider() {
         // An IdP that accepts connections and never answers.

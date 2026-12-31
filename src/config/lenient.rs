@@ -78,7 +78,7 @@ where
 
 /// [`num_or_string`] for an `Option` field (with `#[serde(default)]`: an
 /// absent field stays `None`). `null` and `~` are `None`, as for a plain
-/// `Option` field (review A4: the first version refused them, and a config
+/// `Option` field (the first version refused them, and a config
 /// that loaded before failed to load).
 pub(crate) fn opt_num_or_string<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
 where
@@ -536,7 +536,7 @@ impl<'de> de::VariantAccess<'de> for VariantAccess {
 
 #[cfg(test)]
 mod tests {
-    /// Review A4: a lenient helper is never stricter than the plain type it
+    /// A lenient helper is never stricter than the plain type it
     /// stands in for. For each input, when the plain field (unbuffered)
     /// accepts it, the helper inside a buffered shape (an untagged enum)
     /// accepts it too, with the same value.

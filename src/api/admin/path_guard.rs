@@ -13,7 +13,7 @@ use serde::Deserialize;
 
 /// Bucket name that passes the S3 naming rules (`security::validate_bucket_name`).
 /// Opaque: a handler reads the name only through [`AdminBucket::admit`],
-/// which also refuses the coordination bucket (review B3: four endpoints
+/// which also refuses the coordination bucket (four endpoints
 /// skipped a per-handler check).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]

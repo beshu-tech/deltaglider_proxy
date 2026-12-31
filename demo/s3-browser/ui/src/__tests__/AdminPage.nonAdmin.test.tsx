@@ -1,5 +1,5 @@
 /**
- * Browser-review item 19: an IAM user without admin rights (a files-only
+ * An IAM user without admin rights (a files-only
  * session) who opened Settings got the bootstrap "Admin password" prompt.
  * That password is not theirs to know. They now read that their account
  * has no admin rights.

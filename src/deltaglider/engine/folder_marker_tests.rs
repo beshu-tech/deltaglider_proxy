@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Review D3: a key that ends in `/` is a folder marker, an object of its
+//! A key that ends in `/` is a folder marker, an object of its
 //! own. `PUT photos/` stores it, and `DELETE photos/` deletes only it.
 
 use super::*;

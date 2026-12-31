@@ -619,7 +619,7 @@ action:
 
     #[test]
     fn match_invalid_glob_is_error_at_parse_time() {
-        // H1 from deep correctness review: syntactically-bad globs must
+        // Syntactically-bad globs must
         // fail at validate() (lint / load / apply time), not silently
         // skip at chain-build time where operator-intended ordering is
         // already compromised.
@@ -636,7 +636,7 @@ action:
 
     #[test]
     fn match_source_ip_list_overlimit_is_error() {
-        // M3 from deep correctness review: an unbounded source_ip_list
+        // An unbounded source_ip_list
         // is a DoS knob (evaluator does a linear scan per request).
         // Cap is 4096.
         let list: Vec<SourceIpEntry> = (0..5000)
@@ -677,7 +677,7 @@ action:
 
     #[test]
     fn admission_spec_reserved_public_prefix_name_is_error() {
-        // H3 from deep correctness review: `public-prefix:*` is reserved
+        // `public-prefix:*` is reserved
         // for synthesized blocks from `storage.buckets[*].public_prefixes`.
         // An operator authoring that prefix creates a name collision in
         // the runtime chain.
@@ -710,7 +710,7 @@ action:
 
     #[test]
     fn admission_spec_block_name_rejects_xml_hostile_chars() {
-        // Adversarial review H2: block names flow into the S3-style
+        // Block names flow into the S3-style
         // XML `<Message>admission-deny:{name}</Message>` response
         // body. A crafted name with `<` or `>` would enable response-
         // splitting style payloads. Charset is restricted at parse.
@@ -881,7 +881,7 @@ action: deny
 
     #[test]
     fn source_ip_entry_preserves_explicit_slash_32() {
-        // H2 from adversarial review: an operator authoring
+        // An operator authoring
         // `203.0.113.5/32` must NOT see it rewritten to `203.0.113.5`
         // on the next export — GitOps diffs would flip back and
         // forth on every apply.

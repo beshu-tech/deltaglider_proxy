@@ -299,7 +299,7 @@ pub(super) fn resolve_created_at(
     // numeric offset (`+02:00`), converting to UTC. Only then fall back to the
     // proxy's historical no-offset naive shape. NEVER string-surgery the offset:
     // the old `trim_end_matches('Z') + "+00:00"` silently dropped offset/`z`
-    // values to the fallback (multi-agent review finding).
+    // values to the fallback.
     DateTime::parse_from_rfc3339(raw)
         .map(|dt| dt.with_timezone(&Utc))
         .or_else(|_| {

@@ -459,7 +459,7 @@ async fn open_or_reuse_creates_once_and_reuses() {
     }
 }
 
-/// Review S3/C1: a conversion that STARTS over a marker of this bucket
+/// A conversion that STARTS over a marker of this bucket
 /// (open, expired, or a leftover) keeps its run id but gets the cutoff
 /// "now" and a new deadline, by identity: an old cutoff would refuse
 /// what the bucket stored as plaintext since.
@@ -490,7 +490,7 @@ async fn a_start_refreshes_a_leftover_marker_with_a_new_cutoff() {
     assert!(matches!(got, OpenOutcome::Created(..)), "{got:?}");
 }
 
-/// Review C2: a create whose answer was lost (a timeout, then a 412 on
+/// A create whose answer was lost (a timeout, then a 412 on
 /// the retry) finds the marker of the run that this call generated: it
 /// is `Created` (so the apply compensates it), never `Reused`.
 #[tokio::test]
@@ -934,7 +934,7 @@ async fn the_cached_status_follows_this_nodes_writes_and_keeps_an_expired_marker
     assert!(server_now >= fields.deadline, "past its deadline");
 }
 
-/// Review C2: the read-back after a successful create fails. The marker is
+/// The read-back after a successful create fails. The marker is
 /// stored, so the open must still answer `Created` (with the run id and no
 /// version), or the apply's compensation never removes it.
 struct ReadBackFails {

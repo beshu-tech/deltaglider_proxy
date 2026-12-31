@@ -1687,7 +1687,7 @@ async fn password_change_refused_when_hash_comes_from_env() {
     assert!(body.contains("DGP_BOOTSTRAP_PASSWORD_HASH"), "{body}");
 }
 
-// ── review second pass (failing tests for findings) ──────────────────────
+// ── regression tests ──────────────────────
 
 /// The 409 must give a safe path. Since S8 the config DB key
 /// does not depend on the bootstrap hash, so `--set-bootstrap-password` plus

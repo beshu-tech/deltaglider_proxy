@@ -131,7 +131,7 @@ test('parentPrefix (keyboard "up a folder" navigation)', () => {
   assert.equal(parentPrefix('single'), '', 'single segment, no slash → root');
 });
 
-// Browser-review item 15: the average divided the cache SIZE (the max), so a
+// The average divided the cache SIZE (the max), so a
 // 100 MB cache with one 2 MB baseline read "100 MB avg per entry".
 test('cacheEntrySubtitle averages the used bytes over the entries', () => {
   assert.equal(cacheEntrySubtitle(2 * 1024 * 1024, 100 * 1024 * 1024, 1), '2.0 MiB average per entry');

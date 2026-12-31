@@ -1758,7 +1758,7 @@ impl<'a> RateLimitGuard<'a> {
     /// Record a sign-in that PROVED the secret of the guard's subject (the
     /// account given to `enter_with_account`): end that account's count
     /// unless it is locked out, remember the (subject, IP) pair, and give
-    /// the places back. The per-IP count is never cleared (review B2): it
+    /// the places back. The per-IP count is never cleared: it
     /// holds the guesses at every secret this address tried, and one success
     /// proves only one of them. A guard without a subject has nothing to clear.
     pub fn record_proven(&self) {
@@ -2307,7 +2307,7 @@ mod tests {
         assert!(limiter.is_limited(&ip));
     }
 
-    /// Review B2: a success proves one secret; the per-IP count holds the
+    /// A success proves one secret; the per-IP count holds the
     /// guesses at every secret the address tried, so a success never
     /// clears it. The proven account's own count still clears.
     #[tokio::test]
@@ -3093,7 +3093,7 @@ mod tests {
         assert!(!limiter.record_failure_account("alice", true, &TEST_IP));
     }
 
-    // ── review second pass (failing tests for findings) ──────────────────
+    // ── regression tests ──────────────────
 
     /// An unparseable trusted hop (`ip:port`, as Azure App Gateway
     /// writes it) must stop the right-to-left walk. Skipping it hands the

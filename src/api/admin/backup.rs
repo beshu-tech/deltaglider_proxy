@@ -976,7 +976,7 @@ fn unzip_bounded(
 /// The restored instance takes such values from its own environment.
 /// OAuth client secrets come from the IAM DB and are added by the caller.
 /// A slot's value worth carrying in secrets.json: not empty, and not a
-/// `${env:…}` ref (review A11). A ref travels as text in config.yaml; its
+/// `${env:…}` ref. A ref travels as text in config.yaml; its
 /// value belongs to the host's environment, never to a backup file.
 fn literal(v: &Option<String>) -> Option<String> {
     v.clone()
@@ -1151,7 +1151,7 @@ fn hydrate_config_secrets(
     }
 }
 
-/// R2 of the restore (review NEW-1): fill a slot only where the export
+/// R2 of the restore: fill a slot only where the export
 /// masked it (`None` or empty for a cleared field). A `${env:…}` ref or a
 /// literal in config.yaml is the truth and stays.
 fn fill_cleared(slot: &mut Option<String>, saved: &Option<String>) {
@@ -1194,7 +1194,7 @@ fn hydrate_s3_backend_credentials(backend: &mut BackendConfig, secrets: &Secrets
 fn hydrate_config_with_backup_secrets(cfg: &mut Config, secrets: &BackupSecrets) {
     // config.yaml here is the export text: a secret the export masked is
     // empty (or the sentinel), an env-sourced one is its `${env:…}` ref.
-    // Only the masks are filled (review NEW-1: the hydrate wrote backup
+    // Only the masks are filled (the hydrate wrote backup
     // values over the refs).
     if let Some(a) = &secrets.access {
         fill_cleared(&mut cfg.access_key_id, &a.access_key_id);
@@ -2640,7 +2640,7 @@ mod tests {
         );
     }
 
-    /// Review A11 + NEW-1 + A5: a value that came from `${env:…}` stays a
+    /// A value that came from `${env:…}` stays a
     /// ref. secrets.json never holds it, and a restore never writes a backup
     /// value over the ref; a masked literal is filled back, also beside a
     /// destination whose secret is a ref.

@@ -1,5 +1,5 @@
 /**
- * Browser-review item 17: the setup wizard's Apply toasted "Applied with 2
+ * The setup wizard's Apply toasted "Applied with 2
  * warning(s)" and left the page at once, so nobody could read them. The
  * warnings now stay on the Review step until the admin continues.
  */

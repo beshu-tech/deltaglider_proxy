@@ -529,7 +529,7 @@ impl WriteGate {
 
     /// [`Self::begin_write`] for a background writer (counted apart too).
     ///
-    /// Order (review of #166): the background count goes up BEFORE the
+    /// Order: the background count goes up BEFORE the
     /// total and down AFTER it (`WriteGuard::drop`), so a drain that reads
     /// the total, then the background count, never sees a background
     /// write in the total that the background count misses.
@@ -2330,7 +2330,7 @@ mod tests {
         assert_eq!(g.inflight_writes("w"), 0);
     }
 
-    /// Owner decision (#10 of the P3 review): a maintenance job (re-encrypt,
+    /// Owner decision: a maintenance job (re-encrypt,
     /// migrate, backfill) whose bucket the encryption witness refuses waits
     /// like for a gated backend (the worker defers the row with its
     /// cursor), and the background writers' gate check names it.

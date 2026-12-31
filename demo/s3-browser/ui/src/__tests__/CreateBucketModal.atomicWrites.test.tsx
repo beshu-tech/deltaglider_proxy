@@ -1,5 +1,5 @@
 /**
- * Review findings 8 and 10: the Create bucket dialog on a backend that
+ * The Create bucket dialog on a backend that
  * encrypts with the proxy and does not support atomic writes.
  *
  * 8: "Check again" refreshes the dialog (the backends and the preview are

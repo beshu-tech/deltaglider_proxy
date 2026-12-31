@@ -1,6 +1,6 @@
 /**
  * The "scan these buckets one after another" queue of the dashboard card
- * and the analytics page (review A10, C5). Pure: `useBucketScanQueue` runs
+ * and the analytics page. Pure: `useBucketScanQueue` runs
  * the side effects (start the scan job, poll its status, cancel it).
  *
  * Rules:

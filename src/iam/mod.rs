@@ -86,7 +86,7 @@ pub fn current_iam_version() -> u64 {
 /// config ([`crate::config::Config::empty_iam_outcome`]), carried by the
 /// IAM state, so a rebuild with no users (the last user deleted, a peer
 /// synced an empty DB) follows the current config, never the state the
-/// process started in (review B1).
+/// process started in.
 #[derive(Clone, PartialEq, Eq)]
 pub enum EmptyIamOutcome {
     /// The bootstrap SigV4 pair signs S3 requests.
@@ -185,7 +185,7 @@ impl std::fmt::Display for Lockout {
     }
 }
 
-/// Review A14, THE rule of every admin action that removes credentials (a
+/// THE rule of every admin action that removes credentials (a
 /// user delete, a config change, an IAM restore): it may not take S3 from
 /// a credential to none. A deny-all state stays reachable only through a
 /// peer sync, which cannot be refused.
@@ -1055,7 +1055,7 @@ mod tests {
         assert!(matches!(empty, IamState::Legacy(a) if a.access_key_id == "AKBOOT"));
     }
 
-    /// Review B1: started open, a user created, `authentication: none`
+    /// Started open, a user created, `authentication: none`
     /// removed, then the last user deleted: deny all, never open.
     #[test]
     fn hardening_then_last_delete_stays_closed() {
@@ -1066,7 +1066,7 @@ mod tests {
         assert!(matches!(&empty, IamState::Iam(i) if i.is_empty()));
     }
 
-    /// Review B1: in deny-all, `authentication: none` applies at once; a
+    /// In deny-all, `authentication: none` applies at once; a
     /// new pair too. An unchanged outcome publishes nothing.
     #[test]
     fn an_empty_state_takes_a_new_outcome_at_once() {

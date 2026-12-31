@@ -1,5 +1,5 @@
 /**
- * Browser-review item 17: a fresh proxy (no buckets) showed only "Create a
+ * A fresh proxy (no buckets) showed only "Create a
  * bucket". An admin also gets a link to the first-run setup wizard there.
  */
 import { screen, waitFor } from '@testing-library/react';

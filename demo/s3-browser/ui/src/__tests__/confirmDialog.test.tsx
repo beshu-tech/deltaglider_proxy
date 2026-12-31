@@ -1,5 +1,5 @@
 /**
- * Browser-review item 23: window.confirm blocks the page, ignores the theme,
+ * window.confirm blocks the page, ignores the theme,
  * cannot be styled or focus-managed, and some browsers suppress it. Every
  * confirmation is an AntD dialog now (confirmDialog); noWindowConfirm.test.ts
  * keeps window.confirm out.

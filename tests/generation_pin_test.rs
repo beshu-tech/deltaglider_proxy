@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Finding #1 (2026-07-02 two-week review): a streaming multipart copy must
+//! Finding #1: a streaming multipart copy must
 //! FAIL when the source object changes generation mid-copy, rather than
 //! assembling a mixed-generation "frankenobject". This drives the engine
 //! directly (no server, no timing) so it is fully deterministic: capture a

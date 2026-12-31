@@ -1,4 +1,4 @@
-/** The bucket scan queue rules (review A10, C5). */
+/** The bucket scan queue rules. */
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { initialScanQueue, scanQueueReducer, scanRunEnd, type ScanQueueState } from '../scanQueue';

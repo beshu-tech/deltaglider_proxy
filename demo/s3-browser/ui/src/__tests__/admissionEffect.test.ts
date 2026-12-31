@@ -71,7 +71,7 @@ describe('what a change makes readable without credentials, or newly refused', (
   });
 });
 
-describe('the reviewer probe', () => {
+describe('the differential probe', () => {
   test('delete an allow while another allow still admits: names it, says nothing about refusal', () => {
     const t = deleteText([REL, OPEN], REL, []);
     expect(t).toBe('Unsigned reads that match it then get access without authentication through open. The change applies to the next request');
@@ -119,7 +119,7 @@ describe('too many conditions to work out', () => {
   });
 });
 
-// The reviewer's differential probe, kept: random changes, a reference evaluator written from evaluator.rs over concrete
+// A differential probe: random changes, a reference evaluator written from evaluator.rs over concrete
 // requests, and the rule that the model never misses a request that gets access or a refusal it did not have.
 describe('the model against a reference evaluator', () => {
   type Block = AdmissionBlock;

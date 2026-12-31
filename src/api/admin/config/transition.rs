@@ -177,8 +177,7 @@ pub(crate) struct TransitionReport {
     /// markers it wrote when it rolls the change back.
     pub conversions: Vec<super::conversion_start::ConversionStarted>,
     /// OIDC discovery of a provider set the reconcile published. Network
-    /// I/O: the caller runs it after it drops the config write guard
-    /// (review A8).
+    /// I/O: the caller runs it after it drops the config write guard.
     pub discovery: Option<super::super::external_auth::ProviderDiscovery>,
 }
 
@@ -535,8 +534,8 @@ fn audit_encryption_changes(ctx: &TransitionCtx<'_>, changes: &[crate::config::E
 }
 
 /// The request header that confirms the removal of a bucket's legacy
-/// key ids (comma-separated), after a legacy-key usage scan (issue #116
-/// review A). `config apply --confirm-key-removal` sends it.
+/// key ids (comma-separated), after a legacy-key usage scan.
+/// `config apply --confirm-key-removal` sends it.
 pub(crate) const CONFIRM_KEY_REMOVAL_HEADER: &str = "x-dgp-confirm-key-removal";
 
 /// What the request confirms, and the buckets that hold no object: the
@@ -1185,7 +1184,7 @@ async fn commit_iam(
     // The live provider set follows the reconcile under the same DB lock:
     // a provider disabled in YAML stops before the lock is released. Its
     // discovery (network I/O) goes back to the caller, which runs it after
-    // it drops the config write guard (review A8: under the guard, every
+    // it drops the config write guard (under the guard, every
     // LIST and config read waited for it).
     let mut discovery = None;
     if let (Some(stats), Some(db)) = (&stats, &db) {
@@ -1511,7 +1510,7 @@ mod transition_order_tests {
         }
     }
 
-    /// Review A8: the transition runs under the config write guard, so it
+    /// The transition runs under the config write guard, so it
     /// makes no network request. OIDC discovery goes back to the caller in
     /// `TransitionReport::discovery`.
     #[test]

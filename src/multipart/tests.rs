@@ -252,7 +252,7 @@ async fn joining_an_inflight_completion_checks_bucket_and_key() {
     ));
 }
 
-/// Review of #166: with no completion in flight, any Complete became the
+/// With no completion in flight, any Complete became the
 /// owner, also for an unknown upload id or another bucket or key, and held
 /// the owner window until `complete_parts` refused it. Only the upload's
 /// own bucket and key may own its completion.

@@ -1139,7 +1139,7 @@ async fn test_lifecycle_preview_delete_without_expire_after_is_400_not_500() {
     );
 }
 
-// ── review second pass (failing tests for findings) ──────────────────────
+// ── regression tests ──────────────────────
 
 /// The re-HEAD before delete compares `created_at`
 /// from the LIST snapshot with `created_at` from a fresh HEAD. On S3 a

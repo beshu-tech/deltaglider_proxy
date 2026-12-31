@@ -103,7 +103,7 @@ fn every_encryption_site_goes_through_the_visitor() {
     }
 }
 
-/// Review G: a key id has one resolver, `config::resolve_site_keys`. In
+/// A key id has one resolver, `config::resolve_site_keys`. In
 /// production code, only it derives an id and parses a configured key (the
 /// preserve step keeps its hex-validity filter, which resolves nothing).
 #[test]
@@ -156,7 +156,7 @@ fn key_ids_have_one_resolver() {
     );
 }
 
-/// Review F: every field of every struct or enum (production code) whose
+/// Every field of every struct or enum (production code) whose
 /// TYPE mentions `BackendEncryptionConfig` anywhere (bare, `Option<..>`,
 /// `Vec<..>`, `BTreeMap<_, ..>`, a tuple), as `(file, type, field)`. Enum
 /// tuple variants count with the variant name as the field.
@@ -201,7 +201,7 @@ fn encryption_config_fields() -> Vec<(String, String, String)> {
     out
 }
 
-/// Review F, the serde level: a recognisable key in EVERY slot of every
+/// A recognisable key in EVERY slot of every
 /// site (backend key and legacy key, every backend, bucket override) never reaches a redacted surface: GET /config's policies,
 /// the redacted config, the canonical export.
 #[test]

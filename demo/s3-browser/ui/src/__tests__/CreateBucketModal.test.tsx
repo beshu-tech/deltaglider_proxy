@@ -1,5 +1,5 @@
 /**
- * Browser-review item 24: typing "My_Bucket" in Create bucket silently
+ * Typing "My_Bucket" in Create bucket silently
  * became "mybucket". The input now keeps the text, says what is wrong and
  * disables Create.
  */

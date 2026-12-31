@@ -26,7 +26,7 @@ impl Fault {
 }
 
 /// A storage call that a test can fail. An enum, so a misspelt point is a
-/// compile error and not a fault that never fires (review C3). Add a point
+/// compile error and not a fault that never fires. Add a point
 /// when a test needs one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum FaultPoint {

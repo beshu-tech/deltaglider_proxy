@@ -1169,7 +1169,7 @@ fn preserve_encryption_secrets(
         if retired {
             if let Some(new_kid) = effective_proxy_key_id(scope, new) {
                 if new_kid == old_kid {
-                    // A bucket's id is never derived (review H): only a
+                    // A bucket's id is never derived: only a
                     // new explicit id fixes it there.
                     let fix = match scope {
                         crate::config::KeyScope::Bucket(_) => "Set a new `key_id`.",

@@ -1,5 +1,5 @@
 /**
- * Review finding 7: a refusal for lack of atomic writes (a read-only
+ * A refusal for lack of atomic writes (a read-only
  * encrypted bucket: 403 AccessDenied; a backend not checked yet or not
  * verified: 503 SlowDown) keeps the server's sentence. The fixed
  * "You do not have permission" sentence sent a user to an administrator

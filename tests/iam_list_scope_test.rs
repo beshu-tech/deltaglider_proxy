@@ -519,7 +519,7 @@ async fn test_condition_scoped_beshu_reports_common_prefix_navigation() {
     );
 }
 
-/// Review S12: a filtered LIST must never hand out a hidden key as its
+/// A filtered LIST must never hand out a hidden key as its
 /// continuation token. With `max-keys=1` the engine token is the last key of
 /// the UNFILTERED page, so paging used to walk every key in the bucket.
 #[tokio::test]

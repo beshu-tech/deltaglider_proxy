@@ -1,5 +1,5 @@
 /**
- * The ZIP request URL (review A12, C6). The server reads `bucket`, `prefix`
+ * The ZIP request URL. The server reads `bucket`, `prefix`
  * and `keys` (src/api/admin/objects.rs `ZipQuery`); the GUI builds them in
  * `bulkZipDownloadUrl`.
  */

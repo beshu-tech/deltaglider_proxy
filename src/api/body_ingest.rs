@@ -43,7 +43,7 @@ use crate::deltaglider::KnownSha256;
 /// signature while it decodes) and, with no credentials, for a request that
 /// declares exactly one `x-amz-content-sha256: STREAMING-UNSIGNED-PAYLOAD-TRAILER`
 /// (`ops/mod.rs::install_anonymous_aws_chunked_body`). Decoding again made
-/// every signed SDK streaming PUT / UploadPart fail with 400 (review C1).
+/// every signed SDK streaming PUT / UploadPart fail with 400.
 /// Presigned streaming bodies never reach us (s3s refuses them), and any
 /// other unsigned streaming body still arrives framed.
 fn s3s_decoded_aws_chunked(headers: &axum::http::HeaderMap, has_credentials: bool) -> bool {

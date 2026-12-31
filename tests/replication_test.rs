@@ -1891,7 +1891,7 @@ replication:
 /// carrying partial DG metadata but NO `dg-created-at`): replication NewerWins
 /// must SKIP them on the 2nd run, never re-copy every tick.
 ///
-/// IMPORTANT (multi-agent review finding): this passes BOTH before and after the
+/// IMPORTANT: this passes BOTH before and after the
 /// `created_at→LastModified` fix — for a same-backend src/dst with identity key
 /// rewriting, foreign objects already converge (source LastModified < the dest's
 /// copy-time created_at). So this test does NOT reproduce the prod re-copy; it is

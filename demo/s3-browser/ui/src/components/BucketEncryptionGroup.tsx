@@ -124,7 +124,7 @@ export default function BucketEncryptionGroup({
   capability: capabilityProp,
   atomicNoticeShown = false,
 }: Props) {
-  // The server's verdict of the bucket's own backend wins (N2 review).
+  // The server's verdict of the bucket's own backend wins.
   const capability = eff?.capability ?? capabilityProp;
   const colors = useColors();
   const qc = useQueryClient();

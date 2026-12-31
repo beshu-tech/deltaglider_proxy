@@ -680,7 +680,7 @@ fn query_user_id_by_access_key(
 
 /// True when the stored external identity for `(provider_id, subject)` already
 /// equals the incoming fields — the reconcile then skips the write so a
-/// re-apply of an unchanged full-IAM export stays a true no-op (#71 review).
+/// re-apply of an unchanged full-IAM export stays a true no-op.
 #[allow(clippy::too_many_arguments)]
 fn external_identity_matches(
     tx: &rusqlite::Connection,

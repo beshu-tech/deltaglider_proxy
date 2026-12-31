@@ -652,8 +652,8 @@ impl<S: StorageBackend + 'static> DeltaGliderEngine<S> {
         // A conditional delete also pins the stored versions where the
         // backend can (S3 If-Match): a peer INSTANCE's PUT does not take our
         // in-process lock. Both versions are read BEFORE the check's read, so
-        // any overwrite after it fails the delete. The sibling is pinned too
-        // (review A6): a peer's PUT of the sibling kind after the check is
+        // any overwrite after it fails the delete. The sibling is pinned too:
+        // a peer's PUT of the sibling kind after the check is
         // a new object, not a stale variant.
         let mut pinned: Option<String> = None;
         let mut sibling_pin = SiblingPin::Unpinned;
@@ -711,7 +711,7 @@ impl<S: StorageBackend + 'static> DeltaGliderEngine<S> {
         // (a PUT whose cleanup of the other kind failed). resolve_metadata
         // picks the newest; the stale sibling must go too, or a later GET
         // resolves it and the deleted object comes back (H33). The sibling
-        // goes FIRST (review A6): a failure at either step then leaves the
+        // goes FIRST: a failure at either step then leaves the
         // newest variant, so a failed DELETE changes nothing visible and a
         // retry converges.
         match &sibling_pin {

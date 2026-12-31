@@ -1,5 +1,5 @@
 /**
- * Browser-review item 20: /_/browse/db-archive/?object=x from a session
+ * /_/browse/db-archive/?object=x from a session
  * whose last bucket was "releases" sent the inspector's HEAD to releases/x.
  * The s3client's module bucket was synced in a passive effect, and a child's
  * effect (the inspector's HEAD) runs before its parent's. The sync now runs

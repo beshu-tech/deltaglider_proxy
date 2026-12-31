@@ -193,7 +193,7 @@ test('enabled round-trips: absent is on, and only false is written', () => {
   expect(sent({ destinations: [{ ...HOOK, enabled: false }] })[0].enabled).toBe(false);
 });
 
-test('review N2: after a merge that takes the server URL, the saved header goes with it (no false refusal)', () => {
+test('after a merge that takes the server URL, the saved header goes with it (no false refusal)', () => {
   const wire = (url: string): EventDeliveryWire => ({ enabled: true, destinations: [{ name: 'audit', type: 'webhook', url, headers: { 'x-auth': SENTINEL } }] });
   const base = formFromWire(wire('https://hooks.example.com/a'), ids());
   const server = formFromWire(wire('https://hooks.example.com/b'), ids());

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Listing facts: the logical size and ETag of a stored object, kept where
-//! an S3 LIST can see them (review C3).
+//! an S3 LIST can see them.
 //!
 //! A LIST on an S3 backend reports the STORED object: the `.delta` of a
 //! delta, the ciphertext of a proxy-encrypted object. The logical facts live

@@ -1072,7 +1072,7 @@ proptest! {
     }
 }
 
-// ---- review round 1 ----
+// ---- regression tests, part 1 ----
 
 fn watch_and_spool() -> (
     tempfile::TempDir,
@@ -1530,7 +1530,7 @@ fn the_monitor_uses_the_timed_probe() {
     );
 }
 
-// ---- review round 2 ----
+// ---- regression tests, part 2 ----
 
 /// A probe that panics on its first call and answers after.
 struct PanicOnce(std::sync::atomic::AtomicBool);

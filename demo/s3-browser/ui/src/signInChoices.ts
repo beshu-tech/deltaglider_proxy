@@ -18,7 +18,7 @@ export function signInChoices(mode: WhoamiResponse['mode'] | null): SignInChoice
       return { primary: 'auto', noCredentialNotice: false };
     case 'bootstrap':
       return { primary: 'password', noCredentialNotice: false };
-    // No credential is left (review A14): only the admin password can sign
+    // No credential is left: only the admin password can sign
     // in, to create an IAM user.
     case 'deny_all':
       return { primary: 'password', noCredentialNotice: true };

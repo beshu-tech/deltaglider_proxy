@@ -1465,7 +1465,7 @@ impl MultipartStore {
 
     /// Drop success tombstones past their TTL, and self-heal InFlight slots whose
     /// task can no longer publish (aborted/never-polled): a wedged slot would make
-    /// every future Complete for that id hang on a silent receiver (review MAJOR 2).
+    /// every future Complete for that id hang on a silent receiver.
     fn prune_completion_tombstones(&self, completing_timeout: std::time::Duration) {
         let ttl = std::time::Duration::from_secs(COMPLETION_TOMBSTONE_TTL_SECS);
         let in_flight_bound = completing_timeout.saturating_mul(2).max(ttl);

@@ -31,7 +31,7 @@ use crate::deltaglider::DynEngine;
 pub async fn build_engine(app: &AppState, cfg: &Config) -> Result<DynEngine, String> {
     // The new engine shares the encryption-policy slots of the running
     // one, so the runs that drain on the old engine follow the per-bucket
-    // policy it publishes at install (issue #116 review D).
+    // policy it publishes at install.
     let running = app.engine.load();
     let policies = running.encryption_policies();
     // The sync client keeps the coordination bucket it started with until a

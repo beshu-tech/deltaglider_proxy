@@ -1,5 +1,5 @@
 /**
- * Browser-review item 19: the "Signed in for files only" banner. Its
+ * The "Signed in for files only" banner. Its
  * dismissal is remembered PER USER (a shared browser keeps showing it to the
  * next user), and on a phone it is one short line, not a screen-high card.
  */

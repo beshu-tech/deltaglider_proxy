@@ -2377,7 +2377,7 @@ mod tests {
 
     /// A migrate phase save is a `FULL` commit: the flip and the source delete
     /// come after it, and a power loss that reverts the row would let an
-    /// unwind delete the live data on the target (review of #156).
+    /// unwind delete the live data on the target.
     #[tokio::test]
     async fn a_migrate_phase_save_commits_with_full() {
         use super::{persist_flushed, Flushed};

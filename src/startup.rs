@@ -3105,7 +3105,7 @@ mod tests {
         );
     }
 
-    /// #86 review: a panic inside one tick must not disable the periodic job.
+    /// #86: a panic inside one tick must not disable the periodic job.
     /// The closure is held in an `Arc` (no `Mutex`), so there is no lock to
     /// poison — later ticks still run.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -5,7 +5,7 @@
 //! The streaming GET path reconstructs a delta to a temp file, then streams that
 //! file to the client; the streaming PUT path tees the upload to a passthrough
 //! spool. Both can be multi-GB. Without a budget, N concurrent large ops would
-//! exhaust `/tmp` (ENOSPC) — the adversarial review flagged this (blocker 7).
+//! exhaust `/tmp` (ENOSPC).
 //!
 //! `SpoolDir` gates spool allocation on a BYTE budget: acquiring space for N
 //! bytes takes a share of the budget (see `Budget`); the returned `Spool` holds
@@ -580,9 +580,9 @@ impl SpoolDir {
     /// their device gets a smaller `auto` share.
     ///
     /// Default dir is a DEDICATED `dgp-spool` subdir of the system temp — NOT the
-    /// shared temp root (review M3.4: sweeping or filling the shared root is
+    /// shared temp root (sweeping or filling the shared root is
     /// dangerous; a dedicated subdir we own is safe to sweep). The directory is
-    /// created if missing and SWEPT of stale orphans at startup (review M1.8: a
+    /// created if missing and SWEPT of stale orphans at startup (a
     /// hard crash leaves spool files behind since `NamedTempFile`'s Drop never
     /// ran). The sweep is AGE-based (`STALE_TEMP_MAX_AGE`, the same rule as the
     /// filesystem backend's temp sweep): the directory may be shared with

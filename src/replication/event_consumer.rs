@@ -2863,7 +2863,7 @@ mod per_rule_cursor_tests {
         assert_eq!(global_watermark(&c, 7, 12), 7, "never moves back");
     }
 
-    // ── review second pass (failing tests for findings) ──────────────────
+    // ── regression tests ──────────────────
 
     /// The drain reads DRAIN_BATCH rows from the SLOWEST rule's
     /// cursor. Once a busy rule is one batch behind, every drain re-reads
@@ -3173,7 +3173,7 @@ storage:
         assert!(f.engine.head("dst", "k.bin").await.is_err(), "deleted");
     }
 
-    /// Review of #166: an event copy keeps its destination counted while
+    /// An event copy keeps its destination counted while
     /// it runs, so an armed maintenance job defers (and the bucket answers
     /// 503) for its whole length. It is bounded by
     /// `replication.object_timeout` like a walk copy: a copy that never

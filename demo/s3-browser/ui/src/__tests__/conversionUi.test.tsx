@@ -400,7 +400,7 @@ test('a backend encryption dry run refused for a downgrade: Cancel in the host w
   expect(http.callsTo('POST', VALIDATE)).toHaveLength(1);
 });
 
-/** The visual review's bug: a job that finished left "encrypting…" on the
+/** A job that finished left "encrypting…" on the
  *  card until a reload. The refetch itself runs on fake timers in
  *  useBucketOrigins.polling.test.tsx; here, the card follows a new
  *  answer: the status goes away when the conversion ends. */
@@ -422,7 +422,7 @@ test('a running conversion goes away from the card when the list says it ended',
 });
 
 // ---------------------------------------------------------------------------
-// Review of 2026-10-31 (one test per confirmed finding).
+// One test per defect.
 
 /** The date as the UI writes it ("readable until <date>"). */
 function untilDate(seconds: number): string {

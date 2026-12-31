@@ -223,7 +223,7 @@ pub type PolicySlot = (
 );
 
 /// The encryption-policy slots of the raw backends, shared by an engine
-/// and the engine that replaces it (issue #116 review D). An engine
+/// and the engine that replaces it. An engine
 /// rebuild (a config apply) builds new wrappers; without a shared slot, a
 /// copy that still runs on the old engine (a replication or lifecycle
 /// run, a multipart upload) kept writing a bucket in the form it had

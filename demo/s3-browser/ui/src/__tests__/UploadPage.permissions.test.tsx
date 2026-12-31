@@ -1,7 +1,7 @@
 /**
  * Upload into a read-only prefix: the page keeps the folder the user was in,
  * says "You cannot upload here", and offers the writable prefixes. It never
- * moves the destination by itself (browser review: a user in the read-only
+ * moves the destination by itself (a user in the read-only
  * docs/ folder got an upload page aimed at firmware/widget-3000/, silently).
  */
 import { screen, waitFor } from '@testing-library/react';

@@ -51,7 +51,7 @@ test('cacheMissSeverity: a cold start is not an alarm', () => {
 
 test('source guard: the dashboard error card colours what it shows', async () => {
   // Source guard: the dashboard error card shows the 5xx share, the same
-  // number its colour follows (issue #92 review: "50 %" rendered green).
+  // number its colour follows ("50 %" rendered green).
   const metrics = await readFile(new URL('../components/MetricsPage.tsx', import.meta.url), 'utf8');
   assert.ok(!/\['4xx'\][^\n]*\+[^\n]*\['5xx'\]/.test(metrics), 'MetricsPage must not add 4xx to the headline error rate');
   assert.ok(metrics.includes('cacheMissSeverity('), 'MetricsPage must colour the cache hit rate with cacheMissSeverity');

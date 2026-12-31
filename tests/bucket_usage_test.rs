@@ -193,7 +193,7 @@ async fn refresh_reconciles_against_full_scan() {
     assert_eq!(counter.stored_bytes, refreshed.stored_bytes);
 }
 
-/// Regression for the review's #1 HIGH finding: S3 PUT is an upsert, so
+/// S3 PUT is an upsert, so
 /// re-PUTting the SAME key must NOT inflate object_count (it nets to +0). Pre-
 /// fix every overwrite blindly added +1. Machine-independent (passthrough).
 #[tokio::test]

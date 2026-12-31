@@ -2655,7 +2655,7 @@ fn a_nested_typo_in_a_config_document_is_a_hard_error() {
 /// Review names-r48: two backend names inside the rule must not share one
 /// DGP_BACKEND_<NAME>_ENCRYPTION_KEY variable.
 #[test]
-fn review_two_backend_names_never_share_one_env_key_variable() {
+fn two_backend_names_never_share_one_env_key_variable() {
     let yaml = r#"
 storage:
   backends:

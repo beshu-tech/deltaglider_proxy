@@ -955,7 +955,7 @@ async fn test_zero_byte_object() {
 
 // ─── C9: Metadata cache invalidation through the real request path ───
 //
-// QA review finding #4: the MetadataCache docstring pins the invariant
+// The MetadataCache docstring pins the invariant
 // that DELETE and overwrite invalidate cached entries, but no test
 // exercised the invariant through a real HTTP request pipeline. A stale
 // cache entry would silently return the old size on HEAD/LIST even after

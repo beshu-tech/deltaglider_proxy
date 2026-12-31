@@ -263,7 +263,7 @@ impl ObjectKey {
         validate_key_path(&self.prefix, true)?;
         validate_key_path(&self.filename, false)?;
         // The S3 backend keeps its listing facts and the bucket's key claim
-        // there (review C3; the key sentinel): no client request reads,
+        // there: no client request reads,
         // writes or deletes them.
         if self
             .full_key()
@@ -1386,7 +1386,7 @@ mod tests {
 
     #[test]
     fn test_validate_rejects_empty_filename() {
-        // `prefix/` is a folder marker (review D3); only the empty key and a
+        // `prefix/` is a folder marker; only the empty key and a
         // bare `/` have no object name.
         assert!(ObjectKey::parse("bucket", "").validate_object().is_err());
         assert!(ObjectKey::parse("bucket", "/").validate_object().is_err());
@@ -1433,7 +1433,7 @@ mod tests {
         assert!(ObjectKey::validate_prefix("ror/builds/").is_ok());
     }
 
-    /// Review D3: `photos/` is an object key (a folder marker), valid for
+    /// `photos/` is an object key (a folder marker), valid for
     /// every object operation. `/` alone and `a//` are not.
     #[test]
     fn folder_marker_keys_are_valid_objects() {

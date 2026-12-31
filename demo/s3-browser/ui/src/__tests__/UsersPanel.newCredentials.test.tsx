@@ -1,7 +1,7 @@
 /**
  * A created or duplicated user's generated secret is shown exactly once.
  *
- * Pins the browser-review blocker: selecting the new user writes ?user=<id>
+ * Pins a defect: selecting the new user writes ?user=<id>
  * into the URL, and the URL-sync effect then cleared the credentials, so the
  * secret flashed for one render and was gone. The secret now sits in a modal
  * that only the admin's explicit "I copied it" closes.

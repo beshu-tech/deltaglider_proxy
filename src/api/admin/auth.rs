@@ -980,8 +980,7 @@ pub(crate) enum LoginS3Creds {
 }
 
 /// Decided from the IAM state, never from "the config has no pair": in
-/// deny-all there is no pair either, and anonymous keys would only fail
-/// (review N3).
+/// deny-all there is no pair either, and anonymous keys would only fail.
 pub(crate) fn login_s3_creds(pair: Option<(String, String)>, iam: &IamState) -> LoginS3Creds {
     match pair.filter(|(ak, sk)| iam.accepts_credentials(ak, sk)) {
         Some((ak, sk)) => LoginS3Creds::Pair(ak, sk),
@@ -990,7 +989,7 @@ pub(crate) fn login_s3_creds(pair: Option<(String, String)>, iam: &IamState) -> 
     }
 }
 
-/// The whoami `mode`: how a client signs in now. `deny_all` (review A14):
+/// The whoami `mode`: how a client signs in now. `deny_all`:
 /// no IAM user, no bootstrap pair, no `authentication: none` — S3 refuses
 /// every request, and only the admin password signs in (to create a user).
 pub(crate) fn whoami_mode(state: &IamState) -> &'static str {
@@ -2130,7 +2129,7 @@ mod tests {
         );
     }
 
-    /// Review A14 / N3: deny-all has its own mode, and its password sign-in
+    /// Deny-all has its own mode, and its password sign-in
     /// hands out no anonymous keys.
     #[test]
     fn deny_all_is_its_own_mode_without_anonymous_keys() {
@@ -2723,7 +2722,7 @@ mod tests {
     /// plus HttpOnly plus Path=/. Without Strict, a cross-site top-level
     /// navigation (e.g. an OAuth-callback-shaped link in an attacker
     /// page) can deliver the cookie back to us — the exact CSRF /
-    /// login-fixation chain the security review flagged.
+    /// login-fixation chain.
     #[test]
     fn session_cookie_is_samesite_strict_httponly() {
         let cookie = session_cookie("abc123", std::time::Duration::from_secs(3600));

@@ -221,7 +221,7 @@ async fn admin_jobs_and_scans_refuse_the_coordination_bucket() {
         let r = common::start_job(&admin, &ep, kind, body).await;
         assert_eq!(r.status(), 403, "{kind} accepted the coordination bucket");
     }
-    // Review B3: the per-handler check skipped these. Each starts a scan,
+    // The per-handler check skipped these. Each starts a scan,
     // lists the bucket, or rewrites its references.
     for (what, request) in [
         (

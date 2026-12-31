@@ -411,8 +411,8 @@ pub(super) async fn delete_object(
     let permit =
         crate::api::handlers::object_helpers::check_client_write_allowed(&svc.state, &input.bucket)
             .await?;
-    // `DELETE photos/` deletes the folder marker `photos/` only, as on S3
-    // (review D3). Folder deletes list and batch-delete the keys.
+    // `DELETE photos/` deletes the folder marker `photos/` only, as on S3.
+    // Folder deletes list and batch-delete the keys.
     // The delete and its event are one unit: a dropped request neither
     // frees the object's lock early nor loses the event of a delete that
     // landed.
@@ -830,7 +830,7 @@ pub(super) fn evaluate_read_conditionals_s3s(
 
 /// Object bytes are uploader-controlled and share the admin UI's origin.
 /// An uploaded `text/html` or SVG opened in a browser ran script on that
-/// origin: stored XSS against every admin who clicks it (review S5).
+/// origin: stored XSS against every admin who clicks it.
 /// `sandbox` gives such a document an opaque origin and no script. Media and
 /// PDF keep working: browsers render them without the page's origin.
 /// `nosniff` is set globally for every response (main.rs).
@@ -881,7 +881,7 @@ pub(super) fn content_type_needs_sandbox(content_type: &str) -> bool {
 
 /// S3 refuses `response-*` overrides on anonymous requests (400
 /// InvalidRequest). Honouring them let anyone relabel a public object as
-/// `text/html` (review S5). Presigned URLs are signed, so they keep them.
+/// `text/html`. Presigned URLs are signed, so they keep them.
 pub(super) fn check_response_overrides_allowed(
     input: &s3s::dto::GetObjectInput,
     anonymous_principal: bool,

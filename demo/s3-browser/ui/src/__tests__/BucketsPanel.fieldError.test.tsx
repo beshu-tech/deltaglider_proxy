@@ -57,7 +57,7 @@ test('an invalid quota blocks Review & apply; the bar lives in the bucket card',
   expect(screen.queryByText('1 issue to fix')).not.toBeInTheDocument();
 });
 
-test('review N3: the bar refuses to apply when the bad keystroke returns (no task in between)', async () => {
+test('the bar refuses to apply when the bad keystroke returns (no task in between)', async () => {
   // No timer after the keys: the panel must hold the field error when the keystroke returns.
   const user = userEvent.setup({ delay: null });
   renderWithQuery(<BucketsPanel />);

@@ -233,7 +233,7 @@ fn peer_write(dir: &std::path::Path, bytes: &'static [u8]) -> crate::storage::Ho
     })
 }
 
-/// Review A6, S3 twin: a conditional delete pins the sibling it saw. No
+/// A conditional delete pins the sibling it saw. No
 /// sibling at the check, and a peer's PUT of the passthrough kind lands
 /// right after it: that is a new object, and the delete must not remove it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -297,7 +297,7 @@ async fn a_conditional_delete_stops_when_its_sibling_changes() {
     );
 }
 
-/// B065 + review A6: a DELETE whose sibling cleanup fails reports the
+/// B065: a DELETE whose sibling cleanup fails reports the
 /// failure AND changes nothing visible. It deleted the newest variant
 /// first, so the stale sibling came back as the object.
 #[tokio::test]
@@ -371,7 +371,7 @@ async fn a_failed_delete_of_the_newest_variant_keeps_the_object() {
     ));
 }
 
-/// Review B11: a read error on reference.bin is not "no reference". Read as
+/// A read error on reference.bin is not "no reference". Read as
 /// absent, the PUT wrote a new baseline over the live one, and the deltas
 /// against it stopped decoding. The PUT reads the reference once (its
 /// metadata, no separate stat): that read fails here.
@@ -438,7 +438,7 @@ async fn a_reference_stat_error_is_not_absent() {
     assert!(fresh.retrieve("b", "rel/b.zip").await.unwrap().0 == near(&base, 2));
 }
 
-/// Review B11: a stat error on the deltaspace directory is not an empty
+/// A stat error on the deltaspace directory is not an empty
 /// deltaspace. Read as empty, a DELETE reclaimed reference.bin under the
 /// remaining deltas.
 #[tokio::test]
@@ -475,7 +475,7 @@ async fn an_unreadable_deltaspace_dir_keeps_its_reference() {
     assert!(engine.retrieve("b", "rel/b.zip").await.unwrap().0 == near(&base, 2));
 }
 
-/// Review B11: a failing remove of the stale sibling is not "already
+/// A failing remove of the stale sibling is not "already
 /// gone". The pre-check read the error as absent, the DELETE answered
 /// success, and GET served the stale sibling.
 #[tokio::test]

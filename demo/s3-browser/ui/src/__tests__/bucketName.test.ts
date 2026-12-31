@@ -1,4 +1,4 @@
-// Browser-review item 24: the bucket-name inputs silently rewrote what the
+// The bucket-name inputs silently rewrote what the
 // user typed ("My_Bucket" became "mybucket"). They now keep the text and
 // say what is wrong, with the server's rules (src/security.rs).
 import assert from 'node:assert/strict';

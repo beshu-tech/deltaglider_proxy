@@ -2271,7 +2271,7 @@ mod tests {
         assert!(names(&none, created, "builds", "k").is_err());
     }
 
-    /// Browser review #9: the redaction pass mangled our own advice text
+    /// The redaction pass mangled our own advice text
     /// "(use https://)" into "(use <invalid-url>)".
     #[test]
     fn redaction_keeps_a_bare_scheme_in_error_text() {
@@ -2971,7 +2971,7 @@ mod tests {
         assert!(!drain_continues(10, &BatchReport::default(), s(0), s(10)));
     }
 
-    /// Review of #156: a Slack channel reads the posts in order. With one
+    /// A Slack channel reads the posts in order. With one
     /// post at a time, the rows go out in CLAIM order, not grouped by object
     /// ("created a, deleted a, created b" for a, b, a).
     #[tokio::test]

@@ -120,7 +120,7 @@ describe('the review reads the section first', () => {
     expect(result.current.value).toEqual({ cache_size_mb: 300, log_level: 'warn' });
   });
 
-  test('review N1: an edit that lands with the read is merged as typed, and its conflict is named', async () => {
+  test('an edit that lands with the read is merged as typed, and its conflict is named', async () => {
     const { result } = await loaded();
     act(() => result.current.setValue((v) => ({ ...v, log_level: 'debug' })));
     let release!: () => void;
@@ -238,7 +238,7 @@ describe('an ordered list: "use the server values" names my list changes that it
     expect(result.current.conflictProps.notApplied).toEqual(['Not applied: Item n (you added it)']);
   });
 
-  test('review N8: a review run again while it is open (the apply shortcut) keeps the lines', async () => {
+  test('a review run again while it is open (the apply shortcut) keeps the lines', async () => {
     const result = await listEditor();
     act(() => result.current.setValue((l) => [{ name: 'deny', v: 2 }, l[1], { name: 'n', v: 1 }]));
     http.on('GET', SECTION, at([{ name: 'deny', v: 1 }], '"v2"'));
@@ -268,7 +268,7 @@ describe('an ordered list: "use the server values" names my list changes that it
     return result;
   }
 
-  test('review N11: Discard clears the not-applied lines of the draft it throws away', async () => {
+  test('Discard clears the not-applied lines of the draft it throws away', async () => {
     const result = await staleLinesAfterFailedPut();
     act(() => result.current.discard());
     act(() => result.current.setValue(() => [{ name: 'deny', v: 7 }]));
@@ -277,7 +277,7 @@ describe('an ordered list: "use the server values" names my list changes that it
     expect(result.current.conflictProps.notApplied).toEqual([]);
   });
 
-  test('review N11: Reload after a 409 clears the not-applied lines', async () => {
+  test('Reload after a 409 clears the not-applied lines', async () => {
     const result = await staleLinesAfterFailedPut();
     http.on('PUT', SECTION, at({ ok: false, error: 'config_conflict' }, '"v3"', 409));
     await act(() => result.current.runApply());
@@ -293,7 +293,7 @@ describe('an ordered list: "use the server values" names my list changes that it
     expect(result.current.conflictProps.notApplied).toEqual([]);
   });
 
-  test('review N6: a second "use the server values" keeps the lines of the first', async () => {
+  test('a second "use the server values" keeps the lines of the first', async () => {
     const result = await listEditor();
     act(() => result.current.setValue((l) => [{ name: 'deny', v: 2 }, l[1], { name: 'n', v: 1 }]));
     http.on('GET', SECTION, at([{ name: 'deny', v: 1 }], '"v2"'));

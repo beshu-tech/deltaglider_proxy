@@ -205,8 +205,8 @@ function sharedFolder(keys: string[]): string {
  * in `bucket`. Used by the browser as an `<a href download>` target — no
  * JS-side body assembly. The bucket and the shared folder go once, and
  * the keys below that folder as a JSON array (a key may contain a comma).
- * That fits more keys in one URL than a list of full `bucket/key` names
- * (review A12). A session of the file browser is required when the URL is
+ * That fits more keys in one URL than a list of full `bucket/key` names.
+ * A session of the file browser is required when the URL is
  * fetched.
  */
 export function bulkZipDownloadUrl(bucket: string, keys: string[]): string {

@@ -114,7 +114,7 @@ fn env_refs_in_buffered_numeric_and_bool_fields_load() {
     }
 }
 
-/// Review A4: an empty optional number in a buffered shape loads as unset,
+/// An empty optional number in a buffered shape loads as unset,
 /// as it did before B036. `null`, `~` and an env ref that expands to
 /// nothing or to `null` failed with "did not match any variant".
 #[test]

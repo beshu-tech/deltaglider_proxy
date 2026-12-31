@@ -1030,7 +1030,7 @@ mod tests {
         assert_eq!(PurgeCursor::parse(Some("x")), PurgeCursor::default());
     }
 
-    /// Review C3: adoptions never evict a rewrite failure from the 200-row
+    /// Adoptions never evict a rewrite failure from the 200-row
     /// failure ring, and every adoption counts (beyond 200).
     #[test]
     fn adoptions_never_evict_a_rewrite_failure_from_the_ring() {
@@ -1124,7 +1124,7 @@ mod tests {
             .stored_at_for_tests(lm)
     }
 
-    /// Review S1: in a bucket that encrypts, only the window of this job's
+    /// In a bucket that encrypts, only the window of this job's
     /// run makes an unsealed object history; without it (no marker, a
     /// foreign or another run's marker, a job without a run) every
     /// unsealed object is adopted and reported. A bucket that serves

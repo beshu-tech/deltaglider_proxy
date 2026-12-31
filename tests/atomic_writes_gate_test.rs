@@ -770,7 +770,7 @@ async fn read_only_buckets_list_buckets_without_a_policy() {
     assert_eq!(env.put("atomnopol", "x.txt").await, 403);
 }
 
-/// Review: the only backend `default`, without atomic writes. A plaintext
+/// The only backend `default`, without atomic writes. A plaintext
 /// bucket on it is not offered proxy AES: `bucket_modes` lacks
 /// `aes256-gcm-proxy`, `proxy_unavailable` says why, and the backend's
 /// `bucket_encryption_modes` lacks it too.
@@ -868,7 +868,7 @@ async fn read_only_holds_before_the_router_resolves_the_bucket() {
     assert_eq!((first, second, third), (403, 403, 403), "read-only bucket");
 }
 
-/// Compatibility review C4: replication into a read-only destination. The
+/// Replication into a read-only destination. The
 /// rule shows `deferred` with the reason (Jobs row and `detail.deferred`);
 /// its events do not pin the outbox (the cursor moves on and the pruner
 /// removes them); once the destination is writable again (Check again),

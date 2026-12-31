@@ -1,5 +1,5 @@
 /**
- * Browser-review item 18: the session expired while an admin edited Buckets;
+ * The session expired while an admin edited Buckets;
  * Review & apply answered "Validate failed: … (401): unauthorized", and the
  * only way on was to sign in again from scratch, losing the edits.
  *

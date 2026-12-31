@@ -702,7 +702,7 @@ mod tests {
         assert!(row(&db, job.id).await.note.unwrap().contains("an estimate"));
     }
 
-    /// Review A10: a failed listing fails the run with its error, and the
+    /// A failed listing fails the run with its error, and the
     /// previous result stays.
     #[tokio::test]
     async fn a_failed_listing_fails_the_run_and_keeps_the_previous_result() {

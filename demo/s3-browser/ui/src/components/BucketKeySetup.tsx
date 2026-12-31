@@ -74,7 +74,7 @@ export default function BucketKeySetup({ bucket, backend, usedKeyIds = [], onCha
   const idTaken = usedKeyIds.includes(keyId);
   const idOk = isValidKeyId(keyId) && !idTaken;
   // The confirmation covers the key, its id and the bucket together: a
-  // change of any of them clears it (review P2, defect 3: an id edited
+  // change of any of them clears it (an id edited
   // after the confirmation left a key file with another id).
   const binding = `${bucket}\u0000${keyId}\u0000${key}`;
   const [tailFor, setTailFor] = useState(binding);

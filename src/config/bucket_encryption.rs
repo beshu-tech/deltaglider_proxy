@@ -641,7 +641,7 @@ impl Config {
     /// The key ids that `bucket` can still decrypt with when `backend` serves it:
     /// its own block's slots, and the SITE keys of that backend. NOT the keys of
     /// other buckets on that backend: a bucket must never depend on another
-    /// bucket's block to read its own objects (review A: two buckets that shared
+    /// bucket's block to read its own objects (two buckets that shared
     /// a key id could drop it one after the other, each step looking safe because
     /// the other still held it).
     pub(crate) fn key_ids_readable_on(
@@ -661,8 +661,8 @@ impl Config {
         held.into_iter().map(|(id, print, _)| (id, print)).collect()
     }
 
-    /// The apply gate of every key a bucket override held in `old`
-    /// (review A). For each bucket, a key id of its own block (primary or
+    /// The apply gate of every key a bucket override held in `old`.
+    /// For each bucket, a key id of its own block (primary or
     /// legacy) must stay readable BY THAT BUCKET in `self`: in its own
     /// block, or in the slots of the backend it is stored on.
     ///

@@ -365,7 +365,7 @@ async fn test_declarative_to_gui_toggle_hot_restores_crud() {
     assert_eq!(resp.status(), StatusCode::CREATED);
 }
 
-/// M4 from deep correctness review: exercise the "declarative → gui →
+/// Exercise the "declarative → gui →
 /// declarative" flip sequence end-to-end. Catches any regression
 /// where session state (bootstrap-password hash verification, rate
 /// limiter, admission chain) drifts during mode transitions.

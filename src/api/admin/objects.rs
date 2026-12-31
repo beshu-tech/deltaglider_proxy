@@ -1377,7 +1377,7 @@ fn zip_entry_names(items: &[(String, String)]) -> Vec<String> {
         .collect()
 }
 
-/// An entry name that every extractor keeps inside its folder (review E12):
+/// An entry name that every extractor keeps inside its folder:
 /// a key may start with `/` once its shared folder is cut (`a//etc/passwd`),
 /// hold `\` (a separator to Windows tools) or start with a drive (`C:`).
 /// Such a name is percent-escaped (`%` itself too, so names stay distinct);
@@ -1409,7 +1409,7 @@ fn zip_safe_name(name: String) -> String {
 /// Each entry splits on its FIRST '/'; an entry without one is an error,
 /// never silently dropped.
 /// The `(bucket, key)` pairs of a ZIP request. With `bucket` (the GUI's
-/// form, review A12): `raw` is a JSON array of keys below `prefix`.
+/// form): `raw` is a JSON array of keys below `prefix`.
 /// Without: the legacy `bucket/key` list.
 const KEYS_NOT_A_LIST: &str = "The \"keys\" parameter must be a JSON list of text values.";
 
@@ -1785,7 +1785,7 @@ pub async fn list_all(
         )));
     }
     super::require_bucket(&state, &bucket).await?;
-    // The S3 LIST's walk and budget (review D7): a scoped user reads only
+    // The S3 LIST's walk and budget: a scoped user reads only
     // its visible prefixes, under `filtered_list_max_engine_pages` pages in
     // all; the per-key filter is the S3 LIST's.
     let engine = state.s3_state.engine.load();
@@ -2288,7 +2288,7 @@ mod tests {
         );
     }
 
-    /// Review A12: the GUI's form names the bucket once and each key below
+    /// The GUI's form names the bucket once and each key below
     /// the shared folder; the legacy `bucket/key` forms still parse.
     #[test]
     fn zip_keys_parse_in_both_forms() {
@@ -2319,7 +2319,7 @@ mod tests {
         );
     }
 
-    /// Review D7: a browser session reaches these handlers, so a listing
+    /// A browser session reaches these handlers, so a listing
     /// here must go through the S3 LIST's walk (`iam::listing`), which
     /// reads only the visible prefixes under the page budget. A raw engine
     /// listing walks every hidden key.
@@ -2408,7 +2408,7 @@ mod tests {
         );
     }
 
-    /// Review E12: an entry name comes from an object key, which a writer
+    /// An entry name comes from an object key, which a writer
     /// chooses. An extractor must never place it outside its folder: no
     /// absolute name (a trimmed `a//etc/passwd`), no `\\` separator, no drive.
     #[test]

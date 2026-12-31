@@ -1,5 +1,5 @@
 /**
- * Browser-review item 22: Download read the whole object into a Blob in page
+ * Download read the whole object into a Blob in page
  * memory (a 2 GB file = 2 GB of tab memory, and nothing on disk until the
  * last byte), then asked for a second click. It now hands a short-lived
  * presigned URL to the browser's own downloader, which streams to disk.

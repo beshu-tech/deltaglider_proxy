@@ -14,7 +14,7 @@
  *     expression (`backends.find(…).encryption`): the shape of the old
  *     post-apply proposal, which took a backend's mode for its buckets.
  *
- * The shapes above are one-line patterns, and review P2 (defect 5) found a
+ * The shapes above are one-line patterns, and a defect showed a
  * two-line bypass (`const target = backends.find(…)` and later
  * `target?.encryption`). So the last test counts EVERY `.encryption` read
  * in each file against a short allowlist with a reason per entry: a new

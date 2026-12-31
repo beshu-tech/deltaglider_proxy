@@ -476,7 +476,7 @@ fn a_null_key_is_refused_while_the_legacy_slot_holds_another_key() {
     assert!(err.contains("legacy"), "{err}");
 }
 
-/// Review H: a bucket key id is never derived, so a rotation that keeps
+/// A bucket key id is never derived, so a rotation that keeps
 /// the bucket's id must tell the operator to set a new one (before, the
 /// message said "remove `key_id`", which the config rules then refuse).
 #[test]
@@ -498,8 +498,7 @@ fn a_bucket_rotation_with_the_same_id_asks_for_a_new_id() {
 
 /// A storage patch that changes the tag of a tagged object (`mode` of an
 /// encryption block) replaces it: the old
-/// variant's fields would be unknown fields. Second review, finding 5
-/// (probe-verified): the first version did this for ANY object with a
+/// variant's fields would be unknown fields. The first version did this for ANY object with a
 /// `type`/`mode` key, so a bucket NAMED `type` wiped its sibling buckets.
 #[test]
 fn a_storage_patch_replaces_only_a_retagged_tagged_object() {

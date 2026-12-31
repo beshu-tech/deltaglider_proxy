@@ -688,7 +688,7 @@ async fn test_migrate_recopies_a_stale_target_object() {
     );
 }
 
-/// Browser review #8: a migrated object keeps its created-at. The copy used
+/// A migrated object keeps its created-at. The copy used
 /// to stamp the migration time, so listings showed every object as new,
 /// lifecycle ages restarted, and newer-wins compared the wrong times.
 /// Covers a small (buffered) object and a delta-eligible one.
@@ -1311,7 +1311,7 @@ async fn test_migrate_row_reports_progress_and_status_follows_the_gate() {
     assert_eq!(newest_job(&admin, &endpoint).await["status"], "cancelled");
 }
 
-/// Compatibility review C1: the way out of a read-only bucket. A bucket on
+/// The way out of a read-only bucket. A bucket on
 /// backend `src` holds plaintext objects; then `src` encrypts with the
 /// proxy and its verdict is non-CAS, so the bucket is read-only and its
 /// plaintext (no conversion window) is refused to clients. A migrate to a

@@ -404,7 +404,7 @@ pub fn export_as_declarative(db: &ConfigDb) -> Result<DeclarativeIam, String> {
 /// represented in the full-IAM YAML: the import rejects duplicate names. User
 /// names are unique since schema v25, so a database cannot hold such a pair;
 /// the export still refuses one rather than emit a file that cannot be
-/// re-imported (#71 review).
+/// re-imported.
 pub fn duplicate_user_name(snapshot: &DeclarativeIam) -> Option<&str> {
     let mut seen = HashSet::new();
     for u in &snapshot.users {
@@ -623,7 +623,7 @@ pub fn preview_declarative_iam_at_boot(
     yaml: &DeclarativeIam,
 ) -> Result<(IamDiff, Vec<String>), String> {
     let current = load_current_iam(db)?;
-    // The boot contains a condition the save would refuse (review A13): a
+    // The boot contains a condition the save would refuse: a
     // YAML that started the previous release must not stop the next one.
     // The warnings name each contained rule.
     diff_iam_with(yaml, &current, ConditionPolicy::Contain)
@@ -752,7 +752,7 @@ fn external_logins(yaml: &DeclarativeIam, db: &CurrentIam) -> HashMap<i64, Exter
 /// "validation before side-effects" holds as a pure predicate.
 /// The I/O-free half of the declarative validation: names, references and
 /// permission shapes. `config lint`, the config write gates and the
-/// reconcile all run it (review A13: lint passed what the boot refused).
+/// reconcile all run it (lint passed what the boot refused).
 /// With [`ConditionPolicy::Contain`] a condition the proxy cannot evaluate
 /// is a warning (the boot: the build contains it); with `Refuse` an error.
 pub fn validate_declared(
@@ -1137,7 +1137,7 @@ fn diff_iam_unchecked(yaml: &DeclarativeIam, db: &CurrentIam) -> Result<IamDiff,
     // CREATES (wipe restore), but it must not flip an existing LOCAL row to
     // external: that would let a later "user absent from YAML" take the
     // benign external-cull path instead of the destructive local delete the
-    // unattended-startup guard refuses on (#71 review).
+    // unattended-startup guard refuses on.
     for yu in &yaml.users {
         match yu.auth_source.as_deref() {
             None | Some("local") | Some("external") => {}
@@ -1611,7 +1611,7 @@ mod cull_tests;
 
 #[cfg(test)]
 mod tests {
-    /// Review A13 guard: `config lint` (the rule gates) and the apply's
+    /// `config lint` (the rule gates) and the apply's
     /// reconcile give the same verdict on every declaration, so a YAML that
     /// lints clean never stops an apply (or a boot) and the reverse.
     #[test]
@@ -1657,7 +1657,7 @@ mod tests {
         }
     }
 
-    /// Review A13: a declarative YAML with a condition the save refuses
+    /// A declarative YAML with a condition the save refuses
     /// started the previous release; the boot now contains it (warning),
     /// while the attended preview still refuses it.
     #[test]
@@ -2803,7 +2803,7 @@ mod tests {
     fn baseline_is_provider_filtered_not_unfiltered_preview() {
         // Drive the REAL computation (compute_external_baseline_groups)
         // against a multi-provider, provider-SCOPED rule set. This is
-        // the gap the adversarial review found: the baseline must mirror
+        // the gap: the baseline must mirror
         // what an actual login grants (provider-filtered evaluate_mappings),
         // NOT the unfiltered preview that would over-grant cross-provider
         // groups and silently delete a manually-added membership.

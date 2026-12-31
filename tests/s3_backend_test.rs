@@ -64,7 +64,7 @@ async fn test_s3_put_get_roundtrip() {
 
 // ── 9 filesystem-parity tests removed in QA hygiene pass ──────────────
 //
-// QA review finding #2: test_s3_put_get_delete_lifecycle,
+// test_s3_put_get_delete_lifecycle,
 // test_s3_put_overwrite, test_s3_list_objects_with_prefix,
 // test_s3_list_objects_pagination, test_s3_copy_object,
 // test_s3_delete_objects_batch, test_s3_head_object,
@@ -342,7 +342,7 @@ async fn a_passthrough_get_sends_no_wrapper_head() {
     );
 }
 
-/// Issue #92 and review C3: a client LIST reports the ORIGINAL size and ETag
+/// Issue #92: a client LIST reports the ORIGINAL size and ETag
 /// of a delta, and sends ZERO backend HEADs doing it, on every node.
 ///
 /// * The proxy that wrote the object (warm) lists the original size and the
@@ -452,7 +452,7 @@ async fn list_reports_original_delta_sizes_without_backend_heads() {
     );
 }
 
-/// Review C3: on a proxy-encrypted S3 backend, a cold LIST (another node,
+/// On a proxy-encrypted S3 backend, a cold LIST (another node,
 /// or after a restart) reports the plaintext size and ETag, not those of the
 /// ciphertext, without a HEAD. A DELETE drops the object's listing facts.
 #[tokio::test]
@@ -977,7 +977,7 @@ async fn facts_requests(endpoint: &str, kind: &str) -> u64 {
     .await
 }
 
-/// Review C3 follow-up: a 1000-key DeleteObjects drops the listing facts of
+/// A 1000-key DeleteObjects drops the listing facts of
 /// all its objects with a few requests (one range scan of the directory and
 /// one batched delete), not one facts LIST per key.
 #[tokio::test]

@@ -46,7 +46,7 @@ pub use sweep::{sweep_stale_temp_files, STALE_TEMP_MAX_AGE};
 /// Prefix of this backend's own temp files (atomic write-then-rename).
 const INTERNAL_TEMP_PREFIX: &str = crate::types::TEMP_FILE_PREFIX;
 
-/// File that stores the folder marker `photos/` (review D3): the key's file
+/// File that stores the folder marker `photos/`: the key's file
 /// name is empty, and a directory cannot also be a file, so the marker lives
 /// inside the directory under this reserved name.
 const DIR_MARKER_FILE: &str = crate::types::FOLDER_MARKER_FILE;
@@ -165,7 +165,7 @@ fn stamp_stored(meta: &mut FileMetadata, stat: Option<&std::fs::Metadata>) {
 }
 
 /// Metadata read by [`Served::object_metadata`], named for the
-/// key: the key's file name wins over what the xattr says (review D4); an
+/// key: the key's file name wins over what the xattr says; an
 /// unmanaged file's stat metadata is named already.
 fn keyed((meta, from_xattr): (FileMetadata, bool), filename: &str) -> FileMetadata {
     if from_xattr {
@@ -178,8 +178,8 @@ fn keyed((meta, from_xattr): (FileMetadata, bool), filename: &str) -> FileMetada
     }
 }
 
-/// What a file of a deltaspace directory stores, by its name (review D4:
-/// a listing takes the key and the kind from the stored name, never from
+/// What a file of a deltaspace directory stores, by its name (a
+/// listing takes the key and the kind from the stored name, never from
 /// the metadata inside, which a copy can clone from another file).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StoredName<'a> {
@@ -820,7 +820,7 @@ impl Served {
         .map_err(super::join_error)?
     }
 
-    /// One object file of a listing or a scan (review D3, D4): the key and
+    /// One object file of a listing or a scan: the key and
     /// the kind come from the file name; the metadata is the xattr. A file
     /// without one, or with one that cannot be read or that names the other
     /// kind, is listed from its stat (a delta as an unresolved stub): a
@@ -2611,7 +2611,7 @@ impl Served {
             reference_prefixes: None,
         };
         // A directory that does not exist is an empty result, not an error.
-        // A stat error is an error, never "no keys" (review B11).
+        // A stat error is an error, never "no keys".
         if prefix_is_below_internal_dir(dir_part) || !fsio::exists(&read_dir_path).await? {
             return Ok(Some(no_keys()));
         }

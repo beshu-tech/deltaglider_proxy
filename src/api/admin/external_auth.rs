@@ -647,7 +647,7 @@ pub async fn oauth_callback(
     }
 
     // An IdP login proves no secret the proxy holds: the per-IP count
-    // stays (review B2).
+    // stays.
     drop(guard);
 
     // Only an EFFECTIVE admin (direct or group-inherited permissions, read
@@ -1518,7 +1518,7 @@ pub(super) async fn rebuild_external_auth(state: &Arc<AdminState>) -> Result<(),
 /// Make the provider set in `db` live (no network I/O). The caller holds
 /// the DB lock, so a provider disabled in the DB stops at once. The
 /// returned discovery is network I/O: run it after every lock is released
-/// (review A8: under the config write guard it stalled every LIST).
+/// (under the config write guard it stalled every LIST).
 pub(super) fn publish_provider_set(
     state: &AdminState,
     db: &crate::config_db::ConfigDb,

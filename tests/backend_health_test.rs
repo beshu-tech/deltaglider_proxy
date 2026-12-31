@@ -398,7 +398,7 @@ buckets:
     )
 }
 
-/// Browser review #5: a backend that HANGS (answers nothing) must not hang
+/// A backend that HANGS (answers nothing) must not hang
 /// requests. The request times out after DGP_BACKEND_REQUEST_TIMEOUT_SECS
 /// with a 503 that names the backend. The timeout starts a health probe of
 /// the backend at once. The probe hangs too, so the backend is gated within
