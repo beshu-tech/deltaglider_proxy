@@ -19,6 +19,7 @@ const SYNCED_TABLES: &[&str] = &[
     "external_identities",
     "session_revocations",
     "sync_state",
+    "iam_held_rows",
 ];
 
 /// Every table of the jobs DB.
@@ -156,11 +157,11 @@ fn every_table_is_on_one_side() {
 }
 
 /// Mixed version: a 2.2.x/2.3.x peer uploads a v29 copy WITH job rows. The
-/// download moves the copy to v30 (the job tables go), the merge takes its
+/// download moves the copy to v31 (the job tables go), the merge takes its
 /// IAM, and no job row reaches the live config DB or the jobs DB. The copy
 /// as it came (v29) is never merged.
 #[test]
-fn a_v30_node_merges_a_v29_peer_copy_and_drops_its_job_rows() {
+fn a_v31_node_merges_a_v29_peer_copy_and_drops_its_job_rows() {
     let n = node();
     let config = ConfigDb::open_or_create(&n.config_path, KEY).unwrap();
     config

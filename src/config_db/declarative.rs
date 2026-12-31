@@ -534,10 +534,7 @@ fn replace_user_group_memberships(
                 name
             ))
         })?;
-        tx.execute(
-            "INSERT OR IGNORE INTO group_members (group_id, user_id) VALUES (?1, ?2)",
-            params![gid, user_id],
-        )?;
+        ConfigDb::insert_admin_membership(tx, *gid, user_id)?;
     }
     Ok(())
 }

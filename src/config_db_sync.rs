@@ -121,7 +121,7 @@ pub enum PullFailure {
     /// The copy in the store comes from a newer release (after a downgrade).
     RemoteSchemaNewer,
     /// The copy in the store is below schema v29 (a release before 2.2). A
-    /// v29 copy (2.2.x, 2.3.x) moves to v30 on the downloaded temp file and merges.
+    /// v29 or v30 copy moves to v31 on the downloaded temp file and merges.
     RemoteSchemaOlder,
     /// The copy is older than the last one this node merged.
     RefusedAsRollback,
@@ -2031,6 +2031,16 @@ pub async fn reopen_and_rebuild_iam(
                 "Config DB S3 sync ({}): failed to merge IAM after download: {}",
                 context, e
             );
+            if let crate::config_db::ConfigDbError::MergeRefused { row } = &e {
+                crate::audit::audit_log(
+                    "iam_sync_merge_refused",
+                    "config-sync",
+                    row,
+                    &axum::http::HeaderMap::new(),
+                    "",
+                    "",
+                );
+            }
             return Err(MergeError {
                 failure: merge_failure_kind(&e),
                 message: e.to_string(),
@@ -2048,8 +2058,13 @@ pub async fn reopen_and_rebuild_iam(
             "Config DB S3 sync ({context}): {} '{}' changed on this node and a peer; kept {}",
             c.table, c.target, c.resolution
         );
+        let action = if c.resolution == "held" {
+            "iam_sync_held"
+        } else {
+            "iam_sync_conflict"
+        };
         crate::audit::audit_log(
-            "iam_sync_conflict",
+            action,
             "config-sync",
             &format!("{}:{} -> {}", c.table, c.target, c.resolution),
             &axum::http::HeaderMap::new(),
@@ -3262,7 +3277,7 @@ mod tests {
         ));
     }
 
-    /// A synced copy of another schema: its bucket object, a node with a v30
+    /// A synced copy of another schema: its bucket object, a node with a v31
     /// DB and a sync base.
     async fn node_and_bucket_copy(
         schema: i32,
@@ -3347,7 +3362,7 @@ mod tests {
     }
 
     /// A bucket copy below v29 is not merged and changes nothing locally; the
-    /// next upload replaces it with the local v30 DB (If-Match its ETag).
+    /// next upload replaces it with the local v31 DB (If-Match its ETag).
     #[tokio::test]
     async fn the_local_db_replaces_a_bucket_copy_below_v29() {
         let (_fake, sync, dir, old_bytes) = node_and_bucket_copy(28).await;
@@ -3398,12 +3413,12 @@ mod tests {
         assert_eq!(bucket_bytes(&sync).await, new_bytes);
     }
 
-    /// A v29 bucket copy (2.2.x, 2.3.x) and a v29 merge base against a v30
-    /// node: the download moves the temp copy to v30, the merge reads the base
+    /// A v29 bucket copy (2.2.x, 2.3.x) and a v29 merge base against a v31
+    /// node: the download moves the temp copy to v31, the merge reads the base
     /// (a delete on the peer side propagates), and the IAM rows of both sides
     /// survive. The leftover job row of the copy reaches nothing.
     #[tokio::test]
-    async fn a_v29_bucket_copy_and_base_merge_into_a_v30_node() {
+    async fn a_v29_bucket_copy_and_base_merge_into_a_v31_node() {
         let (_fake, sync, dir, _) = node_and_bucket_copy(crate::config_db::SCHEMA_VERSION).await;
         let key = "k".repeat(40);
         let db_path = dir.path().join("deltaglider_config.db");
@@ -3449,7 +3464,7 @@ mod tests {
             .unwrap()
             .expect("a v29 copy is merged, not refused");
         let keys = crate::config_db::ConfigDbKeys::primary_only(&key);
-        assert_eq!(peer_schema_version(&dl.temp_path, &keys).unwrap(), Some(30));
+        assert_eq!(peer_schema_version(&dl.temp_path, &keys).unwrap(), Some(31));
         let report = db
             .merge_iam_from(&dl.temp_path, Some(&sync_base_path(&db_path)), &key, 0)
             .unwrap();
@@ -3464,8 +3479,8 @@ mod tests {
         assert_eq!(names, ["local", "peer"]);
         assert_eq!(
             peer_schema_version(&sync_base_path(&db_path), &keys).unwrap(),
-            Some(30),
-            "reading the base moved it to v30"
+            Some(31),
+            "reading the base moved it to v31"
         );
         assert!(!sync.needs_upload.load(Ordering::SeqCst));
     }

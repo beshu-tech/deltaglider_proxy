@@ -853,21 +853,17 @@ impl ConfigDb {
         ))
     }
 
-    /// Set group memberships for a user, replacing all existing memberships.
-    /// Used by the OAuth callback to reconcile groups after mapping evaluation.
-    pub(super) fn set_user_group_memberships(
+    /// Add the groups of a sign-in as `sign-in` memberships; a row that exists stays as it is.
+    pub(super) fn add_sign_in_memberships(
         &self,
         user_id: i64,
         group_ids: &[i64],
     ) -> Result<(), ConfigDbError> {
         let tx = self.savepoint()?;
-        tx.execute(
-            "DELETE FROM group_members WHERE user_id = ?1",
-            params![user_id],
-        )?;
         for &gid in group_ids {
             tx.execute(
-                "INSERT OR IGNORE INTO group_members (group_id, user_id) VALUES (?1, ?2)",
+                "INSERT OR IGNORE INTO group_members (group_id, user_id, origin) \
+                 VALUES (?1, ?2, 'sign-in')",
                 params![gid, user_id],
             )?;
         }
@@ -1587,46 +1583,41 @@ mod tests {
         assert_eq!(user.auth_source, "local");
     }
 
+    /// A sign-in adds its groups and keeps every row that exists, with its origin.
     #[test]
-    fn test_set_group_memberships_empty_clears_all() {
+    fn sign_in_memberships_only_add_and_keep_admin_rows() {
         let db = ConfigDb::in_memory("test-pass").unwrap();
-        let user = db.create_user("u", "AK1", "SK1", true, &[]).unwrap();
-        let g1 = db.create_group("g1", "", &[]).unwrap();
-        let g2 = db.create_group("g2", "", &[]).unwrap();
-
-        db.set_user_group_memberships(user.id, &[g1.id, g2.id])
-            .unwrap();
-        assert_eq!(db.get_user_group_ids(user.id).unwrap().len(), 2);
-
-        // Set to empty
-        db.set_user_group_memberships(user.id, &[]).unwrap();
-        assert!(db.get_user_group_ids(user.id).unwrap().is_empty());
-    }
-
-    #[test]
-    fn test_set_user_group_memberships() {
-        let db = ConfigDb::in_memory("test-pass").unwrap();
-
         let user = db
             .create_user("carol", "AKCAROL1", "secret", true, &[])
             .unwrap();
         let g1 = db.create_group("group-a", "", &[]).unwrap();
         let g2 = db.create_group("group-b", "", &[]).unwrap();
-        let g3 = db.create_group("group-c", "", &[]).unwrap();
-
-        // Set initial memberships
-        db.set_user_group_memberships(user.id, &[g1.id, g2.id])
+        db.add_user_to_group(g1.id, user.id).unwrap();
+        db.add_sign_in_memberships(user.id, &[g1.id, g2.id])
             .unwrap();
-        let ids = db.get_user_group_ids(user.id).unwrap();
-        assert_eq!(ids.len(), 2);
-
-        // Replace with different set
-        db.set_user_group_memberships(user.id, &[g2.id, g3.id])
+        db.add_sign_in_memberships(user.id, &[]).unwrap();
+        let origins: Vec<(i64, String)> = db
+            .conn
+            .prepare("SELECT group_id, origin FROM group_members ORDER BY group_id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(
+            origins,
+            vec![(g1.id, "admin".into()), (g2.id, "sign-in".into())]
+        );
+        // An admin add takes over a sign-in row.
+        db.add_user_to_group(g2.id, user.id).unwrap();
+        let n: i64 = db
+            .conn
+            .query_row(
+                "SELECT count(*) FROM group_members WHERE origin = 'admin'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
-        let ids = db.get_user_group_ids(user.id).unwrap();
-        assert_eq!(ids.len(), 2);
-        assert!(ids.contains(&g2.id));
-        assert!(ids.contains(&g3.id));
-        assert!(!ids.contains(&g1.id));
+        assert_eq!(n, 2);
     }
 }

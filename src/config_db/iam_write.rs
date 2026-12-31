@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! THE choke point of IAM writes. Every mutator of the users, groups,
-//! memberships and mapping rules is a method of [`IamTx`], and only
+//! memberships, mapping rules and kept-aside rows is a method of [`IamTx`], and only
 //! [`ConfigDb::iam_write`] makes one. For an admin-session write it judges
 //! the rows the write leaves, inside the savepoint, with the same rule as
 //! the admin gate: the session's next request must still be an admin's.
@@ -115,9 +115,11 @@ iam_mutators! {
     fn create_external_user(&self, name: &str, access_key_id: &str, secret_access_key: &str) -> Result<IamUser, ConfigDbError>;
     #[allow(clippy::too_many_arguments)]
     fn provision_external_user(&self, name: &str, access_key_id: &str, secret_access_key: &str, provider_id: i64, external_sub: &str, email: Option<&str>, display_name: Option<&str>, raw_claims: Option<&serde_json::Value>, email_verified: bool) -> Result<(IamUser, ExternalIdentity), ConfigDbError>;
-    fn set_user_group_memberships(&self, user_id: i64, group_ids: &[i64]) -> Result<(), ConfigDbError>;
+    fn add_sign_in_memberships(&self, user_id: i64, group_ids: &[i64]) -> Result<(), ConfigDbError>;
     fn apply_iam_reconcile(&self, diff: &IamDiff, current: &CurrentIam) -> Result<ReconcileStats, ConfigDbError>;
     fn restore_iam(&self, backup: &IamBackup, mode: IamRestoreMode, bootstrap: Option<&BootstrapPair<'_>>, keep_credential: Option<super::restore::KeepCredential<'_>>) -> Result<ImportResult, ConfigDbError>;
+    fn restore_held_row(&self, key: &str) -> Result<Option<String>, ConfigDbError>;
+    fn discard_held_row(&self, key: &str) -> Result<Option<String>, ConfigDbError>;
 }
 
 /// A group that [`IamTx::create_group`] inserted: only this module makes one,
@@ -424,7 +426,7 @@ mod tests {
                 "memberships set to a Deny group",
                 |tx, me| {
                     let (g, _) = tx.create_group("deny", "", &[perm("Deny", &["*"], None)])?;
-                    tx.set_user_group_memberships(me.id, &[g.id])
+                    tx.add_sign_in_memberships(me.id, &[g.id])
                 },
                 true,
             ),
@@ -513,7 +515,7 @@ mod tests {
             .unwrap()
             .0;
         db.test_iam()
-            .set_user_group_memberships(me.id, &[g.id])
+            .add_sign_in_memberships(me.id, &[g.id])
             .unwrap();
         let actor = WriteActor::Session(SessionActor::for_tests(
             AuthMethod::External {
@@ -522,10 +524,12 @@ mod tests {
             },
             None,
         ));
-        let r = db.iam_write(&actor, |tx| tx.set_user_group_memberships(me.id, &[]));
+        let r = db.iam_write(&actor, |tx| {
+            tx.remove_user_from_group(&CheckedRow::for_tests(g.id), me.id)
+        });
         assert_eq!(refused_name(r).as_deref(), Some("ext"));
         assert!(db
-            .iam_write(&actor, |tx| tx.set_user_group_memberships(me.id, &[g.id]))
+            .iam_write(&actor, |tx| tx.add_sign_in_memberships(me.id, &[g.id]))
             .is_ok());
     }
 

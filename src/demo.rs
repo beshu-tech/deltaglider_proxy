@@ -120,6 +120,10 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
             "/_/api/admin/ext-auth/sync-memberships",
             post(admin::external_auth::sync_memberships),
         )
+        .route(
+            "/_/api/admin/iam/held/{key}/restore",
+            post(admin::restore_held_row),
+        )
         .layer(middleware::from_fn_with_state(
             admin_state.clone(),
             admin::require_not_declarative,
@@ -251,6 +255,11 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
         )
         // This instance's config-sync state (last pull/push, errors, park).
         .route("/_/api/admin/config/sync", get(admin::sync_status))
+        .route("/_/api/admin/iam/held", get(admin::list_held_rows))
+        .route(
+            "/_/api/admin/iam/held/{key}",
+            delete(admin::discard_held_row),
+        )
         .route(
             "/_/api/admin/config/bootstrap-credentials",
             axum::routing::delete(admin::remove_bootstrap_credentials),

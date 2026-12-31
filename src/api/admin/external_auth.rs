@@ -591,9 +591,7 @@ pub async fn oauth_callback(
     if merged != existing_groups {
         synced_change = true;
         let sign_in = WriteActor::unattended(Unattended::SignIn);
-        match db.iam_write(&sign_in, |tx| {
-            tx.set_user_group_memberships(user.id, &merged)
-        }) {
+        match db.iam_write(&sign_in, |tx| tx.add_sign_in_memberships(user.id, &merged)) {
             Ok(()) => {
                 let gained = vec![(user.id, added_groups(&existing_groups, &merged))];
                 for (action, target) in mapped_member_lines(&db, &gained) {
@@ -1335,7 +1333,7 @@ pub async fn sync_memberships(
             let merged = merge_group_memberships(current_groups.clone(), &rule_groups);
 
             if merged != current_groups {
-                if let Err(e) = tx.set_user_group_memberships(ext_id.user_id, &merged) {
+                if let Err(e) = tx.add_sign_in_memberships(ext_id.user_id, &merged) {
                     tracing::warn!(
                         "Failed to sync memberships for user {}: {}",
                         ext_id.user_id,
@@ -2268,7 +2266,7 @@ mod tests {
         let merged =
             super::merge_group_memberships(db.get_user_group_ids(user.id).unwrap(), &groups);
         db.test_iam()
-            .set_user_group_memberships(user.id, &merged)
+            .add_sign_in_memberships(user.id, &merged)
             .unwrap();
 
         // The rule goes away: no membership and no identity changes.

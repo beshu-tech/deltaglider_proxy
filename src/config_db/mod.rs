@@ -64,10 +64,10 @@ pub(crate) struct ChangeToken {
 }
 
 /// Schema version — bump when adding migrations.
-pub(crate) const SCHEMA_VERSION: i32 = 30;
+pub(crate) const SCHEMA_VERSION: i32 = 31;
 
 /// The oldest schema that opens: v29 (every 2.2.x and 2.3.x release) moves
-/// to v30 in [`step_v29_to_v30`]; an older one is `SchemaTooOld`.
+/// to v30 in [`step_v29_to_v30`], then to v31; an older one is `SchemaTooOld`.
 pub(crate) const OLDEST_SCHEMA_VERSION: i32 = 29;
 
 /// The node-local job tables that schema v29 kept empty for 2.2.x peers.
@@ -89,9 +89,9 @@ pub(crate) const V29_JOB_TABLES: &[&str] = &[
     "replication_state",
 ];
 
-/// The whole v30 schema. `tests/fixtures/config_db_schema_v30.sql` is its
+/// The whole v31 schema. `tests/fixtures/config_db_schema_v31.sql` is its
 /// golden dump: a fresh DB must equal it (whitespace aside).
-const SCHEMA_V30: &str = r#"
+const SCHEMA_V31: &str = r#"
 CREATE TABLE auth_providers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE,
@@ -137,6 +137,7 @@ CREATE TABLE group_mapping_rules (
 CREATE TABLE group_members (
     group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    origin TEXT NOT NULL DEFAULT 'admin' CHECK (origin IN ('admin','sign-in')),
     PRIMARY KEY (group_id,user_id)
 );
 CREATE TABLE group_permissions (
@@ -153,6 +154,12 @@ CREATE TABLE groups (
     description TEXT DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     sync_mtime INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE iam_held_rows (
+    hold_key TEXT PRIMARY KEY,
+    source_table TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    held_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE permissions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -210,6 +217,7 @@ INSERT INTO sync_state (id, sync_generation) VALUES (1, 0);
 pub(crate) mod auth_providers;
 mod declarative;
 mod groups;
+pub mod held;
 pub(crate) mod iam_merge;
 mod iam_write;
 pub mod job_store;
@@ -523,7 +531,7 @@ impl ConfigDb {
         })
     }
 
-    /// Create the schema of an empty DB, or move a v29 DB to v30, in ONE
+    /// Create the schema of an empty DB, or move a v29 or v30 DB to v31, in ONE
     /// transaction (a crash leaves the file as it was). A DB below v29 is
     /// refused: open it with 2.2.3 first. A DB from a newer binary is
     /// refused, never stamped down.
@@ -540,12 +548,18 @@ impl ConfigDb {
             }
             MigrationPlan::Create => {
                 let tx = conn.unchecked_transaction()?;
-                tx.execute_batch(SCHEMA_V30)?;
+                tx.execute_batch(SCHEMA_V31)?;
                 tx
             }
             MigrationPlan::FromV29 => {
                 let tx = conn.unchecked_transaction()?;
                 step_v29_to_v30(&tx)?;
+                step_v30_to_v31(&tx)?;
+                tx
+            }
+            MigrationPlan::FromV30 => {
+                let tx = conn.unchecked_transaction()?;
+                step_v30_to_v31(&tx)?;
                 tx
             }
         };
@@ -1024,8 +1038,10 @@ enum MigrationPlan {
     UpToDate,
     /// An empty DB (`user_version` 0).
     Create,
-    /// A v29 DB: drop its job tables ([`step_v29_to_v30`]).
+    /// A v29 DB: drop its job tables ([`step_v29_to_v30`]), then [`step_v30_to_v31`].
     FromV29,
+    /// A v30 DB: [`step_v30_to_v31`].
+    FromV30,
     TooOld,
     TooNew,
 }
@@ -1036,7 +1052,7 @@ enum MigrationPlan {
 pub fn schema_is_openable(version: i32) -> bool {
     matches!(
         migration_plan(version),
-        MigrationPlan::UpToDate | MigrationPlan::FromV29
+        MigrationPlan::UpToDate | MigrationPlan::FromV29 | MigrationPlan::FromV30
     )
 }
 
@@ -1045,6 +1061,7 @@ fn migration_plan(version: i32) -> MigrationPlan {
         0 => MigrationPlan::Create,
         SCHEMA_VERSION => MigrationPlan::UpToDate,
         OLDEST_SCHEMA_VERSION => MigrationPlan::FromV29,
+        30 => MigrationPlan::FromV30,
         v if v > SCHEMA_VERSION => MigrationPlan::TooNew,
         _ => MigrationPlan::TooOld,
     }
@@ -1068,6 +1085,30 @@ fn step_v29_to_v30(tx: &Connection) -> Result<(), ConfigDbError> {
              (job state lives in the jobs DB)"
         );
     }
+    Ok(())
+}
+
+/// v30 -> v31: memberships record who made them (`origin`, the rows so far are
+/// `admin`), and the merge keeps rows aside in `iam_held_rows`.
+fn step_v30_to_v31(tx: &Connection) -> Result<(), ConfigDbError> {
+    tx.execute_batch(
+        "ALTER TABLE main.group_members RENAME TO group_members_v30;
+         CREATE TABLE group_members (
+             group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+             user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+             origin TEXT NOT NULL DEFAULT 'admin' CHECK (origin IN ('admin','sign-in')),
+             PRIMARY KEY (group_id,user_id)
+         );
+         INSERT INTO main.group_members (group_id, user_id)
+             SELECT group_id, user_id FROM main.group_members_v30;
+         DROP TABLE main.group_members_v30;
+         CREATE TABLE iam_held_rows (
+             hold_key TEXT PRIMARY KEY,
+             source_table TEXT NOT NULL,
+             payload TEXT NOT NULL,
+             held_at TEXT NOT NULL DEFAULT (datetime('now'))
+         );",
+    )?;
     Ok(())
 }
 
@@ -1127,6 +1168,10 @@ pub enum ConfigDbError {
     OwnAdminRight(String),
     /// A write to the read-only placeholder of a locked boot (HTTP 503).
     Locked,
+    /// A merge result names a parent row that it does not hold: nothing was merged.
+    MergeRefused {
+        row: String,
+    },
 }
 
 /// THE text of the [`ConfigDbError::OwnAdminRight`] refusal.
@@ -1163,6 +1208,10 @@ impl std::fmt::Display for ConfigDbError {
             Self::RollbackRefused { detail } => {
                 write!(f, "{detail}: refusing it as a rollback")
             }
+            Self::MergeRefused { row } => write!(
+                f,
+                "the merged IAM names a row it does not hold ({row}); the copy is not merged"
+            ),
         }
     }
 }
@@ -1624,11 +1673,11 @@ mod tests {
         s
     }
 
-    /// A fresh DB has exactly the schema of the golden v30 dump.
+    /// A fresh DB has exactly the schema of the golden v31 dump.
     #[test]
-    fn fresh_db_equals_the_golden_v30_schema() {
+    fn fresh_db_equals_the_golden_v31_schema() {
         let db = ConfigDb::in_memory("pw").unwrap();
-        let golden = include_str!("../../tests/fixtures/config_db_schema_v30.sql");
+        let golden = include_str!("../../tests/fixtures/config_db_schema_v31.sql");
         assert_eq!(schema_dump(&db.conn), golden);
     }
 
@@ -1687,15 +1736,16 @@ mod tests {
         assert_eq!(migration_plan(1), MigrationPlan::TooOld);
         assert_eq!(migration_plan(28), MigrationPlan::TooOld);
         assert_eq!(migration_plan(29), MigrationPlan::FromV29);
+        assert_eq!(migration_plan(30), MigrationPlan::FromV30);
         assert_eq!(migration_plan(SCHEMA_VERSION), MigrationPlan::UpToDate);
         assert_eq!(migration_plan(SCHEMA_VERSION + 1), MigrationPlan::TooNew);
-        assert_eq!(SCHEMA_VERSION, 30);
+        assert_eq!(SCHEMA_VERSION, 31);
     }
 
-    /// The v29 fixture is the schema that 2.2.x and 2.3.x create; v30 lacks
-    /// exactly its job tables.
+    /// The v29 fixture is the schema that 2.2.x and 2.3.x create; v31 lacks
+    /// exactly its job tables and adds `iam_held_rows`.
     #[test]
-    fn v30_is_v29_without_the_job_tables() {
+    fn v31_is_v29_without_the_job_tables_plus_the_held_rows() {
         let dir = tempfile::tempdir().unwrap();
         let old = ConfigDb::create_v29_for_test(&dir.path().join("c.db"), "pw");
         let new = ConfigDb::in_memory("pw").unwrap();
@@ -1710,19 +1760,20 @@ mod tests {
             .into_iter()
             .filter(|t| !V29_JOB_TABLES.contains(&t.as_str()))
             .collect();
+        expected.push("iam_held_rows".into());
         expected.sort();
         assert_eq!(tables(&new.conn), expected);
         assert_eq!(
-            tables(&old.conn).len(),
+            tables(&old.conn).len() + 1,
             expected.len() + V29_JOB_TABLES.len()
         );
     }
 
     /// A real v29 file (IAM rows written by the write path, a leftover job
-    /// row) opens at v30: the IAM rows stay, the job tables are gone, and the
-    /// schema equals a fresh v30 DB.
+    /// row) opens at v31: the IAM rows stay, the job tables are gone, and the
+    /// schema equals a fresh v31 DB.
     #[test]
-    fn a_v29_file_upgrades_to_v30() {
+    fn a_v29_file_upgrades_to_v31() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("deltaglider_config.db");
         {
@@ -1731,7 +1782,12 @@ mod tests {
             let u = old
                 .create_user("dana", "AKDANA000001", "secret-dana", true, &[])
                 .unwrap();
-            old.add_user_to_group(g.id, u.id).unwrap();
+            old.conn
+                .execute(
+                    "INSERT INTO group_members (group_id, user_id) VALUES (?1, ?2)",
+                    [g.id, u.id],
+                )
+                .unwrap();
             old.revoke_identity_sessions("AKDANA000001", 7).unwrap();
             old.conn
                 .execute(
@@ -1746,7 +1802,7 @@ mod tests {
             .conn
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 30);
+        assert_eq!(v, 31);
         let fresh = ConfigDb::in_memory("pw").unwrap();
         assert_eq!(schema_dump(&db.conn), schema_dump(&fresh.conn));
         let users = db.load_users().unwrap();
@@ -1757,6 +1813,40 @@ mod tests {
         drop(db);
         // A second open is a no-op.
         drop(ConfigDb::open_or_create(&path, "pw").unwrap());
+    }
+
+    /// A v30 file opens at v31: its memberships keep their rows as `admin`.
+    #[test]
+    fn a_v30_file_upgrades_to_v31_with_admin_memberships() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("deltaglider_config.db");
+        {
+            let old = ConfigDb::create_v29_for_test(&path, "pw");
+            let g = old.create_group("Engineering", "", &[]).unwrap();
+            let u = old
+                .create_user("dana", "AKDANA000001", "secret-dana", true, &[])
+                .unwrap();
+            old.conn
+                .execute(
+                    "INSERT INTO group_members (group_id, user_id) VALUES (?1, ?2)",
+                    [g.id, u.id],
+                )
+                .unwrap();
+            step_v29_to_v30(&old.conn).unwrap();
+            old.conn.pragma_update(None, "user_version", 30).unwrap();
+        }
+        let db = ConfigDb::open_or_create(&path, "pw").unwrap();
+        let fresh = ConfigDb::in_memory("pw").unwrap();
+        assert_eq!(schema_dump(&db.conn), schema_dump(&fresh.conn));
+        let origins: Vec<String> = db
+            .conn
+            .prepare("SELECT origin FROM group_members")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(origins, vec!["admin".to_string()]);
     }
 
     /// D14: a DB written by a NEWER binary must not open (and must not be

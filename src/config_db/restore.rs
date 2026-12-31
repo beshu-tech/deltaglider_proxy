@@ -470,10 +470,7 @@ fn restore_on(
         for old_gid in &bu.group_ids {
             match group_id_map.get(old_gid) {
                 Some(&gid) => {
-                    conn.execute(
-                        "INSERT OR IGNORE INTO group_members (group_id, user_id) VALUES (?1, ?2)",
-                        params![gid, uid],
-                    )?;
+                    ConfigDb::insert_admin_membership(conn, gid, uid)?;
                     result.memberships_created += 1;
                 }
                 None => tracing::warn!(

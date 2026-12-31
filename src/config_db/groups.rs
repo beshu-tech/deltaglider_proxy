@@ -30,6 +30,20 @@ impl ConfigDb {
         Self::insert_permission_rows(conn, "group_permissions", "group_id", group_id, permissions)
     }
 
+    /// THE insert of an admin-made membership: a new row, or a sign-in row it takes over.
+    pub(super) fn insert_admin_membership(
+        conn: &Connection,
+        group_id: i64,
+        user_id: i64,
+    ) -> rusqlite::Result<()> {
+        conn.execute(
+            "INSERT INTO group_members (group_id, user_id, origin) VALUES (?1, ?2, 'admin') \
+             ON CONFLICT(group_id, user_id) DO UPDATE SET origin = 'admin'",
+            params![group_id, user_id],
+        )?;
+        Ok(())
+    }
+
     /// Get member user IDs for a group.
     pub fn get_group_members(&self, group_id: i64) -> Result<Vec<i64>, ConfigDbError> {
         let mut stmt = self
@@ -162,10 +176,7 @@ impl ConfigDb {
         Self::insert_group_permissions(&tx, group_id, &source.permissions)?;
 
         for user_id in member_ids {
-            tx.execute(
-                "INSERT OR IGNORE INTO group_members (group_id, user_id) VALUES (?1, ?2)",
-                params![group_id, user_id],
-            )?;
+            ConfigDb::insert_admin_membership(&tx, group_id, *user_id)?;
         }
 
         tx.commit()?;
@@ -205,19 +216,16 @@ impl ConfigDb {
                 )?;
             }
             for user_id in add {
-                tx.execute(
-                    "INSERT OR IGNORE INTO group_members (group_id, user_id) VALUES (?1, ?2)",
-                    params![group_id, user_id],
-                )
-                // The group row was checked, so a failed key names a deleted user.
-                .map_err(|e| match e {
-                    rusqlite::Error::SqliteFailure(f, _)
-                        if f.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY =>
-                    {
-                        ConfigDbError::NotFound(AdminEntity::User)
-                    }
-                    other => other.into(),
-                })?;
+                ConfigDb::insert_admin_membership(&tx, group_id, *user_id)
+                    // The group row was checked, so a failed key names a deleted user.
+                    .map_err(|e| match e {
+                        rusqlite::Error::SqliteFailure(f, _)
+                            if f.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY =>
+                        {
+                            ConfigDbError::NotFound(AdminEntity::User)
+                        }
+                        other => other.into(),
+                    })?;
             }
         }
         if let Some(n) = name {
@@ -261,10 +269,7 @@ impl ConfigDb {
         group_id: i64,
         user_id: i64,
     ) -> Result<(), ConfigDbError> {
-        self.conn.execute(
-            "INSERT OR IGNORE INTO group_members (group_id, user_id) VALUES (?1, ?2)",
-            params![group_id, user_id],
-        )?;
+        Self::insert_admin_membership(&self.conn, group_id, user_id)?;
         Ok(())
     }
 

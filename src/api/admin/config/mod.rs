@@ -1074,6 +1074,8 @@ pub struct SyncStatusResponse {
     status: crate::config_db_sync::SyncStatus,
     /// The local DB's `sync_generation` (the last copy merged or uploaded).
     sync_generation: Option<i64>,
+    /// How many rows a merge kept aside for an admin (`GET /iam/held`).
+    held_rows: Option<i64>,
 }
 
 /// GET /api/admin/config/sync — the config-sync state of THIS instance:
@@ -1083,13 +1085,17 @@ pub async fn sync_status(
     State(state): State<Arc<AdminState>>,
 ) -> Result<Json<SyncStatusResponse>, AdminError> {
     let sync = state.config_sync.as_ref().ok_or_else(no_sync_bucket)?;
-    let sync_generation = match &state.config_db {
-        Some(db) => db.lock().await.sync_generation().ok(),
-        None => None,
+    let (sync_generation, held_rows) = match &state.config_db {
+        Some(db) => {
+            let db = db.lock().await;
+            (db.sync_generation().ok(), db.held_row_count().ok())
+        }
+        None => (None, None),
     };
     Ok(Json(SyncStatusResponse {
         status: sync.status(),
         sync_generation,
+        held_rows,
     }))
 }
 

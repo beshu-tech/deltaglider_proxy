@@ -153,10 +153,7 @@ impl ConfigDb {
         Self::insert_permissions(&tx, user_id, &source.permissions)?;
 
         for group_id in group_ids {
-            tx.execute(
-                "INSERT OR IGNORE INTO group_members (group_id, user_id) VALUES (?1, ?2)",
-                params![group_id, user_id],
-            )?;
+            ConfigDb::insert_admin_membership(&tx, *group_id, user_id)?;
         }
 
         tx.commit()?;

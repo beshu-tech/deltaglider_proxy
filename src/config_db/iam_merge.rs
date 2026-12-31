@@ -15,9 +15,14 @@
 //!   changed on both sides is a CONFLICT: the newer `sync_mtime` wins (a tie,
 //!   or an unknown `sync_mtime = 0`, goes to the
 //!   remote);
-//! - a delete beats a concurrent edit, because bringing back a deleted
-//!   identity is the unsafe outcome. Every conflict is reported so the caller
-//!   can audit it.
+//! - a delete beats a concurrent edit in the live tables: a deleted row
+//!   never comes back. Every conflict is reported so the caller can audit it.
+//!
+//! A merge removes a row version only when the BASE holds that same version
+//! (the deleting node saw it). Any other version that LOCAL or REMOTE holds and
+//! the result does not is HELD: kept as a canonical payload in
+//! `iam_held_rows` until an admin restores or discards it ([`hold_unseen`]).
+//! Sign-in links and `sign-in` memberships are not held: a sign-in makes them again.
 //!
 //! Without a usable base (first sync, unreadable base file, a base or copy with sync generation 0) nothing can be
 //! told apart from "deleted", so the merge is a UNION: every row of either
@@ -31,8 +36,7 @@
 //! identity or membership that names it is not lost. Two users that both
 //! sides created with one name and different access keys are two users: the
 //! one whose key sorts later gets `<name>-<first 8 hex of sha256(key)>`. A child row
-//! that loses its parent is dropped, and reported unless it is unchanged
-//! from the base (the cascade of a deliberate delete).
+//! that loses its parent leaves the live tables (held unless the base holds it).
 //!
 //! Ids: a row takes the remote id when the remote has the row, else its local
 //! id when that id is still free, else a fresh one. Foreign keys are resolved
@@ -61,7 +65,14 @@ const NOT_COMPARED: &[&str] = &[
     "updated_at",
     "last_login",
     "raw_claims",
+    "held_at",
 ];
+
+/// Columns that a held payload leaves out: a restore never brings back a secret.
+const NOT_HELD: &[&str] = &["secret_access_key", "client_secret"];
+
+/// The table of the rows a merge keeps aside.
+pub(crate) const HELD_TABLE: &str = "iam_held_rows";
 
 /// Per table: the login-time column, and the columns that the newer login
 /// carries along with it.
@@ -327,6 +338,14 @@ const SPECS: &[Spec] = &[
         children: None,
         parent: None,
     },
+    Spec {
+        table: HELD_TABLE,
+        key: Key::Columns(&["hold_key"]),
+        has_id: false,
+        fks: &[],
+        children: None,
+        parent: None,
+    },
 ];
 
 /// The child rows that the merge drops with a parent: (table, column, parent table).
@@ -537,6 +556,16 @@ fn merge_table(
             r.map(|e| (e, Side::Remote))
         } else if same(r, b) {
             l.map(|e| (e, Side::Local))
+        } else if let (true, Some(l), Some(r)) = (spec.table == "group_members", l, r) {
+            // One membership on both sides with two origins: `admin` wins.
+            let e = if origin_is_admin(l) { l } else { r };
+            let side = if origin_is_admin(l) {
+                Side::Local
+            } else {
+                Side::Remote
+            };
+            out.insert(key.clone(), (e.clone(), side));
+            continue;
         } else {
             // Changed on both sides.
             let side = |l: &Entity, r: &Entity| {
@@ -590,6 +619,94 @@ fn merge_table(
         }
     }
     out
+}
+
+/// A membership an admin made (`origin = 'admin'`); a row without the column counts as one.
+fn origin_is_admin(e: &Entity) -> bool {
+    !matches!(e.row.get("origin"), Some(Value::Text(o)) if o == "sign-in")
+}
+
+fn json_value(v: &Value) -> serde_json::Value {
+    match v {
+        Value::Null => serde_json::Value::Null,
+        Value::Integer(i) => (*i).into(),
+        Value::Real(f) => (*f).into(),
+        Value::Text(t) => t.clone().into(),
+        Value::Blob(b) => serde_json::json!({ "blob": hex::encode(b) }),
+    }
+}
+
+fn json_row(row: &Row, keep: impl Fn(&str) -> bool) -> BTreeMap<&str, serde_json::Value> {
+    row.iter()
+        .filter(|(k, _)| keep(k))
+        .map(|(k, v)| (k.as_str(), json_value(v)))
+        .collect()
+}
+
+/// Pure: the canonical held form of an entity: compared columns (FKs as
+/// names) and owned permission rows, never a secret.
+pub(crate) fn held_payload(table: &str, e: &Entity) -> String {
+    let row = json_row(&e.row, |k| {
+        !NOT_COMPARED.contains(&k) && !NOT_HELD.contains(&k)
+    });
+    let children: Vec<_> = e.children.iter().map(|c| json_row(c, |_| true)).collect();
+    serde_json::json!({ "table": table, "row": row, "children": children }).to_string()
+}
+
+/// Pure: the content address of a held payload.
+pub(crate) fn hold_key(table: &str, payload: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let h = Sha256::digest(format!("{table}\n{payload}").as_bytes());
+    format!("{table}:{}", &hex::encode(h)[..32])
+}
+
+/// One row version the merge keeps aside.
+#[derive(Clone, Debug, PartialEq)]
+struct Held {
+    key: String,
+    table: &'static str,
+    payload: String,
+    target: String,
+}
+
+/// Pure: THE rule of what a merge may remove. Every version on LOCAL or
+/// REMOTE that `merged` lacks is held, unless the ORIGINAL base (before any
+/// rename) holds the same payload. Sign-in links, `sign-in` memberships and
+/// held rows themselves are never held.
+fn hold_unseen(base: &Snapshot, local: &Snapshot, remote: &Snapshot, merged: &Merged) -> Vec<Held> {
+    let mut out: BTreeMap<String, Held> = BTreeMap::new();
+    for spec in SPECS
+        .iter()
+        .filter(|s| s.table != HELD_TABLE && s.table != "external_identities")
+    {
+        let kept = merged.get(spec.table);
+        let base_t = base.get(spec.table);
+        for side in [local, remote] {
+            for (k, e) in side.get(spec.table).into_iter().flatten() {
+                if kept.is_some_and(|t| t.contains_key(k)) {
+                    continue;
+                }
+                if spec.table == "group_members" && !origin_is_admin(e) {
+                    continue;
+                }
+                let payload = held_payload(spec.table, e);
+                let seen = base_t
+                    .and_then(|t| t.get(k))
+                    .is_some_and(|b| held_payload(spec.table, b) == payload);
+                if seen {
+                    continue;
+                }
+                let key = hold_key(spec.table, &payload);
+                out.entry(key.clone()).or_insert_with(|| Held {
+                    key,
+                    table: spec.table,
+                    payload,
+                    target: conflict_target(spec, e),
+                });
+            }
+        }
+    }
+    out.into_values().collect()
 }
 
 /// Pure: the destination rule (`auth_providers::Destination`) for a merged provider
@@ -694,14 +811,64 @@ fn merge_columns(b: &Entity, l: &Entity, r: &Entity, winner: Side) -> (Entity, b
 
 type Merged = BTreeMap<&'static str, BTreeMap<String, (Entity, Side)>>;
 
-/// The result of [`merge_snapshots`].
+/// The result of [`merge_snapshots`]; only [`MergeOutcome::settle`] makes one.
 pub(crate) struct MergeOutcome {
-    pub(crate) merged: Merged,
-    pub(crate) conflicts: Vec<MergeConflict>,
+    merged: Merged,
+    conflicts: Vec<MergeConflict>,
     /// Local and remote after the renames the merge applied to them: their
     /// keys match `merged`, so ids are planned from these.
-    pub(crate) local: Snapshot,
-    pub(crate) remote: Snapshot,
+    local: Snapshot,
+    remote: Snapshot,
+}
+
+impl MergeOutcome {
+    /// THE end of a merge: every unseen version that `merged` lacks joins the
+    /// held table of `merged` (a set union by content address), so the write
+    /// that follows stores it.
+    fn settle(
+        original_base: &Snapshot,
+        mut merged: Merged,
+        mut conflicts: Vec<MergeConflict>,
+        local: Snapshot,
+        remote: Snapshot,
+    ) -> Self {
+        let held = hold_unseen(original_base, &local, &remote, &merged);
+        let held_targets: HashSet<(&str, &str)> =
+            held.iter().map(|h| (h.table, h.target.as_str())).collect();
+        conflicts.retain(|c| {
+            c.resolution != "deleted" || !held_targets.contains(&(c.table, c.target.as_str()))
+        });
+        let table = merged.entry(HELD_TABLE).or_default();
+        for h in &held {
+            conflicts.push(MergeConflict {
+                table: h.table,
+                target: h.target.clone(),
+                resolution: "held",
+            });
+            let row: Row = [
+                ("hold_key".to_string(), Value::Text(h.key.clone())),
+                ("source_table".to_string(), Value::Text(h.table.into())),
+                ("payload".to_string(), Value::Text(h.payload.clone())),
+            ]
+            .into_iter()
+            .collect();
+            table.entry(h.key.clone()).or_insert((
+                Entity {
+                    id: None,
+                    mtime: 0,
+                    row,
+                    children: Vec::new(),
+                },
+                Side::Local,
+            ));
+        }
+        Self {
+            merged,
+            conflicts,
+            local,
+            remote,
+        }
+    }
 }
 
 /// Rename the parent row `old` to `new` inside ONE snapshot, together with
@@ -911,6 +1078,7 @@ pub(crate) fn merge_snapshots(
     let empty = BTreeMap::new();
     let has_base = base.is_some();
     let mut base = base.cloned().unwrap_or_default();
+    let original_base = base.clone();
     let (mut local, mut remote) = (local.clone(), remote.clone());
     let mut conflicts = Vec::new();
     propagate_renames(&mut base, &mut local, &mut remote, &mut conflicts);
@@ -983,10 +1151,7 @@ pub(crate) fn merge_snapshots(
                 (p, names)
             })
             .collect();
-    // Not `CheckedDelete`: the merge drops orphans of a peer's delete and audits each changed one.
-    // A dropped row that nobody changed follows a deliberate delete of its
-    // parent. A dropped row that one side created or changed is reported:
-    // the merge never loses a child row silently.
+    // Not `CheckedDelete`: rows whose parent is gone leave the live tables; `hold_unseen` keeps the unseen ones.
     for spec in SPECS.iter().filter(|s| !s.fks.is_empty()) {
         let Some(t) = merged.get_mut(spec.table) else {
             continue;
@@ -1008,12 +1173,7 @@ pub(crate) fn merge_snapshots(
             keep
         });
     }
-    MergeOutcome {
-        merged,
-        conflicts,
-        local,
-        remote,
-    }
+    MergeOutcome::settle(&original_base, merged, conflicts, local, remote)
 }
 
 /// Pure: the id each merged row gets. Remote id when the remote has the row;
@@ -1118,11 +1278,13 @@ fn write_merged(
             let mut row = e.row.clone();
             for (col, parent) in spec.fks {
                 let Some(v) = row.get_mut(*col) else { continue };
-                let id = match &*v {
-                    Value::Text(name) => ids.get(parent).and_then(|m| m.get(name)).copied(),
-                    _ => continue,
+                let Value::Text(name) = &*v else { continue };
+                let Some(id) = ids.get(parent).and_then(|m| m.get(name)).copied() else {
+                    return Err(ConfigDbError::MergeRefused {
+                        row: format!("{} {key} -> {} {name}", spec.table, parent.table()),
+                    });
                 };
-                *v = id.map(Value::Integer).unwrap_or(Value::Null);
+                *v = Value::Integer(id);
             }
             let mut extra: Vec<(&str, Value)> = Vec::new();
             if spec.has_id {
@@ -1639,32 +1801,6 @@ mod tests {
                 }]
             );
         }
-    }
-
-    #[test]
-    fn a_delete_beats_a_concurrent_edit() {
-        let t = trio(seed_three);
-        let local = open(&t.local);
-        local
-            .delete_user(&CheckedDelete::for_tests(user_id(&local, "u1")))
-            .unwrap();
-        {
-            let remote = open(&t.remote);
-            remote
-                .update_user(
-                    &CheckedRow::for_tests(user_id(&remote, "u1")),
-                    None,
-                    Some(false),
-                    None,
-                )
-                .unwrap();
-        }
-        let report = local
-            .merge_iam_from(&t.remote, Some(&t.base), PASS, 0)
-            .unwrap();
-        assert_eq!(names(&local), vec!["u2", "u3"]);
-        assert_eq!(report.conflicts.len(), 1);
-        assert_eq!(report.conflicts[0].resolution, "deleted");
     }
 
     #[test]
@@ -2754,3 +2890,7 @@ mod review3_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "iam_merge_held_tests.rs"]
+mod held_tests;

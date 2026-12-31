@@ -23,6 +23,7 @@ pub use job_runs::list_runs as jobs_run_list;
 #[cfg(test)]
 mod bodies_tests;
 mod groups;
+mod held;
 #[cfg(test)]
 mod iam_bodies_tests;
 pub(crate) mod jobs;
@@ -100,6 +101,7 @@ pub use groups::{
     add_group_member, clone_group, create_group, delete_group, list_groups, remove_group_member,
     update_group, AddGroupMemberRequest, CloneGroupRequest, CreateGroupRequest, UpdateGroupRequest,
 };
+pub use held::{discard_held_row, list_held_rows, restore_held_row};
 pub use job_start::{start_job as jobs_start, MAX_JOB_START_BODY_BYTES};
 pub use jobs::{
     get_job as jobs_get, job_action as jobs_action, job_failures as jobs_failures,
