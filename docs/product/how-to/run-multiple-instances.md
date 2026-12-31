@@ -88,7 +88,7 @@ curl -b cookies -X POST https://dgp-reader-1:9000/_/api/admin/config/sync-floor/
 curl -b cookies -X POST https://dgp-reader-1:9000/_/api/admin/config/sync-now
 ```
 
-The first request forgets the floor of the instance for its current sync target and deletes its merge base. It answers with the floor that it dropped, and the audit log has the entry `config_sync_floor_reset`. The instance never does this by itself. After the reset, the instance accepts any copy that the bucket holds, so run it only when you trust the content of the bucket.
+The first request forgets the floor of the instance for its current sync target and deletes its merge base. It answers with the floor that it dropped, and the audit log has the entry `config_sync_floor_reset`. The instance keeps the record that it synced with this target, so the reset never makes it create the synced copy when the copy is missing. The instance never does this by itself. After the reset, the instance accepts any copy that the bucket holds, so run it only when you trust the content of the bucket.
 
 The synced database holds IAM only. The job state of each instance (replication and lifecycle cursors, run history, failure rows, maintenance jobs, the parity cache and the event outbox) is in a separate file, `deltaglider_jobs.db`, which the sync never uploads. An IAM change therefore uploads a file of a few hundred kilobytes, not the job history of the instance. An instance of the next release merges a copy from release 2.2 or 2.3 (config DB schema v29), but an instance of release 2.2 or 2.3 refuses the schema v30 copy that the next release uploads. Upgrade every instance at the same time.
 

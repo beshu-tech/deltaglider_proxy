@@ -66,8 +66,30 @@ pub(crate) fn peer_schema_version(
 #[derive(Debug)]
 pub enum UploadError {
     Conflict,
+    /// This node synced before and knows no copy: it reads the bucket and never creates one.
+    NoCopyKnown,
     Other(String),
 }
+
+/// The precondition of the one upload PUT: a create needs a [`FirstCopy`].
+mod put_condition {
+    /// What the PUT replaces: the copy this node last read, or nothing (the first copy).
+    pub(super) enum PutCondition {
+        Replace(String),
+        Create(FirstCopy),
+    }
+
+    /// Proof that this node never synced with the target; only [`FirstCopy::of`] makes one.
+    pub(super) struct FirstCopy(());
+
+    impl FirstCopy {
+        /// Pure: a node with a merge base, or a record that it synced, never creates the copy.
+        pub(super) fn of(base_present: bool, synced_before: bool) -> Option<Self> {
+            (!base_present && !synced_before).then_some(FirstCopy(()))
+        }
+    }
+}
+use put_condition::{FirstCopy, PutCondition};
 
 impl std::fmt::Display for UploadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -78,6 +100,10 @@ impl std::fmt::Display for UploadError {
                     "upload conflict: remote config DB changed since last sync"
                 )
             }
+            UploadError::NoCopyKnown => write!(
+                f,
+                "this instance synced before and knows no synced copy: it writes no new copy"
+            ),
             UploadError::Other(e) => write!(f, "{e}"),
         }
     }
@@ -366,8 +392,9 @@ impl ConfigDbSync {
         }
     }
 
-    /// The operator's reset: forget the floor of this sync target and delete the merge base,
-    /// so the next pull accepts the bucket's copy. Returns the floor it dropped.
+    /// The operator's reset: drop the floor of this sync target to 0 and delete the merge base,
+    /// so the next pull accepts the bucket's copy. The record that this node synced stays, so
+    /// the node still never creates the copy. Returns the floor it dropped.
     pub async fn reset_generation_floor(&self) -> Result<i64, String> {
         let Some(db) = &self.jobs_db else {
             return Err("this instance has no jobs database, so it keeps no floor".to_string());
@@ -402,6 +429,49 @@ impl ConfigDbSync {
             .base_generation(&sync_base_path(&self.local_path), self.db_key());
         if let Some(generation) = base.filter(|g| *g > 0) {
             self.raise_generation_floor(generation).await;
+        }
+    }
+
+    /// THE precondition of the next upload. Without a known copy, only a node that never
+    /// synced (no merge base, no sync record) may create one: an older node's copy can
+    /// make a peer's merge read the peer's newer rows as deletes.
+    async fn put_condition(&self) -> Result<PutCondition, UploadError> {
+        if let Some(etag) = self.last_etag.read().await.clone() {
+            return Ok(PutCondition::Replace(etag));
+        }
+        // An unknown answer counts as "synced": the create fails closed.
+        let base_present = tokio::fs::try_exists(sync_base_path(&self.local_path))
+            .await
+            .unwrap_or(true);
+        let synced_before = match &self.jobs_db {
+            Some(db) => db
+                .lock()
+                .await
+                .synced_before(&self.floor_target)
+                .map_err(|e| {
+                    UploadError::Other(format!("the sync record could not be read: {e}"))
+                })?,
+            None => false,
+        };
+        FirstCopy::of(base_present, synced_before)
+            .map(PutCondition::Create)
+            .ok_or(UploadError::NoCopyKnown)
+    }
+
+    /// Is the synced object in the bucket? (One HEAD.)
+    async fn copy_exists(&self) -> Result<bool, String> {
+        crate::storage::BACKEND_HEAD_REQUESTS.inc();
+        match self
+            .s3_client
+            .head_object()
+            .bucket(&self.bucket)
+            .key(&self.object_key)
+            .send()
+            .await
+        {
+            Ok(_) => Ok(true),
+            Err(e) if head_error_is_absent(&e) => Ok(false),
+            Err(e) => Err(describe_sdk_error(&e)),
         }
     }
 
@@ -881,9 +951,10 @@ impl ConfigDbSync {
     ///   - if we've previously synced this object (`last_etag` is `Some`),
     ///     send `If-Match: <etag>` so the PUT fails with 412 when a peer
     ///     changed the remote copy since we last saw it;
-    ///   - if we've never seen the remote object (`last_etag` is `None`),
-    ///     send `If-None-Match: *` so the PUT fails with 412 if a peer
-    ///     created it concurrently (instead of overwriting their copy);
+    ///   - if we've never seen the remote object (`last_etag` is `None`) and this
+    ///     node never synced ([`FirstCopy`]), send `If-None-Match: *` so the PUT fails
+    ///     with 412 if a peer created it concurrently (instead of overwriting their copy);
+    ///   - a node that synced before and knows no copy sends nothing: [`UploadError::NoCopyKnown`];
     ///   - a 404 to `If-Match` (copy gone) fails the upload: a new copy could undo a peer's rows.
     ///
     /// On a precondition failure the upload is reported as
@@ -906,9 +977,12 @@ impl ConfigDbSync {
             .proven()
             .map_err(|e| UploadError::Other(e.to_string()))?;
 
-        // Snapshot the ETag we expect the remote object to still carry. This is
-        // the compare half of the compare-and-swap.
-        let expected_etag = self.last_etag.read().await.clone();
+        // The compare half of the compare-and-swap: the copy we last saw, or a first copy.
+        let condition = self.put_condition().await?;
+        let expected_etag = match &condition {
+            PutCondition::Replace(etag) => Some(etag.clone()),
+            PutCondition::Create(_) => None,
+        };
 
         let mut put = self
             .s3_client
@@ -917,12 +991,12 @@ impl ConfigDbSync {
             .key(&self.object_key)
             .body(ByteStream::from(data.clone()))
             .content_type("application/octet-stream");
-        put = match &expected_etag {
-            Some(etag) => {
+        put = match &condition {
+            PutCondition::Replace(etag) => {
                 use crate::coordination::if_match::IfMatchRequest;
                 put.if_match_etag(etag, profile.if_match)
             }
-            None => put.if_none_match("*"),
+            PutCondition::Create(_) => put.if_none_match("*"),
         };
         // The client's request deadline, plus time for the DB's bytes.
         let deadline = db_upload_deadline(
@@ -965,11 +1039,15 @@ impl ConfigDbSync {
                         );
                         return Err(UploadError::Conflict);
                     }
-                    UploadError::Other(_) => {
+                    UploadError::Other(_) | UploadError::NoCopyKnown => {
                         let text = if expected_etag.is_some()
                             && crate::coordination::cas::if_match_target_gone(&signal)
                         {
-                            copy_gone_text(&self.bucket, &self.object_key, &e)
+                            copy_gone_text(
+                                &self.bucket,
+                                &self.object_key,
+                                Some(&describe_sdk_error(&e)),
+                            )
                         } else {
                             upload_failure_text(&self.bucket, &e)
                         };
@@ -1593,17 +1671,15 @@ where
     )
 }
 
-/// The parked state after a 404 to `If-Match`: what happened and what the operator does next.
-fn copy_gone_text<E>(bucket: &str, key: &str, e: &aws_sdk_s3::error::SdkError<E>) -> String
-where
-    E: aws_sdk_s3::error::ProvideErrorMetadata + std::error::Error + 'static,
-{
+/// The parked state of a node that synced before and finds no copy: what happened and
+/// what the operator does next. `detail`: the store's answer, when one came.
+fn copy_gone_text(bucket: &str, key: &str, detail: Option<&str>) -> String {
+    let detail = detail.map(|d| format!(" ({d})")).unwrap_or_default();
     format!(
-        "The synced copy '{key}' is gone from the sync bucket '{bucket}' ({}). This instance keeps \
-         its changes and writes no new copy, because a new copy can undo changes that another \
-         instance made. Put the deleted object back, for example its last version if the bucket \
-         keeps versions; the next upload then goes on",
-        describe_sdk_error(e)
+        "The synced copy '{key}' is gone from the sync bucket '{bucket}'{detail}. This instance \
+         keeps its changes and writes no new copy, because a new copy can undo changes that \
+         another instance made. Put the deleted object back, for example its last version if \
+         the bucket keeps versions; the next upload then goes on"
     )
 }
 
@@ -1848,6 +1924,39 @@ pub async fn upload_with_reconcile(
                 .await
                 {
                     warn!("Config DB sync ({context}): reconcile download failed: {e}");
+                }
+            }
+            Err(UploadError::NoCopyKnown) => {
+                // Read the bucket: a copy there is replaced on the next try; none parks the upload.
+                if let Err(e) = pull_locked(
+                    sync,
+                    config_db,
+                    db_key,
+                    iam_state,
+                    external_auth,
+                    sessions,
+                    context,
+                )
+                .await
+                {
+                    warn!("Config DB sync ({context}): download of the synced copy failed: {e}");
+                }
+                if sync.last_etag.read().await.is_some() {
+                    last_err = UploadError::NoCopyKnown;
+                } else {
+                    last_err = UploadError::Other(match sync.copy_exists().await {
+                        Ok(false) => copy_gone_text(&sync.bucket, &sync.object_key, None),
+                        Ok(true) => format!(
+                            "The synced copy '{}' in the sync bucket '{}' was not merged (see the \
+                             pull error). This instance writes no copy until it merges one",
+                            sync.object_key, sync.bucket
+                        ),
+                        Err(e) => format!(
+                            "The synced copy '{}' in the sync bucket '{}' could not be read: {e}",
+                            sync.object_key, sync.bucket
+                        ),
+                    });
+                    break;
                 }
             }
             Err(UploadError::Other(e)) => {
@@ -3382,7 +3491,7 @@ mod tests {
         // Everything else → Other, carrying the original message.
         match classify_upload_error("dispatch failure: connection refused") {
             UploadError::Other(e) => assert!(e.contains("connection refused")),
-            UploadError::Conflict => panic!("transport error misclassified as conflict"),
+            other => panic!("transport error misclassified: {other:?}"),
         }
         assert!(matches!(classify_upload_error(""), UploadError::Other(_)));
         // AWS answers two racing conditional writes with 409: the peer won,
@@ -4180,17 +4289,26 @@ mod tests {
         assert_eq!(local_names(&db).await, ["dana", "zed"], "nothing lost");
     }
 
-    /// Review r602 B1: node A never pulled B's last copy (with `xavier`) when the copy
-    /// was deleted. A must not write a copy that B's merge reads as a delete of
-    /// `xavier`. Putting the last version back lets every node go on. (Fake S3.)
-    #[tokio::test]
-    async fn a_stale_node_never_undoes_a_peer_row_after_the_copy_is_gone() {
+    /// Review r602 B1, on both dialects: node A never pulled B's last copy (with
+    /// `xavier`) when the copy was deleted. AWS answers A's `If-Match` with 404, RGW
+    /// with 412 (then A's pull finds no copy). A writes no copy that B's merge reads
+    /// as a delete of `xavier`; after the last version is put back, every node goes on.
+    async fn stale_node_after_the_copy_is_gone(rgw: bool) {
         let (endpoint, fake) = crate::storage::fake_s3::start().await;
         let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let key = "k".repeat(40);
         let iam: SharedIamState = Arc::new(arc_swap::ArcSwap::from_pointee(IamState::Disabled));
         let (sync_a, db_a) = fake_node(&endpoint, dir_a.path(), &key).await;
         let (sync_b, db_b) = fake_node(&endpoint, dir_b.path(), &key).await;
+        if rgw {
+            fake.set_rgw_conditions(true);
+            let profile = crate::coordination::if_match::ConditionalProfile {
+                if_match: crate::coordination::if_match::IfMatchDialect::Unquoted,
+                ..Default::default()
+            };
+            sync_a.use_profile(profile);
+            sync_b.use_profile(profile);
+        }
         add_user(&db_a, "dana").await;
         upload_with_reconcile(&sync_a, &db_a, &key, &iam, &None, None, "a")
             .await
@@ -4215,12 +4333,17 @@ mod tests {
             "B keeps xavier"
         );
         assert!(a_upload.is_err(), "A writes no new copy");
+        assert_eq!(fake.stored_count("b/k.db"), 0, "no new copy");
+        let error = sync_a.status().push_error.unwrap_or_default();
+        assert!(
+            error.starts_with("The synced copy 'k.db' is gone from the sync bucket 'b'"),
+            "{error}"
+        );
 
         // The operator puts the last version back; both parked uploads go on.
         fake.insert_object("b/k.db", &last_version, &[]);
-        upload_with_reconcile(&sync_a, &db_a, &key, &iam, &None, None, "a")
-            .await
-            .unwrap();
+        poll_round(&sync_a, &db_a, &key, &iam, &None, None).await;
+        assert!(!sync_a.has_pending_upload(), "A's parked change lands");
         add_user(&db_b, "zoe").await;
         upload_with_reconcile(&sync_b, &db_b, &key, &iam, &None, None, "b")
             .await
@@ -4229,6 +4352,93 @@ mod tests {
             user_names_in(&bucket_bytes(&sync_b).await, &key),
             ["dana", "xavier", "yan", "zoe"]
         );
+    }
+
+    #[tokio::test]
+    async fn a_stale_node_never_undoes_a_peer_row_after_the_copy_is_gone() {
+        stale_node_after_the_copy_is_gone(false).await;
+    }
+
+    #[tokio::test]
+    async fn a_stale_node_never_undoes_a_peer_row_on_the_rgw_dialect() {
+        stale_node_after_the_copy_is_gone(true).await;
+    }
+
+    /// A node that never synced (no merge base, no sync record) creates the first copy.
+    #[tokio::test]
+    async fn a_node_that_never_synced_creates_the_first_copy() {
+        let (endpoint, fake) = crate::storage::fake_s3::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let key = "k".repeat(40);
+        let iam: SharedIamState = Arc::new(arc_swap::ArcSwap::from_pointee(IamState::Disabled));
+        let (sync, db) = fake_node(&endpoint, dir.path(), &key).await;
+        add_user(&db, "dana").await;
+        upload_with_reconcile(&sync, &db, &key, &iam, &None, None, "first")
+            .await
+            .unwrap();
+        assert_eq!(fake.stored_count("b/k.db"), 1);
+        assert_eq!(user_names_in(&bucket_bytes(&sync).await, &key), ["dana"]);
+    }
+
+    /// A node that synced, restarted (no known ETag) and had its merge base reset
+    /// never creates the copy: the sync record outlives both. The copy put back lands it.
+    #[tokio::test]
+    async fn a_restart_or_a_floor_reset_never_makes_a_node_that_synced_create_the_copy() {
+        let (endpoint, fake) = crate::storage::fake_s3::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let key = "k".repeat(40);
+        let iam: SharedIamState = Arc::new(arc_swap::ArcSwap::from_pointee(IamState::Disabled));
+        let jobs = Arc::new(Mutex::new(
+            crate::config_db::JobsDb::in_memory(&key).unwrap(),
+        ));
+        let db_path = dir.path().join("deltaglider_config.db");
+        let db = Some(Arc::new(Mutex::new(
+            ConfigDb::open_or_create(&db_path, &key).unwrap(),
+        )));
+        let sync = fake_sync(&endpoint, "b", &db_path, &key, &jobs).await;
+        add_user(&db, "dana").await;
+        upload_with_reconcile(&sync, &db, &key, &iam, &None, None, "a")
+            .await
+            .unwrap();
+        let last_version = bucket_bytes(&sync).await;
+        drop(sync);
+        assert_eq!(fake.remove_prefix("b/k.db"), 1);
+
+        let restarted = fake_sync(&endpoint, "b", &db_path, &key, &jobs).await;
+        restarted.reset_generation_floor().await.unwrap();
+        assert!(
+            !sync_base_path(&db_path).exists(),
+            "the reset deletes the base"
+        );
+        add_user(&db, "zed").await;
+        assert!(
+            upload_with_reconcile(&restarted, &db, &key, &iam, &None, None, "a")
+                .await
+                .is_err()
+        );
+        assert_eq!(fake.stored_count("b/k.db"), 0, "no new copy");
+        assert!(restarted
+            .status()
+            .push_error
+            .unwrap_or_default()
+            .contains("is gone from the sync bucket"));
+
+        fake.insert_object("b/k.db", &last_version, &[]);
+        poll_round(&restarted, &db, &key, &iam, &None, None).await;
+        assert!(!restarted.has_pending_upload());
+        assert_eq!(
+            user_names_in(&bucket_bytes(&restarted).await, &key),
+            ["dana", "zed"]
+        );
+    }
+
+    /// Pure: only a node with no merge base and no sync record may create the copy.
+    #[test]
+    fn only_a_node_that_never_synced_may_create_the_copy() {
+        assert!(FirstCopy::of(false, false).is_some());
+        assert!(FirstCopy::of(true, false).is_none());
+        assert!(FirstCopy::of(false, true).is_none());
+        assert!(FirstCopy::of(true, true).is_none());
     }
 
     fn put_error(

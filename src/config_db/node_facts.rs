@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Node-local facts that the proxy keeps outside the storage and the synced config DB
-//! (the jobs DB, never synced): the `encrypts_record` and the per-target `sync_floors`.
+//! (the jobs DB, never synced): the `encrypts_record` and the per-target `sync_floors`
+//! (a row also records that the node synced with that target).
 
 use super::jobs_db::JobsDb;
 use super::ConfigDbError;
@@ -36,12 +37,25 @@ impl JobsDb {
         })
     }
 
-    /// Forget the floor of `target`: the operator's explicit reset.
+    /// Drop the floor of `target` to 0: the operator's explicit reset. The row stays,
+    /// so [`Self::synced_before`] stays true.
     pub fn reset_sync_floor(&self, target: &str) -> Result<(), ConfigDbError> {
         self.durable(|conn| {
-            conn.execute("DELETE FROM sync_floors WHERE target = ?1", [target])?;
+            conn.execute(
+                "UPDATE sync_floors SET generation = 0 WHERE target = ?1",
+                [target],
+            )?;
             Ok(())
         })
+    }
+
+    /// Did this node ever accept or upload a copy of `target`? A reset does not change it.
+    pub fn synced_before(&self, target: &str) -> Result<bool, ConfigDbError> {
+        Ok(self.conn.query_row(
+            "SELECT count(*) > 0 FROM sync_floors WHERE target = ?1",
+            [target],
+            |r| r.get::<_, bool>(0),
+        )?)
     }
 
     /// Does the record say that the storage `identity` encrypts?
@@ -103,6 +117,25 @@ mod tests {
         db.reset_sync_floor("a").unwrap();
         assert_eq!(db.sync_floor("a").unwrap(), 0);
         assert_eq!(db.sync_floor("b").unwrap(), 2, "a reset is per target");
+        db.raise_sync_floor("a", 4).unwrap();
+        assert_eq!(
+            db.sync_floor("a").unwrap(),
+            4,
+            "the floor goes up after a reset"
+        );
+    }
+
+    /// A reset keeps the fact that the node synced; only a raise records it.
+    #[test]
+    fn a_reset_never_makes_a_node_that_synced_look_new() {
+        let db = db();
+        assert!(!db.synced_before("a").unwrap());
+        db.reset_sync_floor("a").unwrap();
+        assert!(!db.synced_before("a").unwrap(), "a reset records nothing");
+        db.raise_sync_floor("a", 5).unwrap();
+        db.reset_sync_floor("a").unwrap();
+        assert!(db.synced_before("a").unwrap());
+        assert!(!db.synced_before("b").unwrap(), "another target");
     }
 
     #[test]
