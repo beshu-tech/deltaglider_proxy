@@ -3114,6 +3114,16 @@ async fn every_admin_route_that_acts_on_a_missing_item_answers_gone() {
                 .post(api("/event-delivery/test"))
                 .json(&json!({ "destination": "nope" })),
         ),
+        (
+            "restore a kept-aside change",
+            "held_row",
+            admin.post(api("/iam/held/groups:nope/restore")),
+        ),
+        (
+            "discard a kept-aside change",
+            "held_row",
+            admin.delete(api("/iam/held/groups:nope")),
+        ),
     ];
     let mut covered = std::collections::BTreeSet::new();
     let mut wrong = Vec::new();
