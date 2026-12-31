@@ -634,10 +634,13 @@ impl Labels {
     }
 
     fn name(&self, parent: Parent, uid: &str) -> String {
-        self.0
-            .get(&(parent, uid.to_string()))
-            .cloned()
+        self.known(parent, uid)
             .unwrap_or_else(|| format!("(removed {})", parent.noun()))
+    }
+
+    /// The name of a parent that one of the snapshots holds.
+    fn known(&self, parent: Parent, uid: &str) -> Option<String> {
+        self.0.get(&(parent, uid.to_string())).cloned()
     }
 }
 
@@ -796,6 +799,33 @@ pub(crate) fn held_payload(table: &str, e: &Entity) -> String {
     serde_json::json!({ "table": table, "row": row, "children": children }).to_string()
 }
 
+/// Pure: the payload as a merge stores it: [`held_payload`] plus the names of the parents
+/// (`parents.<table>.<uid>`), so a label names a group that no table holds any more.
+fn stored_payload(table: &str, e: &Entity, labels: &Labels) -> String {
+    let mut v: serde_json::Value =
+        serde_json::from_str(&held_payload(table, e)).expect("held_payload is JSON");
+    let mut parents = serde_json::Map::new();
+    for (col, parent) in [
+        ("group_id", Parent::Groups),
+        ("user_id", Parent::Users),
+        ("provider_id", Parent::Providers),
+    ] {
+        let Some(Value::Text(uid)) = e.row.get(col) else {
+            continue;
+        };
+        let Some(name) = labels.known(parent, uid) else {
+            continue;
+        };
+        parents
+            .entry(parent.table())
+            .or_insert_with(|| serde_json::json!({}))[uid.as_str()] = name.into();
+    }
+    if !parents.is_empty() {
+        v["parents"] = parents.into();
+    }
+    v.to_string()
+}
+
 /// Pure: the content address of a held payload.
 pub(crate) fn hold_key(table: &str, payload: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -846,13 +876,13 @@ fn hold_unseen(
                 if spec.table == "group_members" && !origin_is_admin(e) {
                     continue;
                 }
-                let payload = held_payload(spec.table, e);
                 let seen = base_t
                     .and_then(|t| t.get(k))
-                    .is_some_and(|b| held_payload(spec.table, b) == payload);
+                    .is_some_and(|b| held_payload(spec.table, b) == held_payload(spec.table, e));
                 if seen {
                     continue;
                 }
+                let payload = stored_payload(spec.table, e, labels);
                 let key = hold_key(spec.table, &payload);
                 out.entry(key.clone()).or_insert_with(|| Held {
                     key,

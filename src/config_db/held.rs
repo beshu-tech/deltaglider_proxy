@@ -133,8 +133,8 @@ impl Held {
         }
     }
 
-    /// `names` gives the name of a parent uid (table, uid).
-    fn label(&self, names: impl Fn(&str, &str) -> String) -> String {
+    /// `names` gives the name of a parent uid (table, uid, the name the held row kept).
+    fn label(&self, names: impl Fn(&str, &str, Option<&str>) -> String) -> String {
         match self {
             Self::Known(p) => p.label(names),
             Self::Unreadable { table } => {
@@ -154,10 +154,12 @@ enum Payload {
         match_type: String,
         match_field: String,
         match_value: String,
+        kept: ParentNames,
     },
     Membership {
         group: String,
         user: String,
+        kept: ParentNames,
     },
     Group {
         uid: String,
@@ -173,6 +175,27 @@ enum Payload {
         name: String,
         provider_type: String,
     },
+}
+
+/// The names of the parents that the merge wrote into a held child: (table, uid) → name.
+type ParentNames = std::collections::HashMap<(String, String), String>;
+
+/// `parents.<table>.<uid>` of a payload; a malformed entry is left out.
+fn parent_names_of(v: &Value) -> ParentNames {
+    let mut out = ParentNames::new();
+    for (table, uids) in v
+        .get("parents")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
+        for (uid, name) in uids.as_object().into_iter().flatten() {
+            if let Some(name) = name.as_str() {
+                out.insert((table.clone(), uid.clone()), name.to_string());
+            }
+        }
+    }
+    out
 }
 
 /// A text column; `None` when it is absent or not text.
@@ -240,11 +263,13 @@ impl Payload {
                     match_type,
                     match_field: text_of(row, "match_field")?,
                     match_value,
+                    kept: parent_names_of(&v),
                 }
             }
             Kind::Membership => Self::Membership {
                 group: text_of(row, "group_id")?,
                 user: text_of(row, "user_id")?,
+                kept: parent_names_of(&v),
             },
             Kind::Group => Self::Group {
                 uid: text_of(row, "uid").filter(|u| super::iam_merge::uid_is_valid(u))?,
@@ -273,31 +298,46 @@ impl Payload {
         }
     }
 
-    /// `names` gives the name of a parent uid (table, uid).
-    fn label(&self, names: impl Fn(&str, &str) -> String) -> String {
+    /// `names` gives the name of a parent uid (table, uid, the name the held row kept).
+    fn label(&self, names: impl Fn(&str, &str, Option<&str>) -> String) -> String {
         match self {
             Self::Rule {
                 group,
                 provider,
                 match_type,
                 match_value,
+                kept,
                 ..
             } => {
+                let name = |table: &str, uid: &str| {
+                    names(
+                        table,
+                        uid,
+                        kept.get(&(table.to_string(), uid.to_string()))
+                            .map(String::as_str),
+                    )
+                };
                 let provider = match provider {
-                    Some(p) => format!(" (provider {})", names("auth_providers", p)),
+                    Some(p) => format!(" (provider {})", name("auth_providers", p)),
                     None => String::new(),
                 };
                 format!(
                     "Sign-in mapping rule {} {match_value} → group {}{provider}",
                     match_type.replace('_', " "),
-                    names("groups", group),
+                    name("groups", group),
                 )
             }
-            Self::Membership { group, user } => format!(
-                "{} in group {}",
-                names("users", user),
-                names("groups", group)
-            ),
+            Self::Membership { group, user, kept } => {
+                let name = |table: &str, uid: &str| {
+                    names(
+                        table,
+                        uid,
+                        kept.get(&(table.to_string(), uid.to_string()))
+                            .map(String::as_str),
+                    )
+                };
+                format!("{} in group {}", name("users", user), name("groups", group))
+            }
             Self::Group {
                 name, permissions, ..
             } => group_label(name, permissions),
@@ -375,8 +415,8 @@ impl ConfigDb {
     }
 
     /// The name of the parent `uid` of `table`: the live row, else a held
-    /// payload of that row, else "a deleted <noun>".
-    fn parent_name(&self, table: &str, uid: &str) -> String {
+    /// payload of that row, else the name the held child kept, else "a deleted <noun>".
+    fn parent_name(&self, table: &str, uid: &str, kept: Option<&str>) -> String {
         debug_assert!(super::is_safe_sql_ident(table));
         let live: Option<String> = self
             .conn
@@ -389,6 +429,7 @@ impl ConfigDb {
             .ok()
             .flatten();
         live.or_else(|| self.held_parent_name(table, uid))
+            .or_else(|| kept.map(str::to_string))
             .unwrap_or_else(|| format!("a deleted {}", noun_of(table)))
     }
 
@@ -405,7 +446,7 @@ impl ConfigDb {
     }
 
     fn label_of(&self, held: &Held) -> String {
-        held.label(|table, uid| self.parent_name(table, uid))
+        held.label(|table, uid, kept| self.parent_name(table, uid, kept))
     }
 
     /// The live id of the parent `uid`, or the sentence that refuses the restore.
@@ -436,6 +477,7 @@ impl ConfigDb {
                 match_type,
                 match_field,
                 match_value,
+                ..
             } => {
                 let group_id = self.require("groups", "Group", group)?;
                 let provider_id = match provider {
@@ -471,7 +513,7 @@ impl ConfigDb {
                 }
                 Ok(Plan::Rule(req))
             }
-            Payload::Membership { group, user } => Ok(Plan::Membership {
+            Payload::Membership { group, user, .. } => Ok(Plan::Membership {
                 group_id: self.require("groups", "Group", group)?,
                 user_id: self.require("users", "User", user)?,
             }),

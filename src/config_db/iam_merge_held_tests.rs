@@ -818,11 +818,61 @@ fn held_rows_list_with_a_named_line_and_why_a_restore_waits() {
     assert_eq!(rows[0].kind, "mapping_rule");
     assert_eq!(
         rows[0].label,
-        "Sign-in mapping rule email domain acme.example → group a deleted group"
+        "Sign-in mapping rule email domain acme.example → group eng"
     );
     assert_eq!(
         rows[0].blocked_by.as_deref(),
         Some("The group this change was for no longer exists. Discard this change.")
+    );
+}
+
+/// R60-3: a held child keeps the name of its gone parent, so two such rows read apart.
+#[test]
+fn a_held_membership_names_its_group_that_no_table_holds() {
+    let t = trio(|db| {
+        db.create_group("eng", "", &[]).unwrap();
+        db.create_group("ops", "", &[]).unwrap();
+        db.create_external_user("alice", "AKALICE000001", "s")
+            .unwrap();
+    });
+    {
+        let l = open(&t.local);
+        delete_group(&l, "eng");
+        delete_group(&l, "ops");
+    }
+    {
+        let r = open(&t.remote);
+        let a = user_id(&r, "alice");
+        r.add_user_to_group(group_id(&r, "eng"), a).unwrap();
+        r.add_user_to_group(group_id(&r, "ops"), a).unwrap();
+    }
+    merge(&t);
+    let mut labels: Vec<String> = open(&t.local)
+        .load_held_rows(IamMode::Gui)
+        .unwrap()
+        .into_iter()
+        .map(|r| r.label)
+        .collect();
+    labels.sort();
+    assert_eq!(labels, ["alice in group eng", "alice in group ops"]);
+}
+
+/// A row that an older release held has no kept names: the old words stay.
+#[test]
+fn a_held_rule_without_kept_names_says_a_deleted_group() {
+    let t = trio(|_| {});
+    let db = open(&t.local);
+    seed_held(
+        &db,
+        "group_mapping_rules:legacy",
+        "group_mapping_rules",
+        &held_rule_payload("g_gone"),
+    );
+    let rows = db.load_held_rows(IamMode::Gui).unwrap();
+    assert!(
+        rows[0].label.ends_with("→ group a deleted group"),
+        "{}",
+        rows[0].label
     );
 }
 
@@ -1418,7 +1468,7 @@ mod property {
             let out = merge_snapshots(Some(&base), &local, &remote).unwrap();
             let held: HashSet<String> = out.merged[HELD_TABLE]
                 .values()
-                .map(|(e, _)| text_of(&e.row, "payload"))
+                .map(|(e, _)| without_names(&text_of(&e.row, "payload")))
                 .collect();
             for spec in SPECS.iter().filter(|s| s.table != HELD_TABLE) {
                 for side in [&local, &remote] {
@@ -1448,6 +1498,13 @@ mod property {
                 }
             }
         }
+    }
+
+    /// A stored held payload as `held_payload` makes it: without the kept parent names.
+    fn without_names(payload: &str) -> String {
+        let mut v: serde_json::Value = serde_json::from_str(payload).unwrap();
+        v.as_object_mut().unwrap().remove("parents");
+        v.to_string()
     }
 
     fn text_of(row: &Row, col: &str) -> String {
