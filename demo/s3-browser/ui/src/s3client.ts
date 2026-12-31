@@ -863,11 +863,46 @@ export async function getPresignedUrl(key: string, bucket: string, expiresInSeco
 }
 
 /**
+ * The refusal of a download, or null when the proxy serves the object. The browser's own
+ * downloader hides a refused link (a cancelled download, nothing on the page), so the page asks first:
+ * a HEAD, then (only after a refusal) a one-byte GET that carries the reason in its body.
+ */
+async function downloadRefusal(key: string, bucket: string, filename: string): Promise<ApiError | null> {
+  try {
+    await sendCommand(new HeadObjectCommand({ Bucket: bucket, Key: key }), `Check the download of ${key}`);
+    return null;
+  } catch (headErr) {
+    const status = headErr instanceof ApiError ? headErr.status : 0;
+    if (status < 400) return null;
+    try {
+      const probe = await sendCommand<GetObjectCommandOutput>(
+        new GetObjectCommand({ Bucket: bucket, Key: key, Range: 'bytes=0-0' }),
+        `Check the download of ${key}`,
+      );
+      // A rule that names HEAD only: the GET is served, so the download is too.
+      void (probe.Body as { cancel?: () => Promise<void> } | undefined)?.cancel?.();
+      return null;
+    } catch (getErr) {
+      const err = getErr instanceof ApiError ? getErr : (headErr as ApiError);
+      if (err.status === 404) return new ApiError(`“${filename}” no longer exists.`, 404, err.code, `“${filename}” no longer exists.`);
+      if (err.status >= 500 || err.status < 400) return err;
+      const reason = err.detail && !/^(UnknownError|Unknown|HTTP \d+)$/i.test(err.detail) ? `: ${err.detail.replace(/\.$/, '')}` : '';
+      const text = `The proxy refused the download of “${filename}” (${err.status})${reason}`;
+      return new ApiError(text, err.status, err.code, text, err.reason);
+    }
+  }
+}
+
+/**
  * A short-lived presigned GET that makes the browser SAVE the object under
  * `filename` (response-content-disposition). The browser's own downloader
  * streams it to disk: no Blob in page memory, whatever the object size.
+ * It throws when the proxy refuses the object (a reject or deny rule), so
+ * the page can say so instead of a download that is cancelled in silence.
  */
 export async function getDownloadUrl(key: string, bucket: string, filename: string, expiresInSeconds = 300): Promise<string> {
+  const refusal = await downloadRefusal(key, bucket, filename);
+  if (refusal) throw refusal;
   const ascii = filename.replace(/[^\x20-\x7e]|["\\]/g, '_');
   const disposition = `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
   try {

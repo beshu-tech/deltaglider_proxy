@@ -7,6 +7,7 @@
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
+import { ApiError } from '../errorHandling';
 import type { S3Object } from '../types';
 import { renderWithQuery } from '../test/render';
 
@@ -41,4 +42,19 @@ test('Download streams through a presigned URL, not a Blob', async () => {
   expect(clicked[0]).toEqual({ href: 'http://proxy/releases/builds/app.zip?X-Amz-Signature=abc', download: 'app.zip' });
   expect(s3.getDownloadUrl).toHaveBeenCalledWith('builds/app.zip', 'releases', 'app.zip');
   expect(s3.downloadObject).not.toHaveBeenCalled();
+});
+
+test('R57-2 a refused download shows the refusal, no link is clicked and no "started" text appears', async () => {
+  const clicked: string[] = [];
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    clicked.push(this.href);
+  });
+  s3.getDownloadUrl.mockRejectedValueOnce(new ApiError('The proxy refused the download of “app.zip” (451): Legal hold', 451, 'Rejected', 'The proxy refused the download of “app.zip” (451): Legal hold'));
+  const user = userEvent.setup();
+  const obj = { key: 'builds/app.zip', size: 5, lastModified: '2026-01-01T00:00:00Z' } as S3Object;
+  renderWithQuery(<InspectorPanel canList={false} bucket="releases" object={obj} onClose={() => {}} onDeleted={() => {}} hasAdminSession={false} />);
+  await user.click(await screen.findByRole('button', { name: /^(download )?Download$/ }));
+  expect(await screen.findByText('The proxy refused the download of “app.zip” (451): Legal hold.')).toBeInTheDocument();
+  expect(clicked).toEqual([]);
+  expect(screen.queryByText(/started/)).toBeNull();
 });
