@@ -9,6 +9,7 @@ use super::{
 };
 use crate::config_db::auth_providers::{CreateAuthProviderRequest, CreateMappingRuleRequest};
 use crate::config_db::ConfigDb;
+use crate::config_sections::IamMode;
 use crate::iam::external_auth::{mapping, types::ExternalIdentityInfo};
 
 /// alice signed in through the enabled provider `corp`; the rule gave her `admins`.
@@ -98,7 +99,7 @@ fn kept(db: &ConfigDb, name: &str) -> bool {
 fn an_apply_that_disables_or_removes_the_provider_keeps_its_users() {
     for enabled in [Some(false), None] {
         let db = setup();
-        reconcile_declarative_iam(&db.test_iam(), &yaml(enabled)).unwrap();
+        reconcile_declarative_iam(&db.test_iam(), &yaml(enabled), IamMode::Declarative).unwrap();
         assert!(kept(&db, "alice"), "provider in YAML: {enabled:?}");
     }
 }
@@ -121,7 +122,7 @@ fn the_boot_reconcile_keeps_the_users_of_a_disabled_provider() {
 #[test]
 fn an_apply_that_keeps_the_provider_deletes_a_user_a_login_rebuilds() {
     let db = setup();
-    reconcile_declarative_iam(&db.test_iam(), &yaml(Some(true))).unwrap();
+    reconcile_declarative_iam(&db.test_iam(), &yaml(Some(true)), IamMode::Declarative).unwrap();
     assert!(!kept(&db, "alice"));
 }
 
@@ -132,6 +133,6 @@ fn an_external_user_with_no_identity_is_kept() {
     db.test_iam()
         .create_external_user("bob", "AKBOB00000000000", "sb")
         .unwrap();
-    reconcile_declarative_iam(&db.test_iam(), &yaml(Some(true))).unwrap();
+    reconcile_declarative_iam(&db.test_iam(), &yaml(Some(true)), IamMode::Declarative).unwrap();
     assert!(kept(&db, "bob"));
 }

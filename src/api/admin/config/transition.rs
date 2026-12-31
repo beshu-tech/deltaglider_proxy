@@ -1137,7 +1137,12 @@ async fn commit_iam(
         let replace = WriteActor::unattended(Unattended::Replace);
         stats = Some(
             db.iam_write(&replace, |tx| {
-                crate::iam::reconcile_declarative_iam(tx, yaml).map_err(ConfigDbError::Other)
+                crate::iam::reconcile_declarative_iam(
+                    tx,
+                    yaml,
+                    crate::config_sections::IamMode::Declarative,
+                )
+                .map_err(ConfigDbError::Other)
             })
             .map_err(|e| format!("declarative IAM reconcile failed (no state changed): {e}"))?,
         );

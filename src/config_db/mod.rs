@@ -64,10 +64,10 @@ pub(crate) struct ChangeToken {
 }
 
 /// Schema version — bump when adding migrations.
-pub(crate) const SCHEMA_VERSION: i32 = 31;
+pub(crate) const SCHEMA_VERSION: i32 = 32;
 
 /// The oldest schema that opens: v29 (every 2.2.x and 2.3.x release) moves
-/// to v30 in [`step_v29_to_v30`], then to v31; an older one is `SchemaTooOld`.
+/// to v30 in [`step_v29_to_v30`], then to v31 and v32; an older one is `SchemaTooOld`.
 pub(crate) const OLDEST_SCHEMA_VERSION: i32 = 29;
 
 /// The node-local job tables that schema v29 kept empty for 2.2.x peers.
@@ -89,8 +89,9 @@ pub(crate) const V29_JOB_TABLES: &[&str] = &[
     "replication_state",
 ];
 
-/// The whole v31 schema. `tests/fixtures/config_db_schema_v31.sql` is its
-/// golden dump: a fresh DB must equal it (whitespace aside).
+/// The whole v31 schema. A fresh DB runs it and then [`step_v31_to_v32`], so a
+/// fresh and a migrated DB are equal; `tests/fixtures/config_db_schema_v32.sql`
+/// is their golden dump (whitespace aside).
 const SCHEMA_V31: &str = r#"
 CREATE TABLE auth_providers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -229,6 +230,7 @@ pub mod restore;
 mod users;
 pub(crate) use users::first_free_user_name;
 
+pub use declarative::DeclaredNames;
 pub use iam_write::{IamTx, NewGroup, Unattended, WriteActor};
 pub use jobs_db::{jobs_db_path, JobsDb};
 pub use key::{ConfigDbKeys, DbKeySource, DbSecret, FallbackKind};
@@ -531,7 +533,7 @@ impl ConfigDb {
         })
     }
 
-    /// Create the schema of an empty DB, or move a v29 or v30 DB to v31, in ONE
+    /// Create the schema of an empty DB, or move a v29, v30 or v31 DB to v32, in ONE
     /// transaction (a crash leaves the file as it was). A DB below v29 is
     /// refused: open it with 2.2.3 first. A DB from a newer binary is
     /// refused, never stamped down.
@@ -549,17 +551,25 @@ impl ConfigDb {
             MigrationPlan::Create => {
                 let tx = conn.unchecked_transaction()?;
                 tx.execute_batch(SCHEMA_V31)?;
+                step_v31_to_v32(&tx)?;
                 tx
             }
             MigrationPlan::FromV29 => {
                 let tx = conn.unchecked_transaction()?;
                 step_v29_to_v30(&tx)?;
                 step_v30_to_v31(&tx)?;
+                step_v31_to_v32(&tx)?;
                 tx
             }
             MigrationPlan::FromV30 => {
                 let tx = conn.unchecked_transaction()?;
                 step_v30_to_v31(&tx)?;
+                step_v31_to_v32(&tx)?;
+                tx
+            }
+            MigrationPlan::FromV31 => {
+                let tx = conn.unchecked_transaction()?;
+                step_v31_to_v32(&tx)?;
                 tx
             }
         };
@@ -571,6 +581,34 @@ impl ConfigDb {
         }
         debug!("Config DB schema at version {SCHEMA_VERSION} (was {version})");
         Ok(())
+    }
+
+    /// The sync identity of every row of `table` (`users`, `groups`,
+    /// `auth_providers`), by row id: a backup carries it.
+    pub fn uids_by_id(
+        &self,
+        table: &str,
+    ) -> Result<std::collections::HashMap<i64, String>, ConfigDbError> {
+        if !matches!(table, "users" | "groups" | "auth_providers") {
+            return Err(ConfigDbError::Other(format!("no uid column in {table}")));
+        }
+        Ok(self
+            .conn
+            .prepare(&format!("SELECT id, uid FROM {table}"))?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// The sync identity of the provider `name`, if it exists.
+    pub fn provider_uid(&self, name: &str) -> Result<Option<String>, ConfigDbError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT uid FROM auth_providers WHERE name = ?1",
+                params![name],
+                |r| r.get(0),
+            )
+            .optional()?)
     }
 
     // === Row mapping helpers (single source of truth for field order) ===
@@ -1040,8 +1078,10 @@ enum MigrationPlan {
     Create,
     /// A v29 DB: drop its job tables ([`step_v29_to_v30`]), then [`step_v30_to_v31`].
     FromV29,
-    /// A v30 DB: [`step_v30_to_v31`].
+    /// A v30 DB: [`step_v30_to_v31`], then [`step_v31_to_v32`].
     FromV30,
+    /// A v31 DB: [`step_v31_to_v32`].
+    FromV31,
     TooOld,
     TooNew,
 }
@@ -1052,7 +1092,10 @@ enum MigrationPlan {
 pub fn schema_is_openable(version: i32) -> bool {
     matches!(
         migration_plan(version),
-        MigrationPlan::UpToDate | MigrationPlan::FromV29 | MigrationPlan::FromV30
+        MigrationPlan::UpToDate
+            | MigrationPlan::FromV29
+            | MigrationPlan::FromV30
+            | MigrationPlan::FromV31
     )
 }
 
@@ -1062,6 +1105,7 @@ fn migration_plan(version: i32) -> MigrationPlan {
         SCHEMA_VERSION => MigrationPlan::UpToDate,
         OLDEST_SCHEMA_VERSION => MigrationPlan::FromV29,
         30 => MigrationPlan::FromV30,
+        31 => MigrationPlan::FromV31,
         v if v > SCHEMA_VERSION => MigrationPlan::TooNew,
         _ => MigrationPlan::TooOld,
     }
@@ -1109,6 +1153,48 @@ fn step_v30_to_v31(tx: &Connection) -> Result<(), ConfigDbError> {
              held_at TEXT NOT NULL DEFAULT (datetime('now'))
          );",
     )?;
+    Ok(())
+}
+
+/// The rule of a stored `uid` (users, groups, providers): 32 lowercase hex
+/// (a random uid), or `n-` + 32 lowercase hex (a uid derived from a name).
+pub(crate) const UID_CHECK: &str = "uid IS NULL \
+    OR (length(uid) = 32 AND uid NOT GLOB '*[^0-9a-f]*') \
+    OR (length(uid) = 34 AND substr(uid, 1, 2) = 'n-' AND substr(uid, 3) NOT GLOB '*[^0-9a-f]*')";
+
+/// v31 -> v32: users, groups and providers get a `uid`, the identity the sync
+/// merge matches on. Every existing row takes the uid of its name
+/// (`iam_merge::n_uid`), so every node and every copy agree; a new row gets a
+/// random one. Held rows of v31 name their parents by name: they are dropped.
+fn step_v31_to_v32(tx: &Connection) -> Result<(), ConfigDbError> {
+    for table in ["users", "groups", "auth_providers"] {
+        tx.execute_batch(&format!(
+            "ALTER TABLE main.{table} ADD COLUMN uid TEXT CHECK ({UID_CHECK});"
+        ))?;
+        let rows: Vec<(i64, String)> = tx
+            .prepare(&format!("SELECT id, name FROM main.{table}"))?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        for (id, name) in rows {
+            // Two statements that move `sync_mtime` and back: the mtime trigger stays quiet.
+            tx.execute(
+                &format!(
+                    "UPDATE main.{table} SET uid = ?1, sync_mtime = sync_mtime - 1 WHERE id = ?2"
+                ),
+                params![iam_merge::n_uid(table, &name), id],
+            )?;
+            tx.execute(
+                &format!("UPDATE main.{table} SET sync_mtime = sync_mtime + 1 WHERE id = ?1"),
+                params![id],
+            )?;
+        }
+        tx.execute_batch(&format!(
+            "CREATE UNIQUE INDEX idx_{table}_uid ON {table}(uid);
+             CREATE TRIGGER trg_{table}_uid AFTER INSERT ON {table} WHEN NEW.uid IS NULL \
+             BEGIN UPDATE {table} SET uid = lower(hex(randomblob(16))) WHERE id = NEW.id; END;"
+        ))?;
+    }
+    tx.execute_batch("DELETE FROM main.iam_held_rows;")?;
     Ok(())
 }
 
@@ -1673,11 +1759,11 @@ mod tests {
         s
     }
 
-    /// A fresh DB has exactly the schema of the golden v31 dump.
+    /// A fresh DB has exactly the schema of the golden v32 dump.
     #[test]
-    fn fresh_db_equals_the_golden_v31_schema() {
+    fn fresh_db_equals_the_golden_v32_schema() {
         let db = ConfigDb::in_memory("pw").unwrap();
-        let golden = include_str!("../../tests/fixtures/config_db_schema_v31.sql");
+        let golden = include_str!("../../tests/fixtures/config_db_schema_v32.sql");
         assert_eq!(schema_dump(&db.conn), golden);
     }
 
@@ -1739,7 +1825,7 @@ mod tests {
         assert_eq!(migration_plan(30), MigrationPlan::FromV30);
         assert_eq!(migration_plan(SCHEMA_VERSION), MigrationPlan::UpToDate);
         assert_eq!(migration_plan(SCHEMA_VERSION + 1), MigrationPlan::TooNew);
-        assert_eq!(SCHEMA_VERSION, 31);
+        assert_eq!(SCHEMA_VERSION, 32);
     }
 
     /// The v29 fixture is the schema that 2.2.x and 2.3.x create; v31 lacks
@@ -1770,10 +1856,10 @@ mod tests {
     }
 
     /// A real v29 file (IAM rows written by the write path, a leftover job
-    /// row) opens at v31: the IAM rows stay, the job tables are gone, and the
-    /// schema equals a fresh v31 DB.
+    /// row) opens at v32: the IAM rows stay with name-bound uids, the job
+    /// tables are gone, and the schema equals a fresh v32 DB.
     #[test]
-    fn a_v29_file_upgrades_to_v31() {
+    fn a_v29_file_upgrades_to_v32() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("deltaglider_config.db");
         {
@@ -1802,7 +1888,7 @@ mod tests {
             .conn
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 31);
+        assert_eq!(v, 32);
         let fresh = ConfigDb::in_memory("pw").unwrap();
         assert_eq!(schema_dump(&db.conn), schema_dump(&fresh.conn));
         let users = db.load_users().unwrap();
@@ -1810,6 +1896,13 @@ mod tests {
         assert_eq!(users[0].name, "dana");
         assert_eq!(users[0].group_ids.len(), 1);
         assert_eq!(db.session_revoked_since("AKDANA000001").unwrap(), Some(7));
+        let uid = |t: &str| -> String {
+            db.conn
+                .query_row(&format!("SELECT uid FROM {t}"), [], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(uid("users"), iam_merge::n_uid("users", "dana"));
+        assert_eq!(uid("groups"), iam_merge::n_uid("groups", "Engineering"));
         drop(db);
         // A second open is a no-op.
         drop(ConfigDb::open_or_create(&path, "pw").unwrap());
@@ -1847,6 +1940,86 @@ mod tests {
             .map(Result::unwrap)
             .collect();
         assert_eq!(origins, vec!["admin".to_string()]);
+    }
+
+    /// A v31 file whose row with one id has two names on two nodes: each copy
+    /// gives the row the uid of its own name, and the mtime stays.
+    #[test]
+    fn the_v32_backfill_binds_uids_to_names_and_keeps_mtimes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut uids = Vec::new();
+        for (i, name) in ["ops-read", "admins", "ops-read"].iter().enumerate() {
+            let path = dir.path().join(format!("n{i}.db"));
+            let mtime = {
+                let old = ConfigDb::create_v29_for_test(&path, "pw");
+                old.create_group(name, "", &[]).unwrap();
+                step_v29_to_v30(&old.conn).unwrap();
+                step_v30_to_v31(&old.conn).unwrap();
+                old.conn
+                    .execute(
+                        "INSERT INTO iam_held_rows (hold_key, source_table, payload) \
+                         VALUES ('k', 'groups', '{}')",
+                        [],
+                    )
+                    .unwrap();
+                old.conn.pragma_update(None, "user_version", 31).unwrap();
+                old.conn
+                    .query_row("SELECT sync_mtime FROM groups", [], |r| r.get::<_, i64>(0))
+                    .unwrap()
+            };
+            let db = ConfigDb::open_or_create(&path, "pw").unwrap();
+            let (uid, now): (String, i64) = db
+                .conn
+                .query_row("SELECT uid, sync_mtime FROM groups", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .unwrap();
+            assert_eq!(uid, iam_merge::n_uid("groups", name));
+            assert_eq!(now, mtime, "the backfill moved sync_mtime");
+            let held: i64 = db
+                .conn
+                .query_row("SELECT count(*) FROM iam_held_rows", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(held, 0, "v31 held rows name parents by name");
+            uids.push(uid);
+        }
+        assert_ne!(uids[0], uids[1]);
+        assert_eq!(uids[0], uids[2]);
+    }
+
+    /// The uid CHECK refuses a malformed uid on INSERT and UPDATE.
+    #[test]
+    fn the_uid_check_refuses_a_bad_uid() {
+        let db = ConfigDb::in_memory("pw").unwrap();
+        db.create_group("eng", "", &[]).unwrap();
+        for bad in ["", "n-", "N-0123", "0123456789abcdef0123456789ABCDEF", "x"] {
+            assert!(
+                db.conn
+                    .execute("UPDATE groups SET uid = ?1", [bad])
+                    .is_err(),
+                "UPDATE took {bad:?}"
+            );
+            assert!(
+                db.conn
+                    .execute("INSERT INTO groups (name, uid) VALUES ('g2', ?1)", [bad])
+                    .is_err(),
+                "INSERT took {bad:?}"
+            );
+        }
+        let good = iam_merge::n_uid("groups", "eng");
+        db.conn
+            .execute("UPDATE groups SET uid = ?1", [&good])
+            .unwrap();
+    }
+
+    /// A parent row with no uid refuses the snapshot read (and so the merge).
+    #[test]
+    fn read_snapshot_refuses_a_parent_without_uid() {
+        let db = ConfigDb::in_memory("pw").unwrap();
+        db.create_group("eng", "", &[]).unwrap();
+        db.conn.execute("UPDATE groups SET uid = NULL", []).unwrap();
+        let err = iam_merge::read_snapshot(&db.conn, "main").unwrap_err();
+        assert!(matches!(err, ConfigDbError::MergeRefused { .. }), "{err:?}");
     }
 
     /// D14: a DB written by a NEWER binary must not open (and must not be

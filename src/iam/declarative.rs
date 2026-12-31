@@ -1547,15 +1547,36 @@ pub fn snapshot_from_access(
 /// Returns `Err(String)` on validation failure (no DB writes) or
 /// on DB error during apply (everything rolled back by the
 /// transaction; no partial state observable).
+///
+/// `mode` is the IAM mode of the result: in declarative mode every row the
+/// document names takes the uid of its name (the name is the identity); in
+/// GUI mode (the full-IAM import) a found row keeps its uid and a created
+/// row gets a random one.
 pub fn reconcile_declarative_iam(
     tx: &crate::config_db::IamTx<'_>,
     yaml: &DeclarativeIam,
+    mode: crate::config_sections::IamMode,
 ) -> Result<ReconcileStats, String> {
     let current = load_current_iam(tx)?;
     let diff = diff_iam(yaml, &current)?;
     check_provider_changes(&diff)?;
-    tx.apply_iam_reconcile(&diff, &current)
+    let names = declared_names(yaml);
+    let bind = (mode == crate::config_sections::IamMode::Declarative).then_some(&names);
+    tx.apply_iam_reconcile(&diff, &current, bind)
         .map_err(|e| format!("apply reconcile: {}", e.client_text()))
+}
+
+/// The names `yaml` gives, per table.
+fn declared_names(yaml: &DeclarativeIam) -> crate::config_db::DeclaredNames {
+    crate::config_db::DeclaredNames {
+        users: yaml.users.iter().map(|u| u.name.clone()).collect(),
+        groups: yaml.groups.iter().map(|g| g.name.clone()).collect(),
+        providers: yaml
+            .auth_providers
+            .iter()
+            .map(|p| p.name.to_string())
+            .collect(),
+    }
 }
 
 /// [`reconcile_declarative_iam`] for the unattended startup reconcile: a
@@ -1567,7 +1588,7 @@ pub fn reconcile_declarative_iam_at_boot(
 ) -> Result<ReconcileStats, String> {
     let current = load_current_iam(tx)?;
     let (diff, _) = diff_iam_with(yaml, &current, ConditionPolicy::Contain)?;
-    tx.apply_iam_reconcile(&diff, &current)
+    tx.apply_iam_reconcile(&diff, &current, Some(&declared_names(yaml)))
         .map_err(|e| format!("apply reconcile: {}", e.client_text()))
 }
 
@@ -3101,7 +3122,12 @@ mod tests {
 
         // Wipe: a brand-new DB. Import the snapshot via the real orchestrator.
         let restored = ConfigDb::in_memory("test-pass2").unwrap();
-        let stats = reconcile_declarative_iam(&restored.test_iam(), &snapshot).unwrap();
+        let stats = reconcile_declarative_iam(
+            &restored.test_iam(),
+            &snapshot,
+            crate::config_sections::IamMode::Gui,
+        )
+        .unwrap();
         assert!(stats.external_identities_applied >= 1);
 
         // auth_source survived the round-trip as external, not local.
@@ -3128,7 +3154,12 @@ mod tests {
         // Idempotency: re-importing must be a TRUE no-op — no user churn,
         // no binding churn (a bindings-only recount would push config sync
         // and break the documented round-trippability, #71 review).
-        let stats2 = reconcile_declarative_iam(&restored.test_iam(), &snapshot).unwrap();
+        let stats2 = reconcile_declarative_iam(
+            &restored.test_iam(),
+            &snapshot,
+            crate::config_sections::IamMode::Gui,
+        )
+        .unwrap();
         assert_eq!(stats2.users_created.len(), 0);
         assert_eq!(
             stats2.external_identities_applied, 0,

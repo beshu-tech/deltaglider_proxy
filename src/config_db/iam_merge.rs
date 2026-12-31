@@ -4,7 +4,9 @@
 //!
 //! Every node keeps the DB it last agreed with the sync bucket as the merge
 //! BASE (`<db>.sync-base`). A download merges the peer copy (REMOTE) into the
-//! live DB (LOCAL) row by row, keyed by NAME, never by autoincrement id:
+//! live DB (LOCAL) row by row. Users, groups and providers match by their
+//! `uid`, never by name or autoincrement id, and every child row names its
+//! parent by that uid:
 //!
 //! - a row changed on one side only takes that side's version;
 //! - a row deleted on one side (present in the base, absent on that side) and
@@ -13,10 +15,14 @@
 //!   the base (the permission rows count as one column): a key rotation on
 //!   one side and a permission edit on the other both survive. Only a column
 //!   changed on both sides is a CONFLICT: the newer `sync_mtime` wins (a tie,
-//!   or an unknown `sync_mtime = 0`, goes to the
-//!   remote);
+//!   or an unknown `sync_mtime = 0`, goes to the remote);
 //! - a delete beats a concurrent edit in the live tables: a deleted row
 //!   never comes back. Every conflict is reported so the caller can audit it.
+//!
+//! A rename is a column edit of one uid. Two uids that end up with one name
+//! (or one access key) stay two rows: [`resolve_unique`] renames the later
+//! one by a fixed order, or disables the user that loses the key, so a member,
+//! rule, link or edit never moves from one identity to another.
 //!
 //! A merge removes a row version only when the BASE holds that same version
 //! (the deleting node saw it). Any other version that LOCAL or REMOTE holds and
@@ -30,17 +36,14 @@
 //! write. A delete that was not yet synced comes back, but a create or an edit
 //! that was not yet synced is never lost.
 //!
-//! Before the merge, a user, group or provider renamed on one side (same id,
-//! same `created_at`, a new name) is renamed in the base and on the other
-//! side too, children included, so a concurrent edit of the row or of an
-//! identity or membership that names it is not lost. Two users that both
-//! sides created with one name and different access keys are two users: the
-//! one whose key sorts later gets `<name>-<first 8 hex of sha256(key)>`. A child row
+//! Two users that both sides created under one uid (a name-bound uid of the
+//! v32 upgrade) with different access keys are two users: the LOCAL one, which
+//! is not published yet, moves to [`split_uid`] with its child rows. A child row
 //! that loses its parent leaves the live tables (held unless the base holds it).
 //!
 //! Ids: a row takes the remote id when the remote has the row, else its local
 //! id when that id is still free, else a fresh one. Foreign keys are resolved
-//! through names, so `external_identities`, group members and mapping rules
+//! through uids, so `external_identities`, group members and mapping rules
 //! follow a user or group whose id changes. The caller gets the local user ids
 //! that no longer name the same user, to end live sessions bound to them.
 
@@ -213,6 +216,36 @@ pub(crate) fn unique_rule_uid(base: String, taken: &mut HashSet<String>) -> Stri
     uid
 }
 
+/// Pure: `n-` + 32 hex of sha256 over length-prefixed `parts` (the first is the
+/// derivation's tag), so no input of one derivation equals one of another.
+pub(crate) fn uid_of(parts: &[&str]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    for p in parts {
+        h.update((p.len() as u32).to_be_bytes());
+        h.update(p.as_bytes());
+    }
+    format!("n-{}", &hex::encode(h.finalize())[..32])
+}
+
+/// Pure: the uid that a name gives a row of `table` (the v32 backfill and every
+/// declarative write): in declarative mode the name IS the identity.
+pub(crate) fn n_uid(table: &str, name: &str) -> String {
+    uid_of(&[table, name])
+}
+
+/// Pure: the uid of the local user that a same-uid split moves ([`split_same_uid_users`]).
+pub(crate) fn split_uid(name: &str, access_key_id: &str) -> String {
+    uid_of(&["users-split", name, access_key_id])
+}
+
+/// Pure: a valid stored uid: 32 lowercase hex, or `n-` + 32 lowercase hex (the
+/// rule of the schema CHECK).
+pub(crate) fn uid_is_valid(uid: &str) -> bool {
+    let hex = |t: &str| t.len() == 32 && t.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    hex(uid) || uid.strip_prefix("n-").is_some_and(hex)
+}
+
 /// The `sync_generation` of `schema` (`main` or an attached DB). `0` when
 /// the DB has no `sync_state` table (written by a binary before v29).
 pub(crate) fn read_generation(conn: &Connection, schema: &str) -> Result<i64, ConfigDbError> {
@@ -278,7 +311,7 @@ pub(crate) fn usable_base(remote_gen: i64, base_gen: i64) -> bool {
     remote_gen > 0 && base_gen > 0
 }
 
-/// One logical row. FK columns hold the referenced row's NAME (Text), not an id.
+/// One logical row. FK columns hold the referenced row's UID (Text), not an id.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Entity {
     /// Autoincrement id in the snapshot it came from (`None`: no id column).
@@ -311,6 +344,14 @@ enum Parent {
 }
 
 impl Parent {
+    fn noun(self) -> &'static str {
+        match self {
+            Parent::Users => "user",
+            Parent::Groups => "group",
+            Parent::Providers => "provider",
+        }
+    }
+
     fn table(self) -> &'static str {
         match self {
             Parent::Users => "users",
@@ -320,12 +361,12 @@ impl Parent {
     }
 }
 
-/// How a table's rows are keyed.
+/// What a table's rows match on.
 #[derive(Clone, Copy)]
 enum Key {
-    /// A unique `name` column.
-    Name,
-    /// A tuple of columns (FKs already translated to names).
+    /// The `uid` column of a user, group or provider.
+    Uid,
+    /// A tuple of columns (FKs already translated to uids).
     Columns(&'static [&'static str]),
 }
 
@@ -342,7 +383,7 @@ struct Spec {
 const SPECS: &[Spec] = &[
     Spec {
         table: "users",
-        key: Key::Name,
+        key: Key::Uid,
         has_id: true,
         fks: &[],
         children: Some(("permissions", "user_id")),
@@ -350,7 +391,7 @@ const SPECS: &[Spec] = &[
     },
     Spec {
         table: "groups",
-        key: Key::Name,
+        key: Key::Uid,
         has_id: true,
         fks: &[],
         children: Some(("group_permissions", "group_id")),
@@ -358,7 +399,7 @@ const SPECS: &[Spec] = &[
     },
     Spec {
         table: "auth_providers",
-        key: Key::Name,
+        key: Key::Uid,
         has_id: true,
         fks: &[],
         children: None,
@@ -417,7 +458,7 @@ pub(crate) fn merge_cascades() -> Vec<(&'static str, &'static str, &'static str)
     out
 }
 
-/// The IAM tables of one DB, keyed by table then by logical key.
+/// The IAM tables of one DB, by table then by logical key.
 pub(crate) type Snapshot = BTreeMap<&'static str, BTreeMap<String, Entity>>;
 
 /// A row changed on both sides (or deleted on one, changed on the other).
@@ -488,7 +529,7 @@ fn sort_rows(rows: &mut [Row]) {
 
 fn logical_key(spec: &Spec, row: &Row) -> String {
     match spec.key {
-        Key::Name => text(row.get("name")),
+        Key::Uid => text(row.get("uid")),
         Key::Columns(cols) => cols
             .iter()
             .map(|c| text(row.get(*c)))
@@ -499,7 +540,7 @@ fn logical_key(spec: &Spec, row: &Row) -> String {
 
 /// Read the IAM tables of `schema` (`main`, or an attached DB) as a snapshot.
 pub(crate) fn read_snapshot(conn: &Connection, schema: &str) -> Result<Snapshot, ConfigDbError> {
-    let mut names: HashMap<Parent, HashMap<i64, String>> = HashMap::new();
+    let mut uids: HashMap<Parent, HashMap<i64, String>> = HashMap::new();
     let mut snap = Snapshot::new();
     for spec in SPECS {
         let mut children: HashMap<i64, Vec<Row>> = HashMap::new();
@@ -524,20 +565,24 @@ pub(crate) fn read_snapshot(conn: &Connection, schema: &str) -> Result<Snapshot,
                 if matches!(v, Value::Null) {
                     continue;
                 }
-                let name = as_i64(Some(v)).and_then(|i| names.get(parent)?.get(&i).cloned());
-                match name {
-                    Some(n) => *v = Value::Text(n),
-                    // A dangling reference: the row cannot be keyed by name.
+                let uid = as_i64(Some(v)).and_then(|i| uids.get(parent)?.get(&i).cloned());
+                match uid {
+                    Some(u) => *v = Value::Text(u),
+                    // A dangling reference: the row has no parent to match on.
                     None => continue 'rows,
                 }
             }
             let mut kids = id.and_then(|i| children.remove(&i)).unwrap_or_default();
             sort_rows(&mut kids);
             if let (Some(parent), Some(i)) = (spec.parent, id) {
-                names
-                    .entry(parent)
-                    .or_default()
-                    .insert(i, text(row.get("name")));
+                let uid = text(row.get("uid"));
+                // A parent without a uid cannot be matched: never merge it.
+                if uid.is_empty() {
+                    return Err(ConfigDbError::MergeRefused {
+                        row: format!("{} {} has no uid", spec.table, text(row.get("name"))),
+                    });
+                }
+                uids.entry(parent).or_default().insert(i, uid);
             }
             let key = logical_key(spec, &row);
             table.insert(
@@ -562,18 +607,45 @@ pub(crate) enum Side {
     Remote,
 }
 
-fn conflict_target(spec: &Spec, e: &Entity) -> String {
+/// The name of every parent uid that a merge sees, for audit lines and held labels.
+#[derive(Default)]
+struct Labels(HashMap<(Parent, String), String>);
+
+impl Labels {
+    fn of(snaps: &[&Snapshot]) -> Self {
+        let mut out = HashMap::new();
+        for snap in snaps {
+            for p in [Parent::Users, Parent::Groups, Parent::Providers] {
+                for (uid, e) in snap.get(p.table()).into_iter().flatten() {
+                    out.entry((p, uid.clone()))
+                        .or_insert_with(|| text(e.row.get("name")));
+                }
+            }
+        }
+        Self(out)
+    }
+
+    fn name(&self, parent: Parent, uid: &str) -> String {
+        self.0
+            .get(&(parent, uid.to_string()))
+            .cloned()
+            .unwrap_or_else(|| format!("(removed {})", parent.noun()))
+    }
+}
+
+fn conflict_target(spec: &Spec, e: &Entity, labels: &Labels) -> String {
+    let fk = |col: &str, p: Parent| labels.name(p, &text(e.row.get(col)));
     match spec.table {
         // Never the IdP subject: name the provider and the user.
         "external_identities" => format!(
             "{}/{}",
-            text(e.row.get("provider_id")),
-            text(e.row.get("user_id"))
+            fk("provider_id", Parent::Providers),
+            fk("user_id", Parent::Users)
         ),
         "group_members" => format!(
             "{}/{}",
-            text(e.row.get("group_id")),
-            text(e.row.get("user_id"))
+            fk("group_id", Parent::Groups),
+            fk("user_id", Parent::Users)
         ),
         "group_mapping_rules" => format!(
             "{}:{}={}",
@@ -591,6 +663,7 @@ fn merge_table(
     base: &BTreeMap<String, Entity>,
     local: &BTreeMap<String, Entity>,
     remote: &BTreeMap<String, Entity>,
+    labels: &Labels,
     conflicts: &mut Vec<MergeConflict>,
 ) -> BTreeMap<String, (Entity, Side)> {
     let same = |a: Option<&Entity>, b: Option<&Entity>| match (a, b) {
@@ -664,7 +737,7 @@ fn merge_table(
             let named = l.or(r).expect("a conflict has at least one side");
             conflicts.push(MergeConflict {
                 table: spec.table,
-                target: conflict_target(spec, named),
+                target: conflict_target(spec, named, labels),
                 resolution,
             });
             if let Some(p) = pick {
@@ -735,7 +808,13 @@ struct Held {
 /// REMOTE that `merged` lacks is held, unless the ORIGINAL base (before any
 /// rename) holds the same payload. Sign-in links, `sign-in` memberships and
 /// held rows themselves are never held.
-fn hold_unseen(base: &Snapshot, local: &Snapshot, remote: &Snapshot, merged: &Merged) -> Vec<Held> {
+fn hold_unseen(
+    base: &Snapshot,
+    local: &Snapshot,
+    remote: &Snapshot,
+    merged: &Merged,
+    labels: &Labels,
+) -> Vec<Held> {
     let mut out: BTreeMap<String, Held> = BTreeMap::new();
     for spec in SPECS
         .iter()
@@ -763,7 +842,7 @@ fn hold_unseen(base: &Snapshot, local: &Snapshot, remote: &Snapshot, merged: &Me
                     key,
                     table: spec.table,
                     payload,
-                    target: conflict_target(spec, e),
+                    target: conflict_target(spec, e, labels),
                 });
             }
         }
@@ -879,8 +958,8 @@ type Merged = BTreeMap<&'static str, BTreeMap<String, (Entity, Side)>>;
 pub(crate) struct MergeOutcome {
     merged: Merged,
     conflicts: Vec<MergeConflict>,
-    /// Local and remote after the renames the merge applied to them: their
-    /// keys match `merged`, so ids are planned from these.
+    /// Local and remote after the split moved a local user: their keys match
+    /// `merged`, so ids are planned from these.
     local: Snapshot,
     remote: Snapshot,
 }
@@ -895,8 +974,10 @@ impl MergeOutcome {
         mut conflicts: Vec<MergeConflict>,
         local: Snapshot,
         remote: Snapshot,
+        labels: &Labels,
     ) -> Self {
-        let held = hold_unseen(original_base, &local, &remote, &merged);
+        resolve_unique(&mut merged, &mut conflicts);
+        let held = hold_unseen(original_base, &local, &remote, &merged, labels);
         let held_targets: HashSet<(&str, &str)> =
             held.iter().map(|h| (h.table, h.target.as_str())).collect();
         conflicts.retain(|c| {
@@ -935,13 +1016,12 @@ impl MergeOutcome {
     }
 }
 
-/// Rename the parent row `old` to `new` inside ONE snapshot, together with
-/// every foreign key in that snapshot that names it. Child rows keyed by the
-/// parent name (group members, identities) are re-keyed.
-fn rename_parent(snap: &mut Snapshot, parent: Parent, old: &str, new: &str) {
+/// Move the parent row `old` to the uid `new` inside ONE snapshot, together
+/// with every foreign key in that snapshot that names it.
+fn move_uid(snap: &mut Snapshot, parent: Parent, old: &str, new: &str) {
     if let Some(t) = snap.get_mut(parent.table()) {
         if let Some(mut e) = t.remove(old) {
-            e.row.insert("name".into(), Value::Text(new.into()));
+            e.row.insert("uid".into(), Value::Text(new.into()));
             t.insert(new.into(), e);
         }
     }
@@ -958,106 +1038,12 @@ fn rename_parent(snap: &mut Snapshot, parent: Parent, old: &str, new: &str) {
                     continue;
                 }
                 if let Some(v) = e.row.get_mut(*col) {
-                    if matches!(v, Value::Text(n) if n == old) {
+                    if matches!(v, Value::Text(u) if u == old) {
                         *v = Value::Text(new.into());
                     }
                 }
             }
             t.insert(logical_key(spec, &e.row), e);
-        }
-    }
-}
-
-/// Renames of `parent` rows on one side against the base: a base row whose
-/// id now carries a name the base does not know (same `created_at`, so the
-/// same row). Old name → (new name, mtime).
-fn renames(base: &Snapshot, side: &Snapshot, parent: Parent) -> BTreeMap<String, (String, i64)> {
-    let empty = BTreeMap::new();
-    let b = base.get(parent.table()).unwrap_or(&empty);
-    let s = side.get(parent.table()).unwrap_or(&empty);
-    let by_id: HashMap<i64, (&String, &Entity)> = s
-        .iter()
-        .filter_map(|(k, e)| e.id.map(|i| (i, (k, e))))
-        .collect();
-    let mut out = BTreeMap::new();
-    for (old, be) in b {
-        let Some((new, se)) = be.id.and_then(|i| by_id.get(&i)) else {
-            continue;
-        };
-        if *new != old
-            && !b.contains_key(*new)
-            && se.row.get("created_at") == be.row.get("created_at")
-        {
-            out.insert(old.clone(), ((*new).clone(), se.mtime));
-        }
-    }
-    out
-}
-
-/// A user, group or provider renamed on one side: apply the rename to the
-/// base and to the other side BEFORE the merge, so the rows match by name
-/// again. Then a concurrent edit of the row, or of a child row that names
-/// it (an identity login, a membership), merges instead of reading as
-/// "deleted on one side". Renamed differently on both sides: the newer
-/// rename wins (audited). A rename whose new name the other side already
-/// uses for another row is not applied (audited): the merge then sees a
-/// delete and a create.
-fn propagate_renames(
-    base: &mut Snapshot,
-    local: &mut Snapshot,
-    remote: &mut Snapshot,
-    conflicts: &mut Vec<MergeConflict>,
-) {
-    for parent in [Parent::Users, Parent::Groups, Parent::Providers] {
-        let (lr, rr) = (renames(base, local, parent), renames(base, remote, parent));
-        let olds: std::collections::BTreeSet<String> =
-            lr.keys().chain(rr.keys()).cloned().collect();
-        let free = |snap: &Snapshot, name: &str| {
-            !snap
-                .get(parent.table())
-                .is_some_and(|t| t.contains_key(name))
-        };
-        for old in olds {
-            let target = |new: &str| format!("{old} -> {new}");
-            match (lr.get(&old), rr.get(&old)) {
-                (Some((ln, _)), Some((rn, _))) if ln == rn => {
-                    rename_parent(base, parent, &old, ln);
-                }
-                (Some((ln, lm)), Some((rn, rm))) => {
-                    let (win, lose_side, lose_name) = if local_mtime_is_newer(*lm, *rm) {
-                        (ln, &mut *remote, rn)
-                    } else {
-                        (rn, &mut *local, ln)
-                    };
-                    if free(lose_side, win) {
-                        rename_parent(lose_side, parent, lose_name, win);
-                        rename_parent(base, parent, &old, win);
-                    }
-                    conflicts.push(MergeConflict {
-                        table: parent.table(),
-                        target: target(win),
-                        resolution: "renamed",
-                    });
-                }
-                (Some((new, _)), None) | (None, Some((new, _))) => {
-                    let other = if lr.contains_key(&old) {
-                        &mut *remote
-                    } else {
-                        &mut *local
-                    };
-                    if free(other, new) {
-                        rename_parent(other, parent, &old, new);
-                        rename_parent(base, parent, &old, new);
-                    } else {
-                        conflicts.push(MergeConflict {
-                            table: parent.table(),
-                            target: target(new),
-                            resolution: "rename-collision",
-                        });
-                    }
-                }
-                (None, None) => {}
-            }
         }
     }
 }
@@ -1086,26 +1072,29 @@ pub(crate) fn access_key_suffixed_name(
     super::users::first_free_user_name(&format!("{name}-{tag}"), taken)
 }
 
-/// Two different users with one name: both sides created a user `name` that
-/// the base does not have, with different access keys (for example two IdP
-/// people with one display name whose first logins land on two nodes). They
-/// are two users. The one whose access key sorts later is renamed with
-/// [`access_key_suffixed_name`] on its side, children included, so every
-/// node picks the same name. Without a base file, an equal `created_at`
-/// means one user whose key changed (a rotation), not two users.
-fn split_same_name_users(
+/// Two different users under one uid: both sides created a user uid that the
+/// base does not have, with different access keys (two IdP people with one
+/// display name whose first sign-ins land on two nodes before the v32 upgrade
+/// gave both `n_uid(users, name)`). They are two users. The LOCAL row moves to
+/// [`split_uid`] with its local child rows: it is not published (the base
+/// lacks the uid), so no other node holds it, and the remote row keeps the
+/// uid that other nodes already hold. Without a base file, an equal
+/// `created_at` means one user whose key changed (a rotation), not two users.
+/// A split uid that a row already holds on either side refuses the merge.
+fn split_same_uid_users(
     base: &Snapshot,
     has_base: bool,
     local: &mut Snapshot,
-    remote: &mut Snapshot,
+    remote: &Snapshot,
     conflicts: &mut Vec<MergeConflict>,
-) {
+) -> Result<(), ConfigDbError> {
+    let empty = BTreeMap::new();
     let users = |s: &Snapshot| s.get("users").cloned().unwrap_or_default();
-    let (b, l, r) = (users(base), users(local), users(remote));
-    let mut taken: HashSet<String> = b.keys().chain(l.keys()).chain(r.keys()).cloned().collect();
-    for (name, le) in &l {
-        let Some(re) = r.get(name) else { continue };
-        if b.contains_key(name) {
+    let (l, r) = (users(local), users(remote));
+    let b = base.get("users").unwrap_or(&empty);
+    for (uid, le) in &l {
+        let Some(re) = r.get(uid) else { continue };
+        if b.contains_key(uid) {
             continue;
         }
         let (lak, rak) = (
@@ -1116,80 +1105,138 @@ fn split_same_name_users(
         if lak == rak || same_row {
             continue;
         }
-        let (side, ak) = if lak > rak {
-            (&mut *local, lak)
-        } else {
-            (&mut *remote, rak)
+        let name = text(le.row.get("name"));
+        let new = split_uid(&name, &lak);
+        let held_by_other = |s: &BTreeMap<String, Entity>| {
+            s.get(&new)
+                .is_some_and(|e| text(e.row.get("access_key_id")) != lak)
         };
-        let new = access_key_suffixed_name(name, &ak, |c| taken.contains(c));
-        taken.insert(new.clone());
-        rename_parent(side, Parent::Users, name, &new);
+        if held_by_other(&l) || held_by_other(&r) {
+            return Err(ConfigDbError::MergeRefused {
+                row: format!("users {name}: the split uid {new} is taken by another user"),
+            });
+        }
+        move_uid(local, Parent::Users, uid, &new);
         conflicts.push(MergeConflict {
             table: "users",
-            target: format!("{name} -> {new}"),
+            target: format!("{name} (another node also has a user {name}; split)"),
             resolution: "renamed",
         });
     }
+    Ok(())
 }
 
-/// Pure three-way merge of every IAM table. `base = None` → an empty base,
-/// so the merge is a union (no deletes).
-pub(crate) fn merge_snapshots(
-    base: Option<&Snapshot>,
-    local: &Snapshot,
-    remote: &Snapshot,
-) -> MergeOutcome {
-    let empty = BTreeMap::new();
-    let has_base = base.is_some();
-    let mut base = base.cloned().unwrap_or_default();
-    let original_base = base.clone();
-    let (mut local, mut remote) = (local.clone(), remote.clone());
-    let mut conflicts = Vec::new();
-    propagate_renames(&mut base, &mut local, &mut remote, &mut conflicts);
-    split_same_name_users(&base, has_base, &mut local, &mut remote, &mut conflicts);
-    let mut merged = Merged::new();
-    for spec in SPECS {
-        let get = |s: &'static str, snap: &Snapshot| -> BTreeMap<String, Entity> {
-            snap.get(s).cloned().unwrap_or_else(|| empty.clone())
-        };
-        let t = merge_table(
-            spec,
-            &get(spec.table, &base),
-            &get(spec.table, &local),
-            &get(spec.table, &remote),
-            &mut conflicts,
-        );
-        merged.insert(spec.table, t);
+/// Pure: the name a row takes when another row keeps its name:
+/// `<name>-<8 hex of sha256(uid)>`, then `<name>-<32 hex>`, then `-2`, `-3`,
+/// ..., cut to [`crate::names::NAME_MAX_LEN`] characters. A function of the uid,
+/// so every node picks the same name.
+pub(crate) fn uid_suffixed_name(name: &str, uid: &str, taken: impl Fn(&str) -> bool) -> String {
+    use sha2::{Digest, Sha256};
+    let tag = hex::encode(Sha256::digest(uid.as_bytes()));
+    let fit = |suffix: &str| {
+        let keep = crate::names::NAME_MAX_LEN.saturating_sub(suffix.chars().count());
+        let head: String = name.chars().take(keep).collect();
+        format!("{head}{suffix}")
+    };
+    let short = fit(&format!("-{}", &tag[..8]));
+    if !taken(&short) {
+        return short;
     }
+    let long = format!("-{tag}");
+    let first = fit(&long);
+    if !taken(&first) {
+        return first;
+    }
+    (2u64..)
+        .map(|n| fit(&format!("{long}-{n}")))
+        .find(|c| !taken(c))
+        .expect("an unbounded range always yields a free name")
+}
 
-    // Two users renamed or re-keyed on two nodes can end up with one access
-    // key. The key is unique and one identity must own it: the newer row
-    // keeps it. The older row is DISABLED with a stand-in key, never deleted,
-    // so its name, secret, permissions and memberships survive for an admin
-    // to re-key (a delete here would silently lose a user).
-    if let Some(users) = merged.get_mut("users") {
-        let mut owner: HashMap<String, (String, i64)> = HashMap::new();
-        let mut losers: Vec<(String, String)> = Vec::new();
-        for (name, (e, _)) in users.iter() {
-            let ak = text(e.row.get("access_key_id"));
-            match owner.get(&ak) {
-                Some((kept, mtime)) if *mtime >= e.mtime => {
-                    losers.push((name.clone(), kept.clone()))
+/// Sort index of a row in [`resolve_unique`]: (not name-bound, created_at, uid).
+type KeeperOrder = (bool, String, String);
+
+/// Rows that share one value, by that value.
+type Contenders = BTreeMap<String, Vec<(String, KeeperOrder)>>;
+
+/// Pure: the keeper order of rows that share a unique value: a name-bound row
+/// first (its uid is the uid of its own name), then the older `created_at`,
+/// then the smaller uid. One order for names and access keys.
+fn keeper_order(table: &str, uid: &str, e: &Entity) -> KeeperOrder {
+    let name = text(e.row.get("name"));
+    (
+        n_uid(table, &name) != uid,
+        text(e.row.get("created_at")),
+        uid.to_string(),
+    )
+}
+
+/// THE rule for unique columns after a merge: rows of different uids that share
+/// a name keep the first by [`keeper_order`]; every other one takes
+/// [`uid_suffixed_name`]. Users that share an access key: the first keeps it,
+/// every other one is DISABLED with a stand-in key, never deleted.
+fn resolve_unique(merged: &mut Merged, conflicts: &mut Vec<MergeConflict>) {
+    for (table, noun) in [
+        ("users", "user"),
+        ("groups", "group"),
+        ("auth_providers", "provider"),
+    ] {
+        let Some(rows) = merged.get_mut(table) else {
+            continue;
+        };
+        let mut by_name: Contenders = BTreeMap::new();
+        for (uid, (e, _)) in rows.iter() {
+            by_name
+                .entry(text(e.row.get("name")))
+                .or_default()
+                .push((uid.clone(), keeper_order(table, uid, e)));
+        }
+        let mut taken: HashSet<String> = by_name.keys().cloned().collect();
+        for (name, mut group) in by_name {
+            if group.len() < 2 {
+                continue;
+            }
+            group.sort_by(|a, b| a.1.cmp(&b.1));
+            for (uid, _) in group.into_iter().skip(1) {
+                let new = uid_suffixed_name(&name, &uid, |c| taken.contains(c));
+                taken.insert(new.clone());
+                if let Some((e, _)) = rows.get_mut(&uid) {
+                    e.row.insert("name".into(), Value::Text(new.clone()));
                 }
-                Some((other, _)) => {
-                    losers.push((other.clone(), name.clone()));
-                    owner.insert(ak, (name.clone(), e.mtime));
-                }
-                None => {
-                    owner.insert(ak, (name.clone(), e.mtime));
-                }
+                conflicts.push(MergeConflict {
+                    table,
+                    target: format!(
+                        "{noun} {name} (another node also has a {noun} {name}) is now {new}"
+                    ),
+                    resolution: "name-taken",
+                });
             }
         }
-        for (loser, winner) in losers {
-            let Some((e, _)) = users.get_mut(&loser) else {
+    }
+    let Some(users) = merged.get_mut("users") else {
+        return;
+    };
+    let mut by_key: Contenders = BTreeMap::new();
+    for (uid, (e, _)) in users.iter() {
+        by_key
+            .entry(text(e.row.get("access_key_id")))
+            .or_default()
+            .push((uid.clone(), keeper_order("users", uid, e)));
+    }
+    for (ak, mut group) in by_key {
+        if group.len() < 2 {
+            continue;
+        }
+        group.sort_by(|a, b| a.1.cmp(&b.1));
+        let winner = users
+            .get(&group[0].0)
+            .map(|(e, _)| text(e.row.get("name")))
+            .unwrap_or_default();
+        for (uid, _) in group.into_iter().skip(1) {
+            let Some((e, _)) = users.get_mut(&uid) else {
                 continue;
             };
-            let ak = text(e.row.get("access_key_id"));
+            let loser = text(e.row.get("name"));
             e.row.insert(
                 "access_key_id".into(),
                 Value::Text(duplicate_key_stand_in(&loser, &ak)),
@@ -1201,6 +1248,37 @@ pub(crate) fn merge_snapshots(
                 resolution: "disabled",
             });
         }
+    }
+}
+
+/// Pure three-way merge of every IAM table. `base = None` → an empty base,
+/// so the merge is a union (no deletes).
+pub(crate) fn merge_snapshots(
+    base: Option<&Snapshot>,
+    local: &Snapshot,
+    remote: &Snapshot,
+) -> Result<MergeOutcome, ConfigDbError> {
+    let empty = BTreeMap::new();
+    let has_base = base.is_some();
+    let base = base.cloned().unwrap_or_default();
+    let (mut local, remote) = (local.clone(), remote.clone());
+    let mut conflicts = Vec::new();
+    split_same_uid_users(&base, has_base, &mut local, &remote, &mut conflicts)?;
+    let labels = Labels::of(&[&local, &remote, &base]);
+    let mut merged = Merged::new();
+    for spec in SPECS {
+        let get = |s: &'static str, snap: &Snapshot| -> BTreeMap<String, Entity> {
+            snap.get(s).cloned().unwrap_or_else(|| empty.clone())
+        };
+        let t = merge_table(
+            spec,
+            &get(spec.table, &base),
+            &get(spec.table, &local),
+            &get(spec.table, &remote),
+            &labels,
+            &mut conflicts,
+        );
+        merged.insert(spec.table, t);
     }
 
     // Drop rows whose referenced row is gone (what ON DELETE CASCADE would do).
@@ -1230,14 +1308,16 @@ pub(crate) fn merge_snapshots(
             if !keep && !unchanged {
                 conflicts.push(MergeConflict {
                     table: spec.table,
-                    target: conflict_target(spec, e),
+                    target: conflict_target(spec, e, &labels),
                     resolution: "deleted",
                 });
             }
             keep
         });
     }
-    MergeOutcome::settle(&original_base, merged, conflicts, local, remote)
+    Ok(MergeOutcome::settle(
+        &base, merged, conflicts, local, remote, &labels,
+    ))
 }
 
 /// Pure: the id each merged row gets. Remote id when the remote has the row;
@@ -1299,8 +1379,7 @@ fn insert_row(
     Ok(conn.last_insert_rowid())
 }
 
-/// Replace the local IAM tables with `merged`. Runs inside the caller's
-/// transaction. Returns the new name → id map per parent table.
+/// The id each merged row gets, by table then by logical key.
 type IdPlan = BTreeMap<&'static str, BTreeMap<String, Option<i64>>>;
 
 fn plan_ids(merged: &Merged, local: &Snapshot, remote: &Snapshot) -> IdPlan {
@@ -1318,6 +1397,8 @@ fn plan_ids(merged: &Merged, local: &Snapshot, remote: &Snapshot) -> IdPlan {
         .collect()
 }
 
+/// Replace the local IAM tables with `merged`. Runs inside the caller's
+/// transaction. Returns the new uid → id map per parent table.
 fn write_merged(
     conn: &Connection,
     merged: &Merged,
@@ -1342,10 +1423,10 @@ fn write_merged(
             let mut row = e.row.clone();
             for (col, parent) in spec.fks {
                 let Some(v) = row.get_mut(*col) else { continue };
-                let Value::Text(name) = &*v else { continue };
-                let Some(id) = ids.get(parent).and_then(|m| m.get(name)).copied() else {
+                let Value::Text(uid) = &*v else { continue };
+                let Some(id) = ids.get(parent).and_then(|m| m.get(uid)).copied() else {
                     return Err(ConfigDbError::MergeRefused {
-                        row: format!("{} {key} -> {} {name}", spec.table, parent.table()),
+                        row: format!("{} {key} -> {} {uid}", spec.table, parent.table()),
                     });
                 };
                 *v = Value::Integer(id);
@@ -1384,32 +1465,52 @@ fn write_merged(
     Ok(ids)
 }
 
-/// Pure: the local user ids that no longer name the same user. A user is
-/// followed through the renames the merge applied (`prepared`, same ids as
-/// `local`); its id is stale when the user is gone, moved to another id, or
-/// the row at its name is another user (a different `created_at`).
+/// Pure: the local user ids whose live sessions must end: the user is gone,
+/// moved to another id, renamed by `resolve_unique`, disabled by the merge, or
+/// is linked to a provider that the merge renamed (a session names its provider).
 fn stale_user_ids(
     local: &Snapshot,
-    prepared: &Snapshot,
+    remote: &Snapshot,
     merged: &Merged,
     new_ids: Option<&HashMap<String, i64>>,
 ) -> Vec<i64> {
-    let by_id: HashMap<i64, &String> = prepared
-        .get("users")
+    let col = |e: &Entity, c: &str| e.row.get(c).cloned();
+    let renamed_providers: HashSet<&String> = local
+        .get("auth_providers")
         .into_iter()
         .flatten()
-        .filter_map(|(k, e)| e.id.map(|i| (i, k)))
+        .filter(|(uid, e)| {
+            merged
+                .get("auth_providers")
+                .and_then(|t| t.get(*uid))
+                .is_some_and(|(m, _)| col(m, "name") != col(e, "name"))
+        })
+        .map(|(uid, _)| uid)
+        .collect();
+    let linked: HashSet<String> = merged
+        .get("external_identities")
+        .into_iter()
+        .flatten()
+        .filter(|(_, (e, _))| renamed_providers.contains(&text(e.row.get("provider_id"))))
+        .map(|(_, (e, _))| text(e.row.get("user_id")))
         .collect();
     let mut out = Vec::new();
-    for (name, e) in local.get("users").into_iter().flatten() {
+    for (uid, e) in local.get("users").into_iter().flatten() {
         let Some(old) = e.id else { continue };
-        let key = by_id.get(&old).copied().unwrap_or(name);
-        let now = new_ids.and_then(|m| m.get(key)).copied();
-        let same_person = merged
+        let now = new_ids.and_then(|m| m.get(uid)).copied();
+        let peer_name = remote
             .get("users")
-            .and_then(|t| t.get(key))
-            .is_some_and(|(m, _)| m.row.get("created_at") == e.row.get("created_at"));
-        if now != Some(old) || !same_person {
+            .and_then(|t| t.get(uid))
+            .map(|r| col(r, "name"));
+        let kept = merged
+            .get("users")
+            .and_then(|t| t.get(uid))
+            .is_some_and(|(m, _)| {
+                (col(m, "name") == col(e, "name") || Some(col(m, "name")) == peer_name)
+                    && !(col(e, "enabled") == Some(Value::Integer(1))
+                        && col(m, "enabled") != Some(Value::Integer(1)))
+            });
+        if now != Some(old) || !kept || linked.contains(uid) {
             out.push(old);
         }
     }
@@ -1508,7 +1609,7 @@ impl ConfigDb {
                     [remote_gen],
                 )?;
                 let local = read_snapshot(&self.conn, "main")?;
-                let out = merge_snapshots(base.as_ref(), &local, &remote);
+                let out = merge_snapshots(base.as_ref(), &local, &remote)?;
                 let mut report = MergeReport {
                     conflicts: out.conflicts,
                     remote_generation: remote_gen,
@@ -1521,7 +1622,7 @@ impl ConfigDb {
                     let ids = write_merged(&self.conn, &merged, &plan)?;
                     report.changed = true;
                     report.stale_user_ids =
-                        stale_user_ids(&local, &out.local, &merged, ids.get(&Parent::Users));
+                        stale_user_ids(&local, &out.remote, &merged, ids.get(&Parent::Users));
                 }
                 self.conn.execute(
                     "INSERT INTO main.session_revocations (identity, revoked_since)
@@ -2295,10 +2396,15 @@ mod tests {
         let b = read_snapshot(&base.conn, "main").unwrap();
         let l = read_snapshot(&local.conn, "main").unwrap();
         let r = read_snapshot(&remote.conn, "main").unwrap();
-        let o1 = merge_snapshots(Some(&b), &l, &r);
-        let o2 = merge_snapshots(Some(&b), &r, &l);
+        let o1 = merge_snapshots(Some(&b), &l, &r).unwrap();
+        let o2 = merge_snapshots(Some(&b), &r, &l).unwrap();
         let (m1, c1, m2, c2) = (o1.merged, o1.conflicts, o2.merged, o2.conflicts);
-        let keys = |m: &Merged| m["users"].keys().cloned().collect::<Vec<_>>();
+        let keys = |m: &Merged| {
+            m["users"]
+                .values()
+                .map(|(e, _)| text(e.row.get("name")))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(keys(&m1), vec!["u3"]);
         assert_eq!(keys(&m1), keys(&m2));
         assert!(c1.is_empty() && c2.is_empty());
@@ -2601,30 +2707,11 @@ mod review3_tests {
                 "two IdP subjects are bound to one IAM user after the merge"
             );
         }
-        // The later access key takes the suffixed name, on every node.
-        assert_eq!(names(&local), vec!["Alex", "Alex-ad0917ea"]);
-        let iy = local.find_external_identity(p, "sub-y").unwrap().unwrap();
-        assert_eq!(user_id(&local, "Alex-ad0917ea"), iy.user_id);
-    }
-
-    /// The split is symmetric: the node on the other side picks the same names.
-    #[test]
-    fn a_same_name_split_picks_one_name_on_both_nodes() {
-        let t = trio(|_| {});
-        let (base, local, remote) = (open(&t.base), open(&t.local), open(&t.remote));
-        local
-            .create_external_user("Alex", "AKAAAAAA1", "s")
-            .unwrap();
-        remote
-            .create_external_user("Alex", "AKBBBBBB1", "s")
-            .unwrap();
-        let b = read_snapshot(&base.conn, "main").unwrap();
-        let l = read_snapshot(&local.conn, "main").unwrap();
-        let r = read_snapshot(&remote.conn, "main").unwrap();
-        let keys = |o: MergeOutcome| o.merged["users"].keys().cloned().collect::<Vec<_>>();
-        let a = keys(merge_snapshots(Some(&b), &l, &r));
-        assert_eq!(a, vec!["Alex", "Alex-45b33b94"]);
-        assert_eq!(a, keys(merge_snapshots(Some(&b), &r, &l)));
+        // One row keeps the name; the other takes a suffixed name.
+        let n = names(&local);
+        assert_eq!(n.len(), 2);
+        assert_eq!(n[0], "Alex");
+        assert!(n[1].starts_with("Alex-"), "{n:?}");
     }
 
     /// A key rotation (the old key leaked) on node A and a later permission
@@ -2724,14 +2811,16 @@ mod review3_tests {
     }
 
     /// Two nodes give one access key to two users (two rotations to one
-    /// imported key): the key is unique, so one row must give it up. That row
-    /// is disabled, never deleted: its name, permissions and memberships stay.
+    /// imported key): the key is unique, so one row must give it up. The newer
+    /// row is disabled, never deleted: its name, permissions and memberships stay.
     #[test]
-    fn a_duplicate_access_key_disables_the_older_user_and_keeps_it() {
+    fn a_duplicate_access_key_disables_the_newer_user_and_keeps_it() {
         let t = trio(|db| {
-            db.create_user("u1", "AKU1000000001", "s1", true, &[perm("a/*")])
+            db.create_user("u1", "AKU1000000001", "s1", true, &[])
                 .unwrap();
-            db.create_user("u2", "AKU2000000001", "s2", true, &[])
+            // `created_at` has second resolution.
+            std::thread::sleep(std::time::Duration::from_millis(1100));
+            db.create_user("u2", "AKU2000000001", "s2", true, &[perm("a/*")])
                 .unwrap();
         });
         let local = open(&t.local);
@@ -2764,10 +2853,10 @@ mod review3_tests {
         let users = local.load_users().unwrap();
         let u1 = users.iter().find(|u| u.name == "u1").unwrap();
         let u2 = users.iter().find(|u| u.name == "u2").unwrap();
-        assert!(u2.enabled && u2.access_key_id == "AKSHARED00001");
-        assert!(!u1.enabled, "the older holder of the key must be disabled");
-        assert_ne!(u1.access_key_id, "AKSHARED00001");
-        assert_eq!(u1.permissions[0].resources, vec!["a/*"]);
+        assert!(u1.enabled && u1.access_key_id == "AKSHARED00001");
+        assert!(!u2.enabled, "the newer holder of the key must be disabled");
+        assert_ne!(u2.access_key_id, "AKSHARED00001");
+        assert_eq!(u2.permissions[0].resources, vec!["a/*"]);
         assert!(
             report
                 .conflicts
@@ -2777,8 +2866,8 @@ mod review3_tests {
             report.conflicts
         );
         // Every node derives the same stand-in key.
-        let stand_in = u1.access_key_id.clone();
-        assert_eq!(stand_in, duplicate_key_stand_in("u1", "AKSHARED00001"));
+        let stand_in = u2.access_key_id.clone();
+        assert_eq!(stand_in, duplicate_key_stand_in("u2", "AKSHARED00001"));
     }
 
     /// The peer renames a user while this node adds it to a group and edits
@@ -2857,7 +2946,7 @@ mod review3_tests {
             .unwrap();
         assert_eq!(names(&local), vec!["robert"]);
         assert_eq!(report.conflicts.len(), 1, "{:?}", report.conflicts);
-        assert_eq!(report.conflicts[0].resolution, "renamed");
+        assert_eq!(report.conflicts[0].resolution, "remote");
     }
 
     /// No merge base (the first sync after the upgrade, or a base that a
@@ -2972,3 +3061,7 @@ mod login_tests;
 #[cfg(test)]
 #[path = "iam_merge_login_unit_tests.rs"]
 mod login_unit_tests;
+
+#[cfg(test)]
+#[path = "iam_merge_uid_tests.rs"]
+mod uid_tests;

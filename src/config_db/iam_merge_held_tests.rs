@@ -135,6 +135,17 @@ fn user_id(db: &ConfigDb, name: &str) -> i64 {
         .id
 }
 
+/// The uid of the row `name` of `table`.
+fn uid(db: &ConfigDb, table: &str, name: &str) -> String {
+    db.conn
+        .query_row(
+            &format!("SELECT uid FROM {table} WHERE name = ?1"),
+            [name],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
 fn held_count(db: &ConfigDb) -> i64 {
     db.conn
         .query_row("SELECT count(*) FROM iam_held_rows", [], |r| r.get(0))
@@ -234,6 +245,7 @@ fn a_peer_member_and_group_edit_are_held() {
         )
         .unwrap();
     }
+    let u1 = uid(&open(&t.local), "users", "u1");
     merge(&t);
     let l = open(&t.local);
     assert_eq!(
@@ -242,7 +254,12 @@ fn a_peer_member_and_group_edit_are_held() {
         "the peer's group edit is lost"
     );
     assert_eq!(
-        place(&l, MEMBER, "group_members", "\"user_id\":\"u1\""),
+        place(
+            &l,
+            MEMBER,
+            "group_members",
+            &format!("\"user_id\":\"{u1}\"")
+        ),
         "held",
         "the peer's membership is lost"
     );
@@ -276,13 +293,24 @@ fn a_user_deleted_here_keeps_a_peer_admin_membership_aside() {
     }
     merge(&t);
     let l = open(&t.local);
+    let (auditors, eng) = (uid(&l, "groups", "auditors"), uid(&l, "groups", "eng"));
     assert_eq!(
-        place(&l, MEMBER, "group_members", "\"group_id\":\"auditors\""),
+        place(
+            &l,
+            MEMBER,
+            "group_members",
+            &format!("\"group_id\":\"{auditors}\"")
+        ),
         "held",
         "the admin membership is lost"
     );
     assert_eq!(
-        place(&l, MEMBER, "group_members", "\"group_id\":\"eng\""),
+        place(
+            &l,
+            MEMBER,
+            "group_members",
+            &format!("\"group_id\":\"{eng}\"")
+        ),
         "lost",
         "a sign-in membership is made again by a sign-in"
     );
@@ -369,6 +397,7 @@ fn a_user_renamed_on_a_peer_and_deleted_here_is_held() {
         l.delete_user(&CheckedDelete::for_tests(user_id(&l, "alice")))
             .unwrap();
     }
+    let alice = uid(&open(&t.remote), "users", "alice");
     {
         let r = open(&t.remote);
         r.update_user_with_keys(
@@ -387,9 +416,15 @@ fn a_user_renamed_on_a_peer_and_deleted_here_is_held() {
         "held",
         "the rename is lost"
     );
+    // The peer did not change the membership: the base holds it, so the delete covers it.
     assert_eq!(
-        place(&l, MEMBER, "group_members", "\"user_id\":\"alice2\""),
-        "held"
+        place(
+            &l,
+            MEMBER,
+            "group_members",
+            &format!("\"user_id\":\"{alice}\"")
+        ),
+        "lost"
     );
     assert_eq!(count(&l, USER, "alice2") + count(&l, USER, "alice"), 0);
 }
@@ -666,15 +701,33 @@ fn a_discard_can_come_back_once_in_one_race() {
 #[test]
 fn a_restore_on_one_node_beats_a_discard_on_another() {
     let c = Cluster::new(2, |db| {
-        db.create_group("eng", "", &[]).unwrap();
+        let g = db.create_group("eng", "", &[]).unwrap();
+        db.create_group_mapping_rule(&rule(None, "v0.example", g.id))
+            .unwrap();
     });
     {
         let db = c.db(1);
-        db.create_group_mapping_rule(&rule(None, "acme.example", group_id(&db, "eng")))
-            .unwrap();
+        let id = db.load_group_mapping_rules().unwrap()[0].id;
+        db.update_group_mapping_rule(
+            &CheckedRow::for_tests(id),
+            &UpdateMappingRuleRequest {
+                provider_id: None,
+                priority: None,
+                match_type: None,
+                match_field: None,
+                match_value: Some("acme.example".into()),
+                group_id: None,
+            },
+        )
+        .unwrap();
     }
     c.upload(1);
-    delete_group(&c.db(0), "eng");
+    {
+        let db = c.db(0);
+        let id = db.load_group_mapping_rules().unwrap()[0].id;
+        db.delete_group_mapping_rule(&CheckedRow::for_tests(id))
+            .unwrap();
+    }
     c.pull(0);
     c.upload(0);
     c.pull(1);
@@ -683,16 +736,7 @@ fn a_restore_on_one_node_beats_a_discard_on_another() {
         .conn
         .query_row("SELECT hold_key FROM iam_held_rows", [], |r| r.get(0))
         .unwrap();
-    {
-        let db = c.db(0);
-        let refused = db.restore_held_row(&key).unwrap_err();
-        assert!(
-            refused.to_string().contains("Group eng does not exist"),
-            "{refused}"
-        );
-        db.create_group("eng", "", &[]).unwrap();
-        db.restore_held_row(&key).unwrap().unwrap();
-    }
+    c.db(0).restore_held_row(&key).unwrap().unwrap();
     c.db(1).discard_held_row(&key).unwrap().unwrap();
     c.upload(1);
     c.pull(0);
@@ -725,11 +769,11 @@ fn held_rows_list_with_a_named_line_and_why_a_restore_waits() {
     assert_eq!(rows[0].kind, "mapping_rule");
     assert_eq!(
         rows[0].label,
-        "Sign-in mapping rule email domain acme.example → group eng"
+        "Sign-in mapping rule email domain acme.example → group a deleted group"
     );
     assert_eq!(
         rows[0].blocked_by.as_deref(),
-        Some("Group eng does not exist. Create it first, or discard this change.")
+        Some("The group this change was for no longer exists. Discard this change.")
     );
 }
 
@@ -763,7 +807,7 @@ fn held_rows_in_declarative_mode_say_why_a_restore_is_off() {
         &db,
         "group_mapping_rules:a",
         "group_mapping_rules",
-        &held_rule_payload("eng"),
+        &held_rule_payload(&uid(&db, "groups", "eng")),
     );
     assert_eq!(db.load_held_rows(IamMode::Gui).unwrap()[0].blocked_by, None);
     let rows = db.load_held_rows(IamMode::Declarative).unwrap();
@@ -786,11 +830,12 @@ fn an_unreadable_held_row_is_listed_apart_and_never_restored() {
         &db,
         "group_mapping_rules:a",
         "group_mapping_rules",
-        &held_rule_payload("eng"),
+        &held_rule_payload(&uid(&db, "groups", "eng")),
     );
     seed_held(&db, "group_members:b", "group_members", "not json");
     seed_held(&db, "group_members:c", "group_members", r#"{"row": 7}"#);
-    let unknown = held_rule_payload("eng").replace("group_mapping_rules", "later_table");
+    let unknown =
+        held_rule_payload(&uid(&db, "groups", "eng")).replace("group_mapping_rules", "later_table");
     seed_held(&db, "later_table:d", "later_table", &unknown);
     let rows = db.load_held_rows(IamMode::Gui).unwrap();
     let kinds: Vec<(&str, &str)> = rows.iter().map(|r| (r.key.as_str(), r.kind)).collect();
@@ -825,7 +870,7 @@ fn a_held_group_names_every_permission_its_restore_grants_again() {
     let db = open(&dir.path().join("g.db"));
     let group = serde_json::json!({
         "table": "groups",
-        "row": { "name": "eng", "description": "" },
+        "row": { "uid": n_uid("groups", "eng"), "name": "eng", "description": "" },
         "children": [
             { "effect": "Allow", "actions": "[\"read\",\"list\"]", "resources": "[\"releases/*\"]" },
             { "effect": "Deny", "actions": "[\"delete\"]", "resources": "[\"*\"]",
@@ -838,7 +883,9 @@ fn a_held_group_names_every_permission_its_restore_grants_again() {
         &db,
         "groups:b",
         "groups",
-        r#"{"row": {"name": "ops", "description": null}, "children": []}"#,
+        &serde_json::json!({ "row": { "uid": n_uid("groups", "ops"), "name": "ops",
+            "description": null }, "children": [] })
+        .to_string(),
     );
     let rows = db.load_held_rows(IamMode::Gui).unwrap();
     assert_eq!(
@@ -889,12 +936,14 @@ fn a_held_row_with_a_missing_or_mistyped_column_is_unreadable() {
     let dir = tempfile::tempdir().unwrap();
     let db = open(&dir.path().join("c.db"));
     let group = |child: Value| {
-        serde_json::json!({ "row": { "name": "eng", "description": "" }, "children": [child] })
-            .to_string()
+        serde_json::json!({ "row": { "uid": n_uid("groups", "eng"), "name": "eng",
+            "description": "" }, "children": [child] })
+        .to_string()
     };
     let ok_child = serde_json::json!({ "effect": "Deny", "actions": "[\"delete\"]",
         "resources": "[\"prod/*\"]", "conditions_json": null });
-    let mut rule = serde_json::json!({ "row": { "group_id": "eng", "match_field": "email",
+    let eng_uid = n_uid("groups", "eng");
+    let mut rule = serde_json::json!({ "row": { "group_id": eng_uid, "match_field": "email",
         "match_type": "email_domain", "match_value": "acme.example", "priority": 0,
         "provider_id": null } });
     let rule_with = |edit: &dyn Fn(&mut Map<String, Value>)| {
@@ -964,11 +1013,24 @@ fn a_held_row_with_a_missing_or_mistyped_column_is_unreadable() {
         ),
         (
             "groups",
-            r#"{"row": {"name": "eng", "description": ""}}"#.to_string(),
+            serde_json::json!({ "row": { "uid": eng_uid, "name": "eng", "description": "" } })
+                .to_string(),
         ),
         (
             "groups",
-            r#"{"row": {"description": ""}, "children": []}"#.to_string(),
+            serde_json::json!({ "row": { "uid": eng_uid, "description": "" }, "children": [] })
+                .to_string(),
+        ),
+        (
+            "groups",
+            serde_json::json!({ "row": { "name": "eng", "description": "" }, "children": [] })
+                .to_string(),
+        ),
+        (
+            "groups",
+            serde_json::json!({ "row": { "uid": "eng", "name": "eng", "description": "" },
+                "children": [] })
+            .to_string(),
         ),
         (
             "group_mapping_rules",
@@ -1013,7 +1075,8 @@ fn a_held_row_with_a_missing_or_mistyped_column_is_unreadable() {
         // The admin API refuses each of these, so a restore refuses them too.
         (
             "groups",
-            serde_json::json!({ "row": { "name": "bad name!", "description": "" },
+            serde_json::json!({ "row": { "uid": n_uid("groups", "bad name!"),
+                "name": "bad name!", "description": "" },
                 "children": [ok_child.clone()] })
             .to_string(),
         ),
@@ -1104,7 +1167,7 @@ fn a_held_row_with_a_key_that_is_not_text_is_listed_and_discarded() {
 fn held_group_payload(name: &str, actions: &str, resource: &str) -> String {
     serde_json::json!({
         "table": "groups",
-        "row": { "name": name, "description": "" },
+        "row": { "uid": n_uid("groups", name), "name": name, "description": "" },
         "children": [ { "effect": "Allow", "actions": format!("[\"{actions}\"]"),
                         "resources": format!("[\"{resource}\"]"), "conditions_json": null } ],
     })
@@ -1303,7 +1366,7 @@ mod property {
             local in snapshot(),
             remote in snapshot(),
         ) {
-            let out = merge_snapshots(Some(&base), &local, &remote);
+            let out = merge_snapshots(Some(&base), &local, &remote).unwrap();
             let held: HashSet<String> = out.merged[HELD_TABLE]
                 .values()
                 .map(|(e, _)| text_of(&e.row, "payload"))
@@ -1424,14 +1487,14 @@ mod property {
             let mut removed: HashSet<String> = HashSet::new();
             let mut clock = 10i64;
             let pull = |n: &mut Node, bucket: &(Snapshot, u64)| {
-                let out = merge_snapshots(Some(&n.base), &n.live, &bucket.0);
+                let out = merge_snapshots(Some(&n.base), &n.live, &bucket.0).unwrap();
                 n.live = into_snapshot(out.merged);
                 n.base = bucket.0.clone();
                 n.base_version = bucket.1;
             };
             let upload = |n: &mut Node, bucket: &mut (Snapshot, u64)| {
                 if n.base_version != bucket.1 {
-                    let out = merge_snapshots(Some(&n.base), &n.live, &bucket.0);
+                    let out = merge_snapshots(Some(&n.base), &n.live, &bucket.0).unwrap();
                     n.live = into_snapshot(out.merged);
                     n.base = bucket.0.clone();
                     n.base_version = bucket.1;

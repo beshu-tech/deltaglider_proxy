@@ -11,7 +11,15 @@
 //!   ids are kept where the backup has them, so external identities and live
 //!   OAuth sessions keep naming the same user.
 //! - [`IamRestoreMode::Merge`] adds what the DB does not have and keeps the
-//!   rest: users match by access key, groups and providers by name.
+//!   rest. A row with a `uid` matches by uid: a uid the DB holds keeps the
+//!   live row; a row whose name (or user access key) another uid holds is
+//!   skipped and listed, never written onto that row. A backup without uids
+//!   matches as before: users by access key, groups and providers by name.
+//!
+//! Every backup `uid` must have the stored form (`iam_merge::uid_is_valid`) and
+//! be unique per table, else nothing is written. A declarative restore runs the
+//! declarative reconcile after it, which gives the rows of the document the uid
+//! of their name.
 
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
@@ -38,6 +46,9 @@ pub struct IamBackup {
     /// External identities (v2+, optional for backward compat).
     #[serde(default)]
     pub external_identities: Vec<ExternalIdentity>,
+    /// The sync identity of each provider, by its backup `id` (schema v32+).
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub provider_uids: HashMap<i64, String>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -56,6 +67,9 @@ pub struct BackupUser {
     /// backups lack it: `local`.
     #[serde(default = "local_auth_source")]
     pub auth_source: String,
+    /// The sync identity (schema v32+); older backups lack it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uid: Option<String>,
 }
 
 fn local_auth_source() -> String {
@@ -71,6 +85,9 @@ pub struct BackupGroup {
     pub description: String,
     pub permissions: Vec<Permission>,
     pub member_ids: Vec<i64>,
+    /// The sync identity (schema v32+); older backups lack it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uid: Option<String>,
 }
 
 /// How a restore treats the IAM rows that the DB already holds.
@@ -128,6 +145,10 @@ pub struct ImportResult {
     /// or a matching (provider, external_sub) already exists.
     pub external_identities_skipped: u32,
     pub rules_created: u32,
+    /// Merge mode: backup rows that another identity of the DB holds by name or
+    /// access key; skipped with their memberships and links.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub other_identities: Vec<String>,
     /// Skipped because their group or provider is not imported, or an
     /// equal rule already exists (merge mode).
     pub rules_skipped: u32,
@@ -323,12 +344,80 @@ pub(super) fn insert_admin_user(
     ConfigDb::insert_permissions(conn, conn.last_insert_rowid(), &[admin])
 }
 
+/// Every backup uid has the stored form and is unique per table: else the
+/// restore is refused before any write.
+fn check_backup_uids(backup: &IamBackup) -> Result<(), ConfigDbError> {
+    let tables: [(&str, Vec<(&str, &str)>); 3] = [
+        (
+            "user",
+            backup
+                .users
+                .iter()
+                .filter_map(|u| u.uid.as_deref().map(|x| (u.name.as_str(), x)))
+                .collect(),
+        ),
+        (
+            "group",
+            backup
+                .groups
+                .iter()
+                .filter_map(|g| g.uid.as_deref().map(|x| (g.name.as_str(), x)))
+                .collect(),
+        ),
+        (
+            "provider",
+            backup
+                .auth_providers
+                .iter()
+                .filter_map(|p| {
+                    backup
+                        .provider_uids
+                        .get(&p.id)
+                        .map(|x| (p.name.as_str(), x.as_str()))
+                })
+                .collect(),
+        ),
+    ];
+    for (noun, rows) in tables {
+        let mut seen = HashSet::new();
+        for (name, uid) in rows {
+            if !super::iam_merge::uid_is_valid(uid) {
+                return Err(ConfigDbError::Refused(format!(
+                    "the IAM backup gives {noun} {name} the uid {uid:?}, which is not a valid uid"
+                )));
+            }
+            if !seen.insert(uid) {
+                return Err(ConfigDbError::Refused(format!(
+                    "the IAM backup gives the uid {uid} to more than one {noun}"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `(uid → id, name → uid)` of the rows of a table.
+type UidIds = (HashMap<String, i64>, HashMap<String, String>);
+
+/// [`UidIds`] of the rows of `table`.
+fn uid_ids(conn: &Connection, table: &str) -> Result<UidIds, ConfigDbError> {
+    debug_assert!(super::is_safe_sql_ident(table));
+    let rows: Vec<(i64, String, String)> = conn
+        .prepare(&format!("SELECT id, name, uid FROM {table}"))?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    let ids = rows.iter().map(|(id, _, u)| (u.clone(), *id)).collect();
+    let names = rows.into_iter().map(|(_, n, u)| (n, u)).collect();
+    Ok((ids, names))
+}
+
 fn restore_on(
     conn: &Connection,
     backup: &IamBackup,
     mode: IamRestoreMode,
     bootstrap_key: Option<&str>,
 ) -> Result<ImportResult, ConfigDbError> {
+    check_backup_uids(backup)?;
     let mut result = ImportResult::default();
     let before = user_keys(conn)?;
     let replace = mode == IamRestoreMode::Replace;
@@ -351,9 +440,23 @@ fn restore_on(
 
     // ── Groups (users reference them) ──
     let existing_groups = name_ids(conn, "groups")?;
+    let (group_uids, _) = uid_ids(conn, "groups")?;
     let mut group_ids_taken: HashSet<i64> = existing_groups.values().copied().collect();
     let mut group_id_map: HashMap<i64, i64> = HashMap::new();
     for bg in &backup.groups {
+        if let Some(&gid) = bg.uid.as_ref().and_then(|u| group_uids.get(u)) {
+            group_id_map.insert(bg.id, gid);
+            result.groups_skipped += 1;
+            continue;
+        }
+        if existing_groups.contains_key(&bg.name) && bg.uid.is_some() {
+            result.groups_skipped += 1;
+            result.other_identities.push(format!(
+                "group {} in the backup is another group than the live {}",
+                bg.name, bg.name
+            ));
+            continue;
+        }
         if let Some(&gid) = existing_groups.get(&bg.name) {
             group_id_map.insert(bg.id, gid);
             result.groups_skipped += 1;
@@ -375,8 +478,8 @@ fn restore_on(
         }
         let id = keep_id(replace, Some(bg.id), &group_ids_taken);
         conn.execute(
-            "INSERT INTO groups (id, name, description) VALUES (?1, ?2, ?3)",
-            params![id, bg.name, bg.description],
+            "INSERT INTO groups (id, name, description, uid) VALUES (?1, ?2, ?3, ?4)",
+            params![id, bg.name, bg.description, bg.uid],
         )?;
         let gid = conn.last_insert_rowid();
         ConfigDb::insert_group_permissions(conn, gid, &perms)?;
@@ -396,10 +499,16 @@ fn restore_on(
         .collect();
     let mut user_ids_taken: HashSet<i64> = existing_users.iter().map(|(id, _)| *id).collect();
     let mut taken_names: HashSet<String> = name_ids(conn, "users")?.into_keys().collect();
+    let (user_uids, _) = uid_ids(conn, "users")?;
     let mut user_id_map: HashMap<i64, i64> = HashMap::new();
     for bu in &backup.users {
-        if let Some(&uid) = existing_keys.get(&bu.access_key_id) {
-            user_id_map.insert(bu.id, uid);
+        let live = match &bu.uid {
+            // A backup with uids maps a user only onto the same identity.
+            Some(u) => user_uids.get(u),
+            None => existing_keys.get(&bu.access_key_id),
+        };
+        if let Some(&id) = live {
+            user_id_map.insert(bu.id, id);
         }
     }
     for bu in &backup.users {
@@ -416,8 +525,26 @@ fn restore_on(
             result.users_skipped += 1;
             continue;
         }
+        if bu.uid.as_ref().is_some_and(|u| user_uids.contains_key(u)) {
+            result.users_skipped += 1;
+            continue;
+        }
         if existing_keys.contains_key(&bu.access_key_id) {
             result.users_skipped += 1;
+            if bu.uid.is_some() {
+                result.other_identities.push(format!(
+                    "user {} in the backup is another user than the live holder of its access key",
+                    bu.name
+                ));
+            }
+            continue;
+        }
+        if bu.uid.is_some() && taken_names.contains(&bu.name) {
+            result.users_skipped += 1;
+            result.other_identities.push(format!(
+                "user {} in the backup is another user than the live {}",
+                bu.name, bu.name
+            ));
             continue;
         }
         let mut perms = bu.permissions.clone();
@@ -452,15 +579,16 @@ fn restore_on(
             }
         };
         conn.execute(
-            "INSERT INTO users (id, name, access_key_id, secret_access_key, enabled, auth_source) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO users (id, name, access_key_id, secret_access_key, enabled, auth_source, uid) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 id,
                 name,
                 bu.access_key_id,
                 secret,
                 enabled as i32,
-                bu.auth_source
+                bu.auth_source,
+                bu.uid
             ],
         )?;
         let uid = conn.last_insert_rowid();
@@ -497,9 +625,22 @@ fn restore_on(
 
     // ── Auth providers ──
     let existing_providers = name_ids(conn, "auth_providers")?;
+    let (provider_uids, _) = uid_ids(conn, "auth_providers")?;
     let mut provider_ids_taken: HashSet<i64> = existing_providers.values().copied().collect();
     let mut provider_id_map: HashMap<i64, i64> = HashMap::new();
     for bp in &backup.auth_providers {
+        let uid = backup.provider_uids.get(&bp.id);
+        if let Some(&pid) = uid.and_then(|u| provider_uids.get(u)) {
+            provider_id_map.insert(bp.id, pid);
+            continue;
+        }
+        if uid.is_some() && existing_providers.contains_key(bp.name.as_str()) {
+            result.other_identities.push(format!(
+                "provider {} in the backup is another provider than the live {}",
+                bp.name, bp.name
+            ));
+            continue;
+        }
         if let Some(&pid) = existing_providers.get(bp.name.as_str()) {
             provider_id_map.insert(bp.id, pid);
             continue;
@@ -511,8 +652,8 @@ fn restore_on(
         let id = keep_id(replace, Some(bp.id), &provider_ids_taken);
         conn.execute(
             "INSERT INTO auth_providers (id, name, provider_type, enabled, priority, \
-             display_name, client_id, client_secret, issuer_url, scopes, extra_config) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+             display_name, client_id, client_secret, issuer_url, scopes, extra_config, uid) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 id,
                 bp.name,
@@ -525,6 +666,7 @@ fn restore_on(
                 bp.issuer_url,
                 bp.scopes,
                 extra_json,
+                uid,
             ],
         )?;
         let pid = conn.last_insert_rowid();
@@ -693,6 +835,7 @@ mod tests {
 
     fn backup_user(id: i64, name: &str, key: &str, groups: Vec<i64>) -> BackupUser {
         BackupUser {
+            uid: None,
             id,
             name: name.into(),
             access_key_id: key.into(),
@@ -748,6 +891,7 @@ mod tests {
 
     fn engineering() -> BackupGroup {
         BackupGroup {
+            uid: None,
             id: 3,
             name: "Engineering".into(),
             description: String::new(),
@@ -762,6 +906,7 @@ mod tests {
     fn merge_restore_twice_keeps_one_copy_of_each_mapping_rule() {
         let (_d, db) = open();
         let backup = IamBackup {
+            provider_uids: Default::default(),
             version: 2,
             users: vec![backup_user(1, "dana", "AKDANA", vec![3])],
             groups: vec![engineering()],
@@ -808,6 +953,7 @@ mod tests {
     fn a_mapping_rule_with_a_missing_provider_is_skipped() {
         let (_d, db) = open();
         let backup = IamBackup {
+            provider_uids: Default::default(),
             version: 2,
             users: vec![backup_user(1, "dana", "AKDANA", vec![3])],
             groups: vec![engineering()],
@@ -834,6 +980,7 @@ mod tests {
             let mut env_ref = backup_user(2, "backup-bot", "AKENVREF", vec![]);
             env_ref.secret_access_key = "${env:BACKUP_BOT_SK}".into();
             let backup = IamBackup {
+                provider_uids: Default::default(),
                 version: 2,
                 users: vec![blank, env_ref, backup_user(3, "dana", "AKDANA", vec![])],
                 groups: vec![],
@@ -864,6 +1011,7 @@ mod tests {
         let mut blank = backup_user(1, "admin", "AKBLANK", vec![]);
         blank.secret_access_key = " ".into();
         let backup = IamBackup {
+            provider_uids: Default::default(),
             version: 2,
             users: vec![blank],
             groups: vec![],
@@ -893,6 +1041,7 @@ mod tests {
         let mut old_admin = backup_user(1, LEGACY_ADMIN, "AKOLDADMIN", vec![]);
         old_admin.enabled = false;
         let backup = IamBackup {
+            provider_uids: Default::default(),
             version: 2,
             users: vec![old_admin],
             groups: vec![],
@@ -952,6 +1101,7 @@ mod tests {
             conditions: Some(serde_json::json!({"StringNotLike": {"s3:prefix": ["a/*", "b/*"]}})),
         }];
         let backup = IamBackup {
+            provider_uids: Default::default(),
             version: 2,
             users: vec![dana],
             groups: vec![],
@@ -979,6 +1129,7 @@ mod tests {
         db.create_user("dana", "AKDANA", "s", true, &[perm()])
             .unwrap();
         let empty = IamBackup {
+            provider_uids: Default::default(),
             version: 2,
             users: vec![],
             groups: vec![],
@@ -1014,6 +1165,7 @@ mod tests {
         db.create_user("dana", "AKDANA", "s", true, &[perm()])
             .unwrap();
         let empty = IamBackup {
+            provider_uids: Default::default(),
             version: 2,
             users: vec![],
             groups: vec![],
@@ -1045,9 +1197,11 @@ mod tests {
         db.create_user("dana", "AKDANA", "s", true, &[perm()])
             .unwrap();
         let backup = IamBackup {
+            provider_uids: Default::default(),
             version: 2,
             users: vec![backup_user(7, "ci-uploader", "AKCI", vec![3])],
             groups: vec![BackupGroup {
+                uid: None,
                 id: 3,
                 name: "Engineering".into(),
                 description: String::new(),
@@ -1109,6 +1263,7 @@ mod tests {
         db.create_user("dana", "AKDANA", "s", true, &[perm()])
             .unwrap();
         let dup = |id| BackupGroup {
+            uid: None,
             id,
             name: "dup".into(),
             description: String::new(),
@@ -1116,6 +1271,7 @@ mod tests {
             member_ids: vec![],
         };
         let backup = IamBackup {
+            provider_uids: Default::default(),
             version: 2,
             users: vec![],
             groups: vec![dup(1), dup(2)],
@@ -1145,6 +1301,7 @@ mod tests {
                 version: 2,
                 users: vec![backup_user(1, "dana", "AKDANA", vec![])],
                 groups: vec![],
+                provider_uids: Default::default(),
                 auth_providers: vec![provider(9, "okta")],
                 mapping_rules: vec![],
                 external_identities: vec![crate::config_db::auth_providers::ExternalIdentity {

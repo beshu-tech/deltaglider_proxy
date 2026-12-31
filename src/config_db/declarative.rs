@@ -28,7 +28,7 @@
 //!      resolved via the two name→id maps.
 
 use rusqlite::{params, OptionalExtension};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::iam::{
     normalize_permissions, CurrentIam, IamDiff, MappingRulesAction, Permission, ReconcileStats,
@@ -48,10 +48,14 @@ impl ConfigDb {
     /// name-resolution maps (name → id) for **DB rows being kept**
     /// can be built without a fresh `load_groups` / `load_auth_providers`
     /// round-trip.
+    /// `bind`: `Some` in declarative mode: the rows it names take the uid of
+    /// their name ([`ConfigDb::bind_uids_to_names`]); `None` (GUI mode): a found
+    /// row keeps its uid and a created row gets a random one.
     pub(super) fn apply_iam_reconcile(
         &self,
         diff: &IamDiff,
         current: &CurrentIam,
+        bind: Option<&DeclaredNames>,
     ) -> Result<ReconcileStats, ConfigDbError> {
         let tx = self.savepoint()?;
 
@@ -70,12 +74,130 @@ impl ConfigDb {
             &mut stats,
         )?;
         upsert_external_identities(&tx, diff, current, &provider_name_to_id, &mut stats)?;
+        if let Some(names) = bind {
+            bind_uids_to_names(&tx, names)?;
+        }
 
         tx.commit()?;
 
         count_totals(diff, current, &mut stats);
         Ok(stats)
     }
+}
+
+/// The names a declarative document gives, per table: in declarative mode the
+/// name IS the identity, so each of these rows takes `iam_merge::n_uid`.
+#[derive(Debug, Default)]
+pub struct DeclaredNames {
+    pub users: HashSet<String>,
+    pub groups: HashSet<String>,
+    pub providers: HashSet<String>,
+}
+
+/// Rule (b) of a declarative reconcile, in its transaction: a row whose uid is
+/// derived from a name that is not its own (renamed in a GUI period), and a
+/// row the document names that has a random uid, take the uid of their own
+/// name. Two passes (NULL, then the targets), so the unique index never sees a
+/// transient duplicate. Held payloads that name a moved uid follow it through
+/// ONE simultaneous map. The result depends on the names only, so every
+/// declarative node computes the same uids. Returns the rows moved.
+pub(super) fn bind_uids_to_names(
+    tx: &rusqlite::Connection,
+    names: &DeclaredNames,
+) -> Result<usize, ConfigDbError> {
+    let mut moved: HashMap<String, String> = HashMap::new();
+    for (table, declared) in [
+        ("users", &names.users),
+        ("groups", &names.groups),
+        ("auth_providers", &names.providers),
+    ] {
+        let rows: Vec<(i64, String, String)> = tx
+            .prepare(&format!("SELECT id, name, uid FROM {table}"))?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<Result<_, _>>()?;
+        let moves: Vec<(i64, String, String)> = rows
+            .into_iter()
+            .filter_map(|(id, name, uid)| {
+                let target = super::iam_merge::n_uid(table, &name);
+                let stale = uid != target && (uid.starts_with("n-") || declared.contains(&name));
+                stale.then_some((id, uid, target))
+            })
+            .collect();
+        for (id, _, _) in &moves {
+            tx.execute(
+                &format!("UPDATE {table} SET uid = NULL WHERE id = ?1"),
+                params![id],
+            )?;
+        }
+        for (id, old, new) in moves {
+            tx.execute(
+                &format!("UPDATE {table} SET uid = ?1 WHERE id = ?2"),
+                params![new, id],
+            )?;
+            moved.insert(old, new);
+        }
+    }
+    if moved.is_empty() {
+        return Ok(0);
+    }
+    rewrite_held_uids(tx, &moved)?;
+    tracing::info!(
+        "Declarative IAM: {} row(s) took the uid of their name",
+        moved.len()
+    );
+    Ok(moved.len())
+}
+
+/// Map every parent uid of every held payload through `moved` at once; a
+/// payload that becomes equal to another gives one held row.
+fn rewrite_held_uids(
+    tx: &rusqlite::Connection,
+    moved: &HashMap<String, String>,
+) -> Result<(), ConfigDbError> {
+    let held = super::iam_merge::HELD_TABLE;
+    let rows: Vec<(String, String, String, String)> = tx
+        .prepare(&format!(
+            "SELECT hold_key, source_table, payload, held_at FROM {held}"
+        ))?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<Result<_, _>>()?;
+    for (key, table, payload, held_at) in rows {
+        let mut v: serde_json::Value = match serde_json::from_str(&payload) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        let mut changed = false;
+        if let Some(row) = v.get_mut("row").and_then(serde_json::Value::as_object_mut) {
+            for col in ["uid", "user_id", "group_id", "provider_id"] {
+                let next = row
+                    .get(col)
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(|u| moved.get(u))
+                    .cloned();
+                if let Some(next) = next {
+                    row.insert(col.into(), serde_json::Value::String(next));
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            continue;
+        }
+        let payload = v.to_string();
+        let new_key = super::iam_merge::hold_key(&table, &payload);
+        tx.execute(
+            &format!("DELETE FROM {held} WHERE hold_key = ?1"),
+            params![key],
+        )?;
+        tx.execute(
+            &format!(
+                "INSERT OR IGNORE INTO {held} (hold_key, source_table, payload, held_at) \
+                 VALUES (?1, ?2, ?3, ?4)"
+            ),
+            params![new_key, table, payload, held_at],
+        )?;
+    }
+    Ok(())
 }
 
 /// Steps 1–4 of [`ConfigDb::apply_iam_reconcile`]: the deletes.

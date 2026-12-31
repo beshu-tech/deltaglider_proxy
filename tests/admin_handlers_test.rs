@@ -6216,31 +6216,38 @@ async fn every_iam_body_refuses_an_unknown_field() {
 }
 
 /// Rows a sync merge kept aside: listed with a named line, a restore waits
-/// for the missing group, then puts the rule back; a discard drops a row;
-/// a session without admin rights reaches neither.
+/// for the held group of its uid, then puts the rule back; a discard drops a
+/// row; a session without admin rights reaches neither.
 #[tokio::test]
 async fn kept_aside_rows_are_listed_restored_and_discarded() {
     let server = TestServer::filesystem().await;
     let ep = server.endpoint();
     let admin = admin_http_client(&ep).await;
     let api = |p: &str| format!("{ep}/_/api/admin{p}");
+    let g_uid = "57575757575757575757575757575757";
+    let group = json!({
+        "table": "groups",
+        "row": { "uid": g_uid, "name": "s57-g", "description": "" },
+        "children": [],
+    });
     let rule = json!({
         "table": "group_mapping_rules",
         "row": {
-            "group_id": "s57-g", "match_field": "email", "match_type": "email_domain",
+            "group_id": g_uid, "match_field": "email", "match_type": "email_domain",
             "match_value": "s57.example", "priority": 0, "provider_id": null, "rule_uid": "u57",
         },
         "children": [],
     });
     let member = json!({
         "table": "group_members",
-        "row": { "group_id": "s57-g", "origin": "admin", "user_id": "s57-u" },
+        "row": { "group_id": g_uid, "origin": "admin", "user_id": "75757575757575757575757575757575" },
         "children": [],
     });
     config_db_batch(
         &server,
         &format!(
             "INSERT INTO iam_held_rows (hold_key, source_table, payload) VALUES \
+             ('groups:k0', 'groups', '{group}'), \
              ('group_mapping_rules:k1', 'group_mapping_rules', '{rule}'), \
              ('group_members:k2', 'group_members', '{member}'), \
              ('later_table:k3', 'later_table', '{{}}');"
@@ -6249,7 +6256,7 @@ async fn kept_aside_rows_are_listed_restored_and_discarded() {
     let (code, v) = json_of(admin.get(api("/iam/held")).send().await.unwrap()).await;
     assert_eq!(code, StatusCode::OK, "{v}");
     let rows = v["rows"].as_array().unwrap();
-    assert_eq!(rows.len(), 3, "{v}");
+    assert_eq!(rows.len(), 4, "{v}");
     // A row of a table this release does not know: listed, never restored, discarded.
     let odd = rows.iter().find(|r| r["key"] == "later_table:k3").unwrap();
     assert_eq!(odd["kind"], "unreadable", "{v}");
@@ -6275,26 +6282,20 @@ async fn kept_aside_rows_are_listed_restored_and_discarded() {
     );
     assert_eq!(
         first["blocked_by"],
-        "Group s57-g does not exist. Create it first, or discard this change."
+        "Group s57-g (the one this change was for) no longer exists. Restore it first, or \
+         discard this change."
     );
 
     let restore = || admin.post(api("/iam/held/group_mapping_rules:k1/restore"));
     let (code, v) = json_of(restore().send().await.unwrap()).await;
     assert_eq!(code, StatusCode::CONFLICT, "{v}");
     assert!(
-        v["message"].as_str().unwrap().contains("Create it first"),
+        v["message"].as_str().unwrap().contains("Restore it first"),
         "{v}"
     );
-    let (code, v) = json_of(
-        admin
-            .post(api("/groups"))
-            .json(&json!({ "name": "s57-g" }))
-            .send()
-            .await
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(code, StatusCode::CREATED, "{v}");
+    let group_restore = admin.post(api("/iam/held/groups:k0/restore"));
+    let (code, v) = json_of(group_restore.send().await.unwrap()).await;
+    assert_eq!(code, StatusCode::NO_CONTENT, "{v}");
     let (code, v) = json_of(restore().send().await.unwrap()).await;
     assert_eq!(code, StatusCode::NO_CONTENT, "{v}");
     let (_, rules) = json_of(admin.get(api("/ext-auth/mappings")).send().await.unwrap()).await;
@@ -6339,7 +6340,13 @@ async fn kept_aside_rows_are_listed_restored_and_discarded() {
     let discard = || admin.delete(api("/iam/held/group_members:k2"));
     let (code, v) = json_of(discard().send().await.unwrap()).await;
     assert_eq!(code, StatusCode::NO_CONTENT, "{v}");
-    assert_audited(&admin, &ep, "iam_held_discard", "s57-u in group s57-g").await;
+    assert_audited(
+        &admin,
+        &ep,
+        "iam_held_discard",
+        "a deleted user in group s57-g",
+    )
+    .await;
     let (code, _) = json_of(discard().send().await.unwrap()).await;
     assert_eq!(code, StatusCode::NOT_FOUND);
     let (_, v) = json_of(admin.get(api("/iam/held")).send().await.unwrap()).await;

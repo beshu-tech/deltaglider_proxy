@@ -971,7 +971,12 @@ pub async fn apply_declarative_iam(
     let replace = WriteActor::unattended(Unattended::Replace);
     let stats = db
         .iam_write(&replace, |tx| {
-            crate::iam::reconcile_declarative_iam(tx, &snapshot).map_err(ConfigDbError::Other)
+            crate::iam::reconcile_declarative_iam(
+                tx,
+                &snapshot,
+                crate::config_sections::IamMode::Gui,
+            )
+            .map_err(ConfigDbError::Other)
         })
         .map_err(|e| match e {
             ConfigDbError::Locked => AdminError::from(e),

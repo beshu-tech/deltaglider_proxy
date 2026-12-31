@@ -522,6 +522,9 @@ fn iam_backup_of(db: &crate::config_db::ConfigDb) -> Result<IamBackup, AdminErro
     let auth_providers = db.load_auth_providers()?;
     let mapping_rules = db.load_group_mapping_rules()?;
     let external_identities = db.list_external_identities()?;
+    let user_uids = db.uids_by_id("users")?;
+    let group_uids = db.uids_by_id("groups")?;
+    let provider_uids = db.uids_by_id("auth_providers")?;
 
     Ok(IamBackup {
         version: 2,
@@ -536,6 +539,7 @@ fn iam_backup_of(db: &crate::config_db::ConfigDb) -> Result<IamBackup, AdminErro
                 permissions: u.permissions,
                 group_ids: u.group_ids,
                 auth_source: u.auth_source,
+                uid: user_uids.get(&u.id).cloned(),
             })
             .collect(),
         groups: groups
@@ -546,11 +550,13 @@ fn iam_backup_of(db: &crate::config_db::ConfigDb) -> Result<IamBackup, AdminErro
                 description: g.description,
                 permissions: g.permissions,
                 member_ids: g.member_ids,
+                uid: group_uids.get(&g.id).cloned(),
             })
             .collect(),
         auth_providers,
         mapping_rules,
         external_identities,
+        provider_uids,
     })
 }
 
@@ -2389,7 +2395,12 @@ async fn import_backup_iam(
     let rebuild_result = match &declarative {
         Some(yaml) => {
             let reconciled = db.iam_write(&replace, |tx| {
-                crate::iam::reconcile_declarative_iam(tx, yaml).map_err(ConfigDbError::Other)
+                crate::iam::reconcile_declarative_iam(
+                    tx,
+                    yaml,
+                    crate::config_sections::IamMode::Declarative,
+                )
+                .map_err(ConfigDbError::Other)
             });
             match reconciled {
                 Ok(stats) => {
@@ -3175,8 +3186,10 @@ storage:
     #[test]
     fn test_v2_backup_roundtrip() {
         let backup = IamBackup {
+            provider_uids: Default::default(),
             version: 2,
             users: vec![BackupUser {
+                uid: None,
                 id: 1,
                 name: "alice".into(),
                 access_key_id: "AK1".into(),
@@ -3187,6 +3200,7 @@ storage:
                 auth_source: "local".into(),
             }],
             groups: vec![BackupGroup {
+                uid: None,
                 id: 1,
                 name: "devs".into(),
                 description: "Dev team".into(),

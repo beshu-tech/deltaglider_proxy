@@ -133,9 +133,10 @@ impl Held {
         }
     }
 
-    fn label(&self) -> String {
+    /// `names` gives the name of a parent uid (table, uid).
+    fn label(&self, names: impl Fn(&str, &str) -> String) -> String {
         match self {
-            Self::Known(p) => p.label(),
+            Self::Known(p) => p.label(names),
             Self::Unreadable { table } => {
                 format!("A kept-aside change that this node cannot read (table {table:?})")
             }
@@ -143,7 +144,7 @@ impl Held {
     }
 }
 
-/// A held payload, parsed and checked once (FKs as names): the label and the
+/// A held payload, parsed and checked once (FKs as parent uids): the label and the
 /// restore read only these values, so a value never defaults to a wider grant.
 enum Payload {
     Rule {
@@ -159,6 +160,7 @@ enum Payload {
         user: String,
     },
     Group {
+        uid: String,
         name: String,
         description: String,
         permissions: Vec<Permission>,
@@ -245,6 +247,7 @@ impl Payload {
                 user: text_of(row, "user_id")?,
             },
             Kind::Group => Self::Group {
+                uid: text_of(row, "uid").filter(|u| super::iam_merge::uid_is_valid(u))?,
                 name: text_of(row, "name").filter(|n| group_name_error(n).is_none())?,
                 description: nullable_text_of(row, "description")?.unwrap_or_default(),
                 permissions: permissions_of(v.get("children"))?,
@@ -270,7 +273,8 @@ impl Payload {
         }
     }
 
-    fn label(&self) -> String {
+    /// `names` gives the name of a parent uid (table, uid).
+    fn label(&self, names: impl Fn(&str, &str) -> String) -> String {
         match self {
             Self::Rule {
                 group,
@@ -280,15 +284,20 @@ impl Payload {
                 ..
             } => {
                 let provider = match provider {
-                    Some(p) => format!(" (provider {p})"),
+                    Some(p) => format!(" (provider {})", names("auth_providers", p)),
                     None => String::new(),
                 };
                 format!(
-                    "Sign-in mapping rule {} {match_value} → group {group}{provider}",
+                    "Sign-in mapping rule {} {match_value} → group {}{provider}",
                     match_type.replace('_', " "),
+                    names("groups", group),
                 )
             }
-            Self::Membership { group, user } => format!("{user} in group {group}"),
+            Self::Membership { group, user } => format!(
+                "{} in group {}",
+                names("users", user),
+                names("groups", group)
+            ),
             Self::Group {
                 name, permissions, ..
             } => group_label(name, permissions),
@@ -345,6 +354,7 @@ enum Plan {
         user_id: i64,
     },
     Group {
+        uid: String,
         name: String,
         description: String,
         permissions: Vec<Permission>,
@@ -352,23 +362,66 @@ enum Plan {
 }
 
 impl ConfigDb {
-    fn id_by_name(&self, table: &str, name: &str) -> Result<Option<i64>, ConfigDbError> {
+    fn id_by(&self, table: &str, col: &str, value: &str) -> Result<Option<i64>, ConfigDbError> {
+        debug_assert!(super::is_safe_sql_ident(table) && super::is_safe_sql_ident(col));
         Ok(self
             .conn
             .query_row(
-                &format!("SELECT id FROM {table} WHERE name = ?1"),
-                params![name],
+                &format!("SELECT id FROM {table} WHERE {col} = ?1"),
+                params![value],
                 |r| r.get(0),
             )
             .optional()?)
     }
 
-    fn require(&self, table: &str, noun: &str, name: &str) -> Result<i64, String> {
-        match self.id_by_name(table, name) {
+    /// The name of the parent `uid` of `table`: the live row, else a held
+    /// payload of that row, else "a deleted <noun>".
+    fn parent_name(&self, table: &str, uid: &str) -> String {
+        debug_assert!(super::is_safe_sql_ident(table));
+        let live: Option<String> = self
+            .conn
+            .query_row(
+                &format!("SELECT name FROM {table} WHERE uid = ?1"),
+                params![uid],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        live.or_else(|| self.held_parent_name(table, uid))
+            .unwrap_or_else(|| format!("a deleted {}", noun_of(table)))
+    }
+
+    /// The name in a held payload of the parent row `uid`, if one is held.
+    fn held_parent_name(&self, table: &str, uid: &str) -> Option<String> {
+        self.stored_held().ok()?.into_iter().find_map(|r| {
+            if r.table.as_deref() != Some(table) {
+                return None;
+            }
+            let v: Value = serde_json::from_str(r.payload.as_deref()?).ok()?;
+            let row = v.get("row")?.as_object()?;
+            (text_of(row, "uid").as_deref() == Some(uid)).then(|| text_of(row, "name"))?
+        })
+    }
+
+    fn label_of(&self, held: &Held) -> String {
+        held.label(|table, uid| self.parent_name(table, uid))
+    }
+
+    /// The live id of the parent `uid`, or the sentence that refuses the restore.
+    fn require(&self, table: &str, noun: &str, uid: &str) -> Result<i64, String> {
+        match self.id_by(table, "uid", uid) {
             Ok(Some(id)) => Ok(id),
-            Ok(None) => Err(format!(
-                "{noun} {name} does not exist. Create it first, or discard this change."
-            )),
+            Ok(None) => Err(match self.held_parent_name(table, uid) {
+                Some(name) => format!(
+                    "{noun} {name} (the one this change was for) no longer exists. Restore it \
+                     first, or discard this change."
+                ),
+                None => format!(
+                    "The {} this change was for no longer exists. Discard this change.",
+                    noun_of(table)
+                ),
+            }),
             Err(e) => Err(e.to_string()),
         }
     }
@@ -423,20 +476,32 @@ impl ConfigDb {
                 user_id: self.require("users", "User", user)?,
             }),
             Payload::Group {
+                uid,
                 name,
                 description,
                 permissions,
-            } => match self.id_by_name("groups", name) {
-                Ok(None) => Ok(Plan::Group {
-                    name: name.clone(),
-                    description: description.clone(),
-                    permissions: permissions.clone(),
-                }),
-                Ok(Some(_)) => Err(format!(
-                    "A group named {name} exists. Rename it first, or discard this change."
-                )),
-                Err(e) => Err(e.to_string()),
-            },
+            } => {
+                // The same identity is live again (re-declared or restored): nothing to restore.
+                match self.id_by("groups", "uid", uid) {
+                    Ok(None) => {}
+                    Ok(Some(_)) => {
+                        return Err("This group exists again. Discard this change.".into())
+                    }
+                    Err(e) => return Err(e.to_string()),
+                }
+                match self.id_by("groups", "name", name) {
+                    Ok(None) => Ok(Plan::Group {
+                        uid: uid.clone(),
+                        name: name.clone(),
+                        description: description.clone(),
+                        permissions: permissions.clone(),
+                    }),
+                    Ok(Some(_)) => Err(format!(
+                        "A group named {name} exists. Rename it first, or discard this change."
+                    )),
+                    Err(e) => Err(e.to_string()),
+                }
+            }
             Payload::User { .. } => Err(
                 "A user is not restored: its secret key is not kept. Create the user again, \
                  then discard this change."
@@ -465,9 +530,9 @@ impl ConfigDb {
                     Held::Known(p) => self.restore_plan(p).err(),
                 };
                 HeldRow {
+                    label: self.label_of(&held),
                     key: row.key,
                     kind: held.kind(),
-                    label: held.label(),
                     blocked_by,
                     held_at: row.held_at.unwrap_or_default(),
                 }
@@ -548,19 +613,26 @@ impl ConfigDb {
                 Self::insert_admin_membership(&tx, group_id, user_id)?;
             }
             Plan::Group {
+                uid,
                 name,
                 description,
                 permissions,
             } => {
-                self.create_group(&name, &description, &permissions)?;
+                let group = self.create_group(&name, &description, &permissions)?;
+                // The restored group is the identity the payload names.
+                tx.execute(
+                    "UPDATE groups SET uid = ?1 WHERE id = ?2",
+                    params![uid, group.id],
+                )?;
             }
         }
         tx.execute(
             &format!("DELETE FROM {HELD_TABLE} WHERE rowid = ?1"),
             params![rowid],
         )?;
+        let label = self.label_of(&Held::Known(p));
         tx.commit()?;
-        Ok(Some(p.label()))
+        Ok(Some(label))
     }
 
     /// Drop a kept-aside row. `Ok(None)`: no such row.
@@ -568,10 +640,19 @@ impl ConfigDb {
         let Some((rowid, held)) = self.find_held(key)? else {
             return Ok(None);
         };
+        let label = self.label_of(&held);
         self.conn.execute(
             &format!("DELETE FROM {HELD_TABLE} WHERE rowid = ?1"),
             params![rowid],
         )?;
-        Ok(Some(held.label()))
+        Ok(Some(label))
+    }
+}
+
+fn noun_of(table: &str) -> &'static str {
+    match table {
+        "users" => "user",
+        "groups" => "group",
+        _ => "provider",
     }
 }
