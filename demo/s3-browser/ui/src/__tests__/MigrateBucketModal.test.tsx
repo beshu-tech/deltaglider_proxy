@@ -11,7 +11,7 @@
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { json, mockFetch } from '../test/fetchMock';
+import { gone, json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
 import MigrateBucketModal from '../components/MigrateBucketModal';
 import type { EffectiveEncryption } from '../adminApi';
@@ -208,5 +208,24 @@ describe('MigrateBucketModal target facts', () => {
     expect(alert.textContent).not.toContain('API:');
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.queryByText(/started — track progress/)).toBeNull();
+  });
+
+  test('R57-1 a target that another admin removed is cleared, the list is read again, and a second press sends nothing', async () => {
+    const hetzner = backend('hetzner-fsn1', 's3', PLAIN, { status: 'healthy' });
+    serve([hetzner, backend('local-disk', 'filesystem', PLAIN, { status: 'healthy' })]);
+    http.on('POST', MIGRATE, gone('backend'));
+    renderWithQuery(<MigrateBucketModal open bucket="releases" onClose={() => {}} />);
+    await pickTarget(/^local-disk \(filesystem\)/);
+    const reads = () => http.callsTo('GET', '/_/api/admin/backends').length;
+    const before = reads();
+    serve([hetzner, backend('spare', 'filesystem', PLAIN, { status: 'healthy' })]);
+    fireEvent.click(startButton());
+    const alert = (await screen.findByText('The migration did not start')).closest('.ant-alert') as HTMLElement;
+    expect(within(alert).getByText('This backend no longer exists.')).toBeInTheDocument();
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    await waitFor(() => expect(document.querySelector('.ant-select-selection-item')).toBeNull());
+    expect(startButton()).toBeDisabled();
+    fireEvent.click(startButton());
+    expect(http.callsTo('POST', MIGRATE)).toHaveLength(1);
   });
 });

@@ -44,7 +44,8 @@ import { qk } from '../queries/keys';
 import { ApiError } from '../errorHandling';
 import { StorageAskCancelled } from '../confirmBroker';
 import { plainError, type PlainError } from '../adminApi';
-import { goneText, isGoneEntity } from '../adminFailure';
+import { goneText } from '../adminFailure';
+import { dropGoneBackend } from './dropGoneBackend';
 import PlainErrorAlert from './PlainErrorAlert';
 import { v } from '../validation';
 import FormField from './FormField';
@@ -237,10 +238,7 @@ export default function CreateBucketModal({
       ) {
         setTakenName(trimmed);
         inputRef.current?.focus();
-      } else if (isGoneEntity(e, 'backend')) {
-        // The chosen backend was removed elsewhere: the list is read again and the pick is cleared.
-        setSelectedBackend(undefined);
-        void qc.invalidateQueries({ queryKey: qk.backends.list() });
+      } else if (dropGoneBackend(e, qc, () => setSelectedBackend(undefined))) {
         setCreateError({ text: `The bucket was not created. ${goneText('backend')}` });
       } else {
         const why = plainError(e, 'The proxy did not create the bucket.');

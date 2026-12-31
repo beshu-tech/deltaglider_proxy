@@ -27,6 +27,8 @@ import { createMigrateJob } from '../adminApi';
 import { qk } from '../queries/keys';
 import { useBackends, useBucketOrigins } from '../queries/backends';
 import { ApiError } from '../errorHandling';
+import { goneText } from '../adminFailure';
+import { dropGoneBackend } from './dropGoneBackend';
 import { plainError } from '../plainError';
 import { MIRROR_OPTION_LABEL, healthWord, isGated, migrateErrorInModalWords } from '../backendFacts';
 import { describeBucketEncryption } from '../bucketEncryption';
@@ -107,7 +109,10 @@ export default function MigrateBucketModal({ open, bucket, onClose, onStarted }:
     } catch (e) {
       // A refusal (4xx) carries the server's reason: show it in the dialog,
       // next to the options that change it.
-      if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.detail) {
+      if (dropGoneBackend(e, qc, () => setTarget(undefined))) {
+        setPlaintextAck(false);
+        setStartError(goneText('backend'));
+      } else if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.detail) {
         setStartError(migrateErrorInModalWords(e.detail));
       } else {
         messageApi.error(plainError(e, 'Could not start the migration').text);
