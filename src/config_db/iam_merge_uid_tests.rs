@@ -987,6 +987,10 @@ mod model {
         FreshJoin(usize),
         Pull(usize),
         Upload(usize),
+        Backup(usize),
+        /// Restore the last backup; true = Replace, false = Merge.
+        Restore(usize, bool),
+        GuiImport(usize, usize, usize),
     }
 
     fn op() -> impl Strategy<Value = Op> {
@@ -1002,7 +1006,10 @@ mod model {
             (n.clone(), 0usize..2).prop_map(|(n, s)| Op::SignIn(n, s)),
             n.clone().prop_map(Op::FreshJoin),
             n.clone().prop_map(Op::Pull),
-            n.prop_map(Op::Upload),
+            n.clone().prop_map(Op::Upload),
+            n.clone().prop_map(Op::Backup),
+            (n.clone(), any::<bool>()).prop_map(|(n, r)| Op::Restore(n, r)),
+            (n, 0usize..3, 0usize..2).prop_map(|(n, g, u)| Op::GuiImport(n, g, u)),
         ]
     }
 
@@ -1025,6 +1032,71 @@ mod model {
         lost: BTreeSet<(char, String, String)>,
         deleted: BTreeSet<String>,
         next: u32,
+        backup: Option<super::super::super::restore::IamBackup>,
+        /// (node, id): a merge gave the id another holder and kept its sessions.
+        unrevoked: Vec<(usize, i64)>,
+    }
+
+    /// The IAM rows of `db` as a backup, as `api::admin::backup` exports them.
+    pub(super) fn backup_of(db: &ConfigDb) -> super::super::super::restore::IamBackup {
+        use super::super::super::restore::{BackupGroup, BackupUser, IamBackup};
+        let (users, groups) = (
+            db.uids_by_id("users").unwrap(),
+            db.uids_by_id("groups").unwrap(),
+        );
+        IamBackup {
+            version: 2,
+            users: db
+                .load_users()
+                .unwrap()
+                .into_iter()
+                .map(|u| BackupUser {
+                    uid: users.get(&u.id).cloned(),
+                    id: u.id,
+                    name: u.name,
+                    access_key_id: u.access_key_id,
+                    secret_access_key: u.secret_access_key,
+                    enabled: u.enabled,
+                    permissions: u.permissions,
+                    group_ids: u.group_ids,
+                    auth_source: u.auth_source,
+                })
+                .collect(),
+            groups: db
+                .load_groups()
+                .unwrap()
+                .into_iter()
+                .map(|g| BackupGroup {
+                    uid: groups.get(&g.id).cloned(),
+                    id: g.id,
+                    name: g.name,
+                    description: g.description,
+                    permissions: g.permissions,
+                    member_ids: g.member_ids,
+                })
+                .collect(),
+            auth_providers: db.load_auth_providers().unwrap(),
+            mapping_rules: db.load_group_mapping_rules().unwrap(),
+            external_identities: db.list_external_identities().unwrap(),
+            provider_uids: db.uids_by_id("auth_providers").unwrap(),
+        }
+    }
+
+    /// Group descriptions and user keys: the model identities of a node's rows.
+    fn identities(db: &ConfigDb) -> BTreeSet<String> {
+        let mut v: BTreeSet<String> = db
+            .load_groups()
+            .unwrap()
+            .into_iter()
+            .map(|g| g.description)
+            .collect();
+        v.extend(
+            db.load_users()
+                .unwrap()
+                .into_iter()
+                .map(|u| u.access_key_id),
+        );
+        v
     }
 
     fn joins(db: &ConfigDb) -> Vec<(char, String, String)> {
@@ -1103,6 +1175,8 @@ mod model {
                 lost: BTreeSet::new(),
                 deleted: BTreeSet::new(),
                 next: 0,
+                backup: None,
+                unrevoked: Vec::new(),
             }
         }
 
@@ -1119,7 +1193,13 @@ mod model {
         fn pull(&mut self, i: usize) {
             let n = &mut self.nodes[i];
             let base = n.base.exists().then_some(n.base.as_path());
-            n.db.merge_iam_from(&self.bucket, base, PASS, 0).unwrap();
+            let before = id_holders(&n.db);
+            let report = n.db.merge_iam_from(&self.bucket, base, PASS, 0).unwrap();
+            for id in moved_ids(&before, &id_holders(&n.db)) {
+                if !report.stale_user_ids.contains(&id) {
+                    self.unrevoked.push((i, id));
+                }
+            }
             std::fs::copy(&self.bucket, &n.base).unwrap();
             n.base_gen = self.gen;
         }
@@ -1139,7 +1219,28 @@ mod model {
             n.pending.clear();
         }
 
+        /// A whole-IAM write on node `i`: joins it removed are lost, rows it removed are deleted.
+        fn rewrite(&mut self, i: usize, write: impl FnOnce(&ConfigDb)) {
+            let (joins_before, rows_before) =
+                (joins(&self.nodes[i].db), identities(&self.nodes[i].db));
+            write(&self.nodes[i].db);
+            let (joins_after, rows_after) =
+                (joins(&self.nodes[i].db), identities(&self.nodes[i].db));
+            self.lost.extend(
+                joins_before
+                    .into_iter()
+                    .filter(|j| !joins_after.contains(j)),
+            );
+            self.deleted
+                .extend(rows_before.difference(&rows_after).cloned());
+        }
+
         fn check(&self) -> Result<(), TestCaseError> {
+            prop_assert!(
+                self.unrevoked.is_empty(),
+                "sessions kept: {:?}",
+                self.unrevoked
+            );
             for (i, n) in self.nodes.iter().enumerate() {
                 for j in joins(&n.db) {
                     prop_assert!(
@@ -1244,7 +1345,10 @@ mod model {
                     let k = self.token("AKS");
                     let sub = format!("sub-{s}");
                     let db = &self.nodes[i].db;
-                    let pid = db.get_auth_provider_by_name("okta").unwrap().unwrap().id;
+                    let Some(pid) = db.get_auth_provider_by_name("okta").unwrap().map(|p| p.id)
+                    else {
+                        return Ok(());
+                    };
                     let linked = db.find_external_identity(pid, &sub).unwrap().is_some();
                     let taken = db.load_users().unwrap().iter().any(|u| u.name == "Alex");
                     if !linked && !taken {
@@ -1274,6 +1378,49 @@ mod model {
                 }
                 Op::Upload(i) => {
                     self.upload(i);
+                    self.check()?;
+                }
+                Op::Backup(i) => {
+                    self.backup = Some(backup_of(&self.nodes[i].db));
+                }
+                Op::Restore(i, replace) => {
+                    let Some(backup) = self.backup.clone() else {
+                        return Ok(());
+                    };
+                    let mode = if replace {
+                        super::super::super::restore::IamRestoreMode::Replace
+                    } else {
+                        super::super::super::restore::IamRestoreMode::Merge
+                    };
+                    self.rewrite(i, |db| {
+                        db.restore_iam(&backup, mode, None, None).unwrap();
+                    });
+                    self.check()?;
+                }
+                Op::GuiImport(i, g, u) => {
+                    let db = &self.nodes[i].db;
+                    let group = db
+                        .load_groups()
+                        .unwrap()
+                        .into_iter()
+                        .find(|x| x.name == GROUPS[g]);
+                    let user = db
+                        .load_users()
+                        .unwrap()
+                        .into_iter()
+                        .find(|x| x.name == USERS[u]);
+                    let desc = match group {
+                        Some(g) => g.description,
+                        None => self.token("t"),
+                    };
+                    let key = match user {
+                        Some(u) => u.access_key_id,
+                        None => self.token("AKT"),
+                    };
+                    let mut yaml = import_yaml(&[(GROUPS[g], "m/*")], (USERS[u], &key, GROUPS[g]));
+                    yaml.groups[0].description = desc.clone();
+                    self.rewrite(i, |db| gui_import(db, &yaml));
+                    self.grant(i, ('m', desc, key));
                     self.check()?;
                 }
             }
@@ -1505,6 +1652,60 @@ fn review3_two_idp_people_on_v30_nodes_stay_two_users_after_the_upgrade() {
 #[test]
 fn review3_two_idp_people_on_v30_nodes_stay_two_users_after_the_upgrade_mirror() {
     two_idp_people_on_v30_nodes(true);
+}
+
+/// id → (uid, access key) of every user: who a session on that id acts as.
+fn id_holders(db: &ConfigDb) -> BTreeMap<i64, (String, String)> {
+    db.conn
+        .prepare("SELECT id, uid, access_key_id FROM users")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+/// The local ids whose holder a merge changed (or removed).
+fn moved_ids(
+    before: &BTreeMap<i64, (String, String)>,
+    after: &BTreeMap<i64, (String, String)>,
+) -> Vec<i64> {
+    before
+        .iter()
+        .filter(|(id, h)| after.get(id) != Some(h))
+        .map(|(id, _)| *id)
+        .collect()
+}
+
+/// Two merges after a split; the base of the second is the downloaded copy and
+/// the peer wrote again. Each merge that gives a local id another holder ends
+/// that id's sessions.
+#[test]
+fn every_merge_ends_the_sessions_of_an_id_that_changes_holder() {
+    let t = trio(|_| {});
+    pending_alex(&open(&t.local), "AKAAAAAAAAAAAAA1");
+    pending_alex(&open(&t.remote), "AKBBBBBBBBBBBBB1");
+    let mut moved_any = false;
+    for round in 0..2 {
+        if round == 1 {
+            std::fs::copy(&t.remote, &t.base).unwrap();
+            tick();
+            open(&t.remote)
+                .create_external_user("zed", "AKZED00000000001", "s")
+                .unwrap();
+        }
+        let before = id_holders(&open(&t.local));
+        let report = merge(&t);
+        let moved = moved_ids(&before, &id_holders(&open(&t.local)));
+        moved_any |= !moved.is_empty();
+        for id in moved {
+            assert!(
+                report.stale_user_ids.contains(&id),
+                "merge {round}: id {id} changed holder, its sessions stay: {report:?}"
+            );
+        }
+    }
+    assert!(moved_any, "the split moves an id");
 }
 
 /// A YAML team: group ops (`ops/*`), every user in ops, and okta if `okta`.
@@ -1898,4 +2099,210 @@ fn a_split_ends_the_sessions_of_the_moved_local_user() {
         report.stale_user_ids.contains(&l_id),
         "the sessions of id {l_id} must end: {report:?}"
     );
+}
+
+/// Test 19, declarative variant: three declarative pods with persistent files,
+/// two YAML documents, boots, wipes, attended applies, sign-ins and restores.
+mod declarative_model {
+    use super::*;
+    use proptest::prelude::*;
+
+    const CAROL: (&str, &str) = ("carol", "AKCAROL000000001");
+    const YAML_NAMES: [(&str, &str); 5] = [
+        ("users", "alice"),
+        ("users", "bob"),
+        ("users", "carol"),
+        ("groups", "ops"),
+        ("auth_providers", "okta"),
+    ];
+
+    fn yamls() -> [DeclarativeIam; 2] {
+        [team(&[ALICE, BOB], true), team(&[ALICE, CAROL], true)]
+    }
+
+    #[derive(Clone, Debug)]
+    enum Op {
+        Boot(usize),
+        Wipe(usize),
+        /// An attended apply of YAML `v` on a pod; later boots use `v`.
+        Rollout(usize, usize),
+        SignIn(usize, usize),
+        Pull(usize),
+        Upload(usize),
+        Backup(usize),
+        /// A zip restore under the current YAML: the restore, then the reconcile.
+        Restore(usize, bool),
+    }
+
+    fn op() -> impl Strategy<Value = Op> {
+        let n = 0usize..3;
+        prop_oneof![
+            n.clone().prop_map(Op::Boot),
+            n.clone().prop_map(Op::Wipe),
+            (n.clone(), 0usize..2).prop_map(|(n, v)| Op::Rollout(n, v)),
+            (n.clone(), 0usize..2).prop_map(|(n, s)| Op::SignIn(n, s)),
+            n.clone().prop_map(Op::Pull),
+            n.clone().prop_map(Op::Upload),
+            n.clone().prop_map(Op::Backup),
+            (n, any::<bool>()).prop_map(|(n, r)| Op::Restore(n, r)),
+        ]
+    }
+
+    struct World {
+        pods: Pods,
+        yamls: [DeclarativeIam; 2],
+        current: usize,
+        backup: Option<super::super::super::restore::IamBackup>,
+        next: u32,
+    }
+
+    impl World {
+        /// Every YAML name holds its name uid, and no YAML name is suffixed.
+        fn check(&self) -> Result<(), TestCaseError> {
+            for (i, p) in self.pods.dbs.iter().enumerate() {
+                if !p.exists() {
+                    continue;
+                }
+                let db = open(p);
+                for (table, name) in YAML_NAMES {
+                    for n in names(&db, table) {
+                        if n == name {
+                            prop_assert_eq!(uid_in(&db, table, name), n_uid(table, name));
+                        }
+                        prop_assert!(
+                            !n.starts_with(&format!("{name}-")),
+                            "pod {}: {} {} is suffixed",
+                            i,
+                            table,
+                            n
+                        );
+                    }
+                }
+            }
+            Ok(())
+        }
+
+        fn apply(&mut self, op: Op) -> Result<(), TestCaseError> {
+            let yaml = self.yamls[self.current].clone();
+            match op {
+                // A refused boot leaves the pod as it was (it does not start).
+                Op::Boot(i) => {
+                    let _ = self.pods.boot(i, &yaml);
+                }
+                Op::Wipe(i) => {
+                    if self.pods.dbs[i].exists() {
+                        self.pods.wipe(i);
+                    }
+                    self.pods.boot(i, &yaml).unwrap();
+                }
+                Op::Rollout(i, v) => {
+                    if self.pods.dbs[i].exists() {
+                        self.current = v;
+                        declarative_apply(&open(&self.pods.dbs[i]), &self.yamls[v]);
+                    }
+                }
+                Op::SignIn(i, s) => {
+                    if !self.pods.dbs[i].exists() {
+                        return Ok(());
+                    }
+                    self.next += 1;
+                    let db = open(&self.pods.dbs[i]);
+                    let Some(pid) = db.get_auth_provider_by_name("okta").unwrap().map(|p| p.id)
+                    else {
+                        return Ok(());
+                    };
+                    let sub = format!("sub-{s}");
+                    if db.find_external_identity(pid, &sub).unwrap().is_none() {
+                        let u = db
+                            .create_external_user(
+                                &format!("ext{}", self.next),
+                                &format!("AKEXT{:011}", self.next),
+                                "s",
+                            )
+                            .unwrap();
+                        db.create_external_identity(u.id, pid, &sub, None, None, None, true)
+                            .unwrap();
+                        // More than a sign-in rebuilds, so a boot keeps the user.
+                        db.update_user(
+                            &CheckedRow::for_tests(u.id),
+                            None,
+                            None,
+                            Some(&[perm("x/*")]),
+                        )
+                        .unwrap();
+                    }
+                }
+                Op::Pull(i) => {
+                    if self.pods.dbs[i].exists() {
+                        self.pods.pull(i);
+                    }
+                }
+                Op::Upload(i) => {
+                    if self.pods.dbs[i].exists() {
+                        self.pods.upload(i);
+                    }
+                }
+                Op::Backup(i) => {
+                    if self.pods.dbs[i].exists() {
+                        self.backup = Some(super::model::backup_of(&open(&self.pods.dbs[i])));
+                    }
+                }
+                Op::Restore(i, replace) => {
+                    let (Some(backup), true) = (self.backup.clone(), self.pods.dbs[i].exists())
+                    else {
+                        return Ok(());
+                    };
+                    let mode = if replace {
+                        super::super::super::restore::IamRestoreMode::Replace
+                    } else {
+                        super::super::super::restore::IamRestoreMode::Merge
+                    };
+                    let db = open(&self.pods.dbs[i]);
+                    db.restore_iam(&backup, mode, None, None).unwrap();
+                    declarative_apply(&db, &yaml);
+                }
+            }
+            self.check()
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 12, max_shrink_iters: 64, ..ProptestConfig::default() })]
+        #[test]
+        fn three_declarative_pods_converge_on_the_yaml(ops in proptest::collection::vec(op(), 1..16)) {
+            let mut w = World { pods: Pods::new(3), yamls: yamls(), current: 0, backup: None, next: 0 };
+            // A first boot syncs at once: without a base, a merge is a union with no deletes.
+            for i in 0..3 {
+                w.pods.boot(i, &w.yamls[0]).unwrap();
+                w.pods.upload(i);
+            }
+            w.pods.settle();
+            for op in ops {
+                w.apply(op)?;
+            }
+            w.pods.settle();
+            let yaml = w.yamls[w.current].clone();
+            for i in 0..3 {
+                let booted = w.pods.boot(i, &yaml);
+                prop_assert!(booted.is_ok(), "{:?}", booted);
+            }
+            w.pods.settle();
+            w.check()?;
+            let first = model_content(&open(&w.pods.dbs[0]));
+            let mut want: Vec<String> = yaml.users.iter().map(|u| u.name.clone()).collect();
+            want.sort();
+            for (i, p) in w.pods.dbs.iter().enumerate() {
+                let db = open(p);
+                prop_assert_eq!(&model_content(&db), &first, "pod {} differs from pod 0", i);
+                let declared: Vec<String> = enabled_users(&db)
+                    .into_iter()
+                    .filter(|n| !n.starts_with("ext"))
+                    .collect();
+                prop_assert_eq!(&declared, &want, "pod {}", i);
+                prop_assert_eq!(names(&db, "groups"), vec!["ops".to_string()]);
+                let (diff, _) = crate::iam::preview_declarative_iam_at_boot(&db, &yaml).unwrap();
+                prop_assert!(diff.is_empty(), "pod {}: {:?}", i, diff);
+            }
+        }
+    }
 }
