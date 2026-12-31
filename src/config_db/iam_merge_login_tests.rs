@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The merge takes the login facts of a sign-in link (email, verified flag,
 //! name, claims) as one unit from one side.
 

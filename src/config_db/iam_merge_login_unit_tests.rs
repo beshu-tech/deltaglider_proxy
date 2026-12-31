@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 //! THE rule of the login unit, as a table and as properties.
 
 use super::*;

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Every resource beyond the request line, and every actor with no request
 //! line, meets the chain with the request's own facts.
 

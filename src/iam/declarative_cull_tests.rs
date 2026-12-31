@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The reconcile deletes an external user only when a login of an enabled
 //! provider can rebuild it, judged against the providers the YAML declares.
 
