@@ -1659,8 +1659,9 @@ pub fn park_upload(local_path: &std::path::Path) -> std::io::Result<()> {
 /// when the DB moved to the primary key, the synced copy is still under the
 /// old key, so one upload is parked for the sync start, while the old key is
 /// still a fallback on the other nodes. With `sync_enabled`, a file older than its
-/// merge base (put back from a copy) is rebased onto the base here, before any
-/// write or upload. `sync_enabled = false` parks and rebases nothing (no sync bucket).
+/// merge base (put back from a copy, or new next to a kept base) is rebased onto
+/// the base here, before any write or upload; a marked placeholder is not.
+/// `sync_enabled = false` parks and rebases nothing (no sync bucket).
 ///
 /// The open can re-encrypt the file, and a running server keeps its own
 /// handle on the old file. So the caller must hold the state directory lock
@@ -1684,10 +1685,19 @@ pub fn open_live_db(
             warn!("Could not queue the re-encrypted config DB for upload: {e}");
         }
     }
-    // A file put back from an older copy is rebased before any write or upload.
-    let fresh = matches!(opened, crate::config_db::OpenedWith::Created) || db.is_placeholder()?;
-    if sync_enabled && !fresh {
-        let rebased = db.rebase_if_older_than_base(&sync_base_path(path), keys.primary.expose())?;
+    // A file older than its base (put back from a copy, or new) is rebased before any write or upload.
+    if sync_enabled && !db.is_placeholder()? {
+        let base = sync_base_path(path);
+        let rebased = db
+            .rebase_if_older_than_base(&base, keys.primary.expose())
+            .map_err(|e| {
+                crate::config_db::ConfigDbError::Other(format!(
+                    "the rebase onto the merge base {} failed: {e}. To start without it, \
+                     move {} away: the next sync merge is then a union",
+                    base.display(),
+                    base.display()
+                ))
+            })?;
         if let Some(report) = rebased {
             log_merge_report(&report, "open");
             if report.changed {
@@ -3617,6 +3627,68 @@ mod tests {
             open_gen, 2,
             "the open gives the live file the base generation"
         );
+    }
+
+    /// The DB file was deleted and its base kept: the open makes a new file.
+    /// Returns the open DB, the base path and a bucket copy equal to the base.
+    fn open_new_live_file_next_to_a_base(
+        dir: &std::path::Path,
+        key: &str,
+    ) -> (ConfigDb, std::path::PathBuf, std::path::PathBuf) {
+        let db_path = dir.join("deltaglider_config.db");
+        rewound_live_file(&db_path, key);
+        std::fs::remove_file(&db_path).unwrap();
+        let base = sync_base_path(&db_path);
+        let bucket = dir.join("bucket.db");
+        std::fs::copy(&base, &bucket).unwrap();
+        let lock = crate::data_dir_lock::acquire(dir, std::time::Duration::ZERO, || {})
+            .expect("state lock");
+        let keys = crate::config_db::ConfigDbKeys::primary_only(key);
+        let (db, opened) = open_live_db(&db_path, &keys, true, &lock).unwrap();
+        assert!(matches!(opened, crate::config_db::OpenedWith::Created));
+        (db, base, bucket)
+    }
+
+    fn sorted_user_names(db: &ConfigDb) -> Vec<String> {
+        let mut names: Vec<String> = db
+            .load_users()
+            .unwrap()
+            .into_iter()
+            .map(|u| u.name)
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// A new live file next to a base takes the base at the open, so an upload
+    /// attempt before the first merge does not turn every base row into a delete.
+    #[test]
+    fn a_new_live_file_next_to_a_base_keeps_the_base_rows_after_an_upload_attempt() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = "k".repeat(40);
+        let (db, base, bucket) = open_new_live_file_next_to_a_base(dir.path(), &key);
+        db.next_sync_generation(Some(&base), &key).unwrap();
+        db.merge_iam_from(&bucket, Some(&base), &key, 0).unwrap();
+        assert_eq!(sorted_user_names(&db), ["dana", "zed"]);
+    }
+
+    /// A write to a new live file next to a base (the declarative boot
+    /// reconcile, a GUI create) stays live at the first merge: it is not held.
+    #[test]
+    fn a_write_to_a_new_live_file_next_to_a_base_stays_live_after_the_first_merge() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = "k".repeat(40);
+        let (db, base, bucket) = open_new_live_file_next_to_a_base(dir.path(), &key);
+        db.test_iam()
+            .create_user("yaml", "AKYAML0000000001", "s", true, &[])
+            .unwrap();
+        db.merge_iam_from(&bucket, Some(&base), &key, 0).unwrap();
+        assert_eq!(sorted_user_names(&db), ["dana", "yaml", "zed"]);
+        let held: i64 = db
+            .conn
+            .query_row("SELECT count(*) FROM iam_held_rows", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(held, 0);
     }
 
     /// A parked upload whose ETag still matches the bucket is flushed with no
