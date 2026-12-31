@@ -622,3 +622,790 @@ fn a_taken_split_uid_refuses_the_merge() {
         .unwrap_err();
     assert!(matches!(err, ConfigDbError::MergeRefused { .. }), "{err:?}");
 }
+
+fn set_uid(db: &ConfigDb, table: &str, name: &str, uid: &str) {
+    db.conn
+        .execute(
+            &format!("UPDATE {table} SET uid = ?1 WHERE name = ?2"),
+            [uid, name],
+        )
+        .unwrap();
+}
+
+fn uid_in(db: &ConfigDb, table: &str, name: &str) -> String {
+    db.conn
+        .query_row(
+            &format!("SELECT uid FROM {table} WHERE name = ?1"),
+            [name],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+/// Hold a membership payload that names `group` and `user` by uid.
+fn hold_membership(db: &ConfigDb, group: &str, user: &str) {
+    let mut row = Row::new();
+    row.insert("group_id".into(), Value::Text(group.into()));
+    row.insert("user_id".into(), Value::Text(user.into()));
+    row.insert("origin".into(), Value::Text("admin".into()));
+    let e = Entity {
+        id: None,
+        mtime: 0,
+        row,
+        children: vec![],
+    };
+    let payload = held_payload("group_members", &e);
+    db.conn
+        .execute(
+            "INSERT INTO iam_held_rows (hold_key, source_table, payload) VALUES (?1, ?2, ?3)",
+            [
+                hold_key("group_members", &payload),
+                "group_members".into(),
+                payload,
+            ],
+        )
+        .unwrap();
+}
+
+fn declared(groups: &[&str]) -> crate::config_db::DeclaredNames {
+    crate::config_db::DeclaredNames {
+        users: Default::default(),
+        groups: groups.iter().map(|g| g.to_string()).collect(),
+        providers: Default::default(),
+    }
+}
+
+/// Rule (b): GUI renames ops→old-ops and eng→ops, then the flip to declarative.
+/// Every row takes the uid of its name in one pass, and a held eng membership
+/// follows eng to n-ops, not to n-old-ops. Two payloads that end equal give one row.
+#[test]
+fn a_declarative_bind_moves_rows_and_held_payloads_by_one_map() {
+    let db = ConfigDb::in_memory(PASS).unwrap();
+    db.create_group("ops", "", &[]).unwrap();
+    db.create_group("eng", "", &[]).unwrap();
+    db.create_group("qa", "", &[]).unwrap();
+    db.create_user("carol", "AKCAROL000000001", "s", true, &[])
+        .unwrap();
+    set_uid(&db, "groups", "ops", &n_uid("groups", "ops"));
+    set_uid(&db, "groups", "eng", &n_uid("groups", "eng"));
+    let qa_random = uid_in(&db, "groups", "qa");
+    let carol = uid_in(&db, "users", "carol");
+    db.update_group(
+        &CheckedRow::for_tests(gid(&db, "ops")),
+        Some("old-ops"),
+        None,
+        None,
+    )
+    .unwrap();
+    db.update_group(
+        &CheckedRow::for_tests(gid(&db, "eng")),
+        Some("ops"),
+        None,
+        None,
+    )
+    .unwrap();
+    hold_membership(&db, &n_uid("groups", "eng"), &carol);
+    hold_membership(&db, &qa_random, &carol);
+    hold_membership(&db, &n_uid("groups", "qa"), &carol);
+    let tx = db.conn.unchecked_transaction().unwrap();
+    let moved = crate::config_db::declarative::bind_uids_to_names(
+        &tx,
+        &declared(&["old-ops", "ops", "qa"]),
+    )
+    .unwrap();
+    tx.commit().unwrap();
+    assert_eq!(moved, 3);
+    for g in ["old-ops", "ops", "qa"] {
+        assert_eq!(uid_in(&db, "groups", g), n_uid("groups", g), "{g}");
+    }
+    let held = held_payloads(&db);
+    assert_eq!(held.len(), 2, "{held:?}");
+    assert!(held.iter().any(|p| p.contains(&n_uid("groups", "ops"))));
+    assert!(!held.iter().any(|p| p.contains(&n_uid("groups", "old-ops"))));
+    assert!(held.iter().any(|p| p.contains(&n_uid("groups", "qa"))));
+    assert!(!held.iter().any(|p| p.contains(&qa_random)));
+}
+
+/// Two declarative nodes with other GUI histories bind one name to one uid.
+#[test]
+fn two_declarative_nodes_bind_one_name_to_one_uid() {
+    let a = ConfigDb::in_memory(PASS).unwrap();
+    let b = ConfigDb::in_memory(PASS).unwrap();
+    a.create_group("ops", "", &[]).unwrap();
+    b.create_group("tmp", "", &[]).unwrap();
+    b.update_group(
+        &CheckedRow::for_tests(gid(&b, "tmp")),
+        Some("ops"),
+        None,
+        None,
+    )
+    .unwrap();
+    assert_ne!(uid_in(&a, "groups", "ops"), uid_in(&b, "groups", "ops"));
+    for db in [&a, &b] {
+        let tx = db.conn.unchecked_transaction().unwrap();
+        crate::config_db::declarative::bind_uids_to_names(&tx, &declared(&["ops"])).unwrap();
+        tx.commit().unwrap();
+    }
+    assert_eq!(uid_in(&a, "groups", "ops"), uid_in(&b, "groups", "ops"));
+}
+
+/// Sessions: a provider that a peer renames ends the sessions of the users
+/// linked to it; so does a provider that `resolve_unique` renames.
+#[test]
+fn a_renamed_provider_ends_the_sessions_of_its_linked_users() {
+    let t = trio(|db| {
+        let p = okta(db, "https://a.example");
+        let u = db
+            .create_external_user("ext", "AKEXT00000000001", "s")
+            .unwrap();
+        db.create_external_identity(u.id, p, "sub-1", None, None, None, true)
+            .unwrap();
+    });
+    {
+        let r = open(&t.remote);
+        let p = r.get_auth_provider_by_name("okta").unwrap().unwrap().id;
+        let req: crate::config_db::auth_providers::UpdateAuthProviderRequest =
+            serde_json::from_value(serde_json::json!({ "name": "okta2" })).unwrap();
+        r.update_auth_provider(&CheckedRow::for_tests(p), &req)
+            .unwrap();
+    }
+    let ext = user(&open(&t.local), "ext");
+    let report = merge(&t);
+    assert_eq!(report.stale_user_ids, vec![ext], "a peer rename");
+
+    let t = trio(|_| {});
+    {
+        let r = open(&t.remote);
+        okta(&r, "https://r.example");
+    }
+    tick();
+    let ext = {
+        let l = open(&t.local);
+        let p = okta(&l, "https://l.example");
+        let u = l
+            .create_external_user("ext", "AKEXT00000000001", "s")
+            .unwrap();
+        l.create_external_identity(u.id, p, "sub-1", None, None, None, true)
+            .unwrap();
+        u.id
+    };
+    let report = merge(&t);
+    let l = open(&t.local);
+    assert_eq!(names(&l, "auth_providers").len(), 2);
+    assert_ne!(
+        l.load_auth_providers()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.issuer_url.as_deref() == Some("https://l.example"))
+            .unwrap()
+            .name
+            .as_str(),
+        "okta",
+        "the newer provider loses the name"
+    );
+    assert!(report.stale_user_ids.contains(&ext), "{report:?}");
+}
+
+/// Sessions: a user that the access-key rule disables loses its sessions.
+#[test]
+fn a_user_disabled_for_a_duplicate_key_loses_its_sessions() {
+    let t = trio(|db| {
+        db.create_user("u1", "AKU1000000000001", "s1", true, &[])
+            .unwrap();
+        tick();
+        db.create_user("u2", "AKU2000000000001", "s2", true, &[])
+            .unwrap();
+    });
+    let rotate = |p: &Path, name: &str| {
+        let db = open(p);
+        db.update_user_with_keys(
+            &CheckedRow::for_tests(user(&db, name)),
+            None,
+            None,
+            None,
+            Some(("AKSHARED00000001", "x")),
+        )
+        .unwrap();
+    };
+    rotate(&t.local, "u2");
+    rotate(&t.remote, "u1");
+    let u2 = user(&open(&t.local), "u2");
+    let report = merge(&t);
+    assert!(report.stale_user_ids.contains(&u2), "{report:?}");
+    let l = open(&t.local);
+    assert!(!l.get_user_by_id(u2).unwrap().enabled);
+}
+
+/// uid → name of every merged group.
+fn merged_names(o: &MergeOutcome) -> BTreeMap<String, String> {
+    o.merged["groups"]
+        .iter()
+        .map(|(uid, (e, _))| (uid.clone(), text(e.row.get("name"))))
+        .collect()
+}
+
+fn both_directions(t: &Trio) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
+    let b = read_snapshot(&open(&t.base).conn, "main").unwrap();
+    let l = read_snapshot(&open(&t.local).conn, "main").unwrap();
+    let r = read_snapshot(&open(&t.remote).conn, "main").unwrap();
+    let lr = merge_snapshots(Some(&b), &l, &r).unwrap();
+    let rl = merge_snapshots(Some(&b), &r, &l).unwrap();
+    (merged_names(&lr), merged_names(&rl))
+}
+
+/// `resolve_unique` gives every node the same names, whichever side merges.
+#[test]
+fn resolve_unique_is_deterministic() {
+    let t = trio(|_| {});
+    open(&t.local).create_group("ops", "", &[]).unwrap();
+    tick();
+    open(&t.remote).create_group("ops", "", &[]).unwrap();
+    let (lr, rl) = both_directions(&t);
+    assert_eq!(lr, rl);
+    let local_uid = uid_in(&open(&t.local), "groups", "ops");
+    assert_eq!(lr[&local_uid], "ops", "the older row keeps the name");
+    let mut names: Vec<_> = lr.values().cloned().collect();
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), 2);
+}
+
+/// 8b: a row literally named `ops-<t8>` of the losing row: the loser takes the
+/// long suffix, and both sides still agree.
+#[test]
+fn a_literal_suffixed_name_does_not_break_agreement() {
+    let t = trio(|_| {});
+    open(&t.local).create_group("ops", "", &[]).unwrap();
+    tick();
+    let loser = "0123456789abcdef0123456789abcdef";
+    {
+        let r = open(&t.remote);
+        r.create_group("ops", "", &[]).unwrap();
+        set_uid(&r, "groups", "ops", loser);
+    }
+    let short = uid_suffixed_name("ops", loser, |_| false);
+    open(&t.local).create_group(&short, "", &[]).unwrap();
+    let (lr, rl) = both_directions(&t);
+    assert_eq!(lr, rl);
+    assert_ne!(lr[loser], short);
+    assert!(lr[loser].starts_with("ops-"), "{lr:?}");
+    let mut names: Vec<_> = lr.values().cloned().collect();
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), 3);
+    merge(&t);
+    merge_mirror(&t);
+    assert_eq!(
+        names_of_groups(&open(&t.local)),
+        names_of_groups(&open(&t.remote))
+    );
+}
+
+fn names_of_groups(db: &ConfigDb) -> Vec<String> {
+    names(db, "groups")
+}
+
+/// Two same-name users with two keys and two links, both pending at the
+/// upgrade: two users, each link and group on its own user.
+#[test]
+fn pending_same_name_users_keep_their_own_links_and_groups() {
+    let t = trio(|db| {
+        okta(db, "https://a.example");
+        db.create_group("g-l", "", &[perm("l/*")]).unwrap();
+        db.create_group("g-r", "", &[perm("r/*")]).unwrap();
+    });
+    for (p, key, sub, group) in [
+        (&t.local, "AKAAAAAAAAAAAAA1", "sub-l", "g-l"),
+        (&t.remote, "AKBBBBBBBBBBBBB1", "sub-r", "g-r"),
+    ] {
+        let db = open(p);
+        pending_alex(&db, key);
+        let u = user(&db, "Alex");
+        let pid = db.get_auth_provider_by_name("okta").unwrap().unwrap().id;
+        db.create_external_identity(u, pid, sub, None, None, None, true)
+            .unwrap();
+        db.add_user_to_group(gid(&db, group), u).unwrap();
+    }
+    merge(&t);
+    let l = open(&t.local);
+    assert_eq!(names(&l, "users").len(), 2);
+    assert_eq!(group_grants(&l, "AKAAAAAAAAAAAAA1"), one("l/*"));
+    assert_eq!(group_grants(&l, "AKBBBBBBBBBBBBB1"), one("r/*"));
+    let pid = l.get_auth_provider_by_name("okta").unwrap().unwrap().id;
+    let owner = |sub: &str| {
+        let id = l.find_external_identity(pid, sub).unwrap().unwrap().user_id;
+        l.get_user_by_id(id).unwrap().access_key_id
+    };
+    assert_eq!(owner("sub-l"), "AKAAAAAAAAAAAAA1");
+    assert_eq!(owner("sub-r"), "AKBBBBBBBBBBBBB1");
+}
+
+/// No base and one `created_at`: one user whose key rotated, not two.
+#[test]
+fn without_a_base_a_rotated_pending_user_stays_one_user() {
+    let t = trio(|db| {
+        pending_alex(db, "AKAAAAAAAAAAAAA1");
+    });
+    std::fs::remove_file(&t.base).unwrap();
+    {
+        let r = open(&t.remote);
+        r.update_user_with_keys(
+            &CheckedRow::for_tests(user(&r, "Alex")),
+            None,
+            None,
+            None,
+            Some(("AKBBBBBBBBBBBBB1", "x")),
+        )
+        .unwrap();
+    }
+    merge(&t);
+    assert_eq!(names(&open(&t.local), "users"), vec!["Alex"]);
+}
+
+/// Test 19: a 3-node model on real DB files. Each create is a new identity
+/// (group: its description token; user: its access key); after every pull or
+/// upload every live membership, rule and link joins identities that the model
+/// joined, and a quiet sync leaves every node with equal content.
+mod model {
+    use super::*;
+    use proptest::prelude::*;
+    use std::collections::BTreeSet;
+
+    const GROUPS: [&str; 3] = ["ops", "eng", "tmp"];
+    const USERS: [&str; 2] = ["u1", "u2"];
+
+    #[derive(Clone, Debug)]
+    enum Op {
+        CreateGroup(usize, usize),
+        RenameGroup(usize, usize, usize),
+        DeleteGroup(usize, usize),
+        CreateUser(usize, usize),
+        DeleteUser(usize, usize),
+        AddMember(usize, usize, usize),
+        AddRule(usize, usize),
+        SignIn(usize, usize),
+        FreshJoin(usize),
+        Pull(usize),
+        Upload(usize),
+    }
+
+    fn op() -> impl Strategy<Value = Op> {
+        let n = 0usize..3;
+        prop_oneof![
+            (n.clone(), 0usize..3).prop_map(|(n, g)| Op::CreateGroup(n, g)),
+            (n.clone(), 0usize..3, 0usize..3).prop_map(|(n, a, b)| Op::RenameGroup(n, a, b)),
+            (n.clone(), 0usize..3).prop_map(|(n, g)| Op::DeleteGroup(n, g)),
+            (n.clone(), 0usize..2).prop_map(|(n, u)| Op::CreateUser(n, u)),
+            (n.clone(), 0usize..2).prop_map(|(n, u)| Op::DeleteUser(n, u)),
+            (n.clone(), 0usize..3, 0usize..2).prop_map(|(n, g, u)| Op::AddMember(n, g, u)),
+            (n.clone(), 0usize..3).prop_map(|(n, g)| Op::AddRule(n, g)),
+            (n.clone(), 0usize..2).prop_map(|(n, s)| Op::SignIn(n, s)),
+            n.clone().prop_map(Op::FreshJoin),
+            n.clone().prop_map(Op::Pull),
+            n.prop_map(Op::Upload),
+        ]
+    }
+
+    struct Node {
+        path: PathBuf,
+        db: ConfigDb,
+        base: PathBuf,
+        base_gen: i64,
+        /// Joins this node made since its last upload.
+        pending: Vec<(char, String, String)>,
+    }
+
+    struct World {
+        _dir: tempfile::TempDir,
+        bucket: PathBuf,
+        gen: i64,
+        nodes: Vec<Node>,
+        /// (kind, left token, right token): 'm' membership, 'r' rule, 'l' link.
+        granted: BTreeSet<(char, String, String)>,
+        lost: BTreeSet<(char, String, String)>,
+        deleted: BTreeSet<String>,
+        next: u32,
+    }
+
+    fn joins(db: &ConfigDb) -> Vec<(char, String, String)> {
+        let q = |sql: &str, kind: char| -> Vec<(char, String, String)> {
+            db.conn
+                .prepare(sql)
+                .unwrap()
+                .query_map([], |r| Ok((kind, r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        let mut v = q(
+            "SELECT g.description, u.access_key_id FROM group_members m \
+             JOIN groups g ON g.id = m.group_id JOIN users u ON u.id = m.user_id",
+            'm',
+        );
+        v.extend(q(
+            "SELECT r.match_value, g.description FROM group_mapping_rules r \
+             JOIN groups g ON g.id = r.group_id",
+            'r',
+        ));
+        v.extend(q(
+            "SELECT e.external_sub, u.access_key_id FROM external_identities e \
+             JOIN users u ON u.id = e.user_id",
+            'l',
+        ));
+        v
+    }
+
+    fn content(db: &ConfigDb) -> Vec<String> {
+        let mut v: Vec<String> = joins(db)
+            .into_iter()
+            .map(|(k, a, b)| format!("{k}:{a}:{b}"))
+            .collect();
+        for t in ["users", "groups", "auth_providers"] {
+            v.extend(names(db, t).into_iter().map(|n| format!("{t}:{n}")));
+        }
+        v.extend(held_payloads(db));
+        v.sort();
+        v
+    }
+
+    impl World {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let bucket = dir.path().join("bucket.db");
+            {
+                let db = ConfigDb::open_or_create(&bucket, PASS).unwrap();
+                okta(&db, "https://a.example");
+                db.conn
+                    .execute("UPDATE sync_state SET sync_generation = 1", [])
+                    .unwrap();
+            }
+            let nodes = (0..3)
+                .map(|i| {
+                    let path = dir.path().join(format!("n{i}.db"));
+                    let base = dir.path().join(format!("n{i}.base"));
+                    std::fs::copy(&bucket, &path).unwrap();
+                    std::fs::copy(&bucket, &base).unwrap();
+                    Node {
+                        db: open(&path),
+                        path,
+                        base,
+                        base_gen: 1,
+                        pending: Vec::new(),
+                    }
+                })
+                .collect();
+            World {
+                _dir: dir,
+                bucket,
+                gen: 1,
+                nodes,
+                granted: BTreeSet::new(),
+                lost: BTreeSet::new(),
+                deleted: BTreeSet::new(),
+                next: 0,
+            }
+        }
+
+        fn token(&mut self, p: &str) -> String {
+            self.next += 1;
+            format!("{p}{:013}", self.next)
+        }
+
+        fn grant(&mut self, i: usize, j: (char, String, String)) {
+            self.granted.insert(j.clone());
+            self.nodes[i].pending.push(j);
+        }
+
+        fn pull(&mut self, i: usize) {
+            let n = &mut self.nodes[i];
+            let base = n.base.exists().then_some(n.base.as_path());
+            n.db.merge_iam_from(&self.bucket, base, PASS, 0).unwrap();
+            std::fs::copy(&self.bucket, &n.base).unwrap();
+            n.base_gen = self.gen;
+        }
+
+        fn upload(&mut self, i: usize) {
+            if self.nodes[i].base_gen != self.gen || !self.nodes[i].base.exists() {
+                self.pull(i);
+            }
+            self.gen += 1;
+            let n = &mut self.nodes[i];
+            n.db.conn
+                .execute("UPDATE sync_state SET sync_generation = ?1", [self.gen])
+                .unwrap();
+            std::fs::copy(&n.path, &self.bucket).unwrap();
+            std::fs::copy(&n.path, &n.base).unwrap();
+            n.base_gen = self.gen;
+            n.pending.clear();
+        }
+
+        fn check(&self) -> Result<(), TestCaseError> {
+            for (i, n) in self.nodes.iter().enumerate() {
+                for j in joins(&n.db) {
+                    prop_assert!(
+                        self.granted.contains(&j),
+                        "node {i}: {j:?} was never granted"
+                    );
+                }
+            }
+            Ok(())
+        }
+
+        fn apply(&mut self, op: Op) -> Result<(), TestCaseError> {
+            match op {
+                Op::CreateGroup(i, g) => {
+                    let t = self.token("t");
+                    let _ = self.nodes[i].db.create_group(GROUPS[g], &t, &[]);
+                }
+                Op::RenameGroup(i, a, b) => {
+                    let db = &self.nodes[i].db;
+                    if let Some(g) = db
+                        .load_groups()
+                        .unwrap()
+                        .into_iter()
+                        .find(|g| g.name == GROUPS[a])
+                    {
+                        let _ = db.update_group(
+                            &CheckedRow::for_tests(g.id),
+                            Some(GROUPS[b]),
+                            None,
+                            None,
+                        );
+                    }
+                }
+                Op::DeleteGroup(i, g) => {
+                    let db = &self.nodes[i].db;
+                    if let Some(g) = db
+                        .load_groups()
+                        .unwrap()
+                        .into_iter()
+                        .find(|x| x.name == GROUPS[g])
+                    {
+                        db.delete_group(&CheckedDelete::for_tests(g.id)).unwrap();
+                        self.deleted.insert(g.description);
+                    }
+                }
+                Op::CreateUser(i, u) => {
+                    let k = self.token("AKT");
+                    let _ = self.nodes[i].db.create_user(USERS[u], &k, "s", true, &[]);
+                }
+                Op::DeleteUser(i, u) => {
+                    let db = &self.nodes[i].db;
+                    if let Some(u) = db
+                        .load_users()
+                        .unwrap()
+                        .into_iter()
+                        .find(|x| x.name == USERS[u])
+                    {
+                        db.delete_user(&CheckedDelete::for_tests(u.id)).unwrap();
+                        self.deleted.insert(u.access_key_id);
+                    }
+                }
+                Op::AddMember(i, g, u) => {
+                    let db = &self.nodes[i].db;
+                    let g = db
+                        .load_groups()
+                        .unwrap()
+                        .into_iter()
+                        .find(|x| x.name == GROUPS[g]);
+                    let u = db
+                        .load_users()
+                        .unwrap()
+                        .into_iter()
+                        .find(|x| x.name == USERS[u]);
+                    if let (Some(g), Some(u)) = (g, u) {
+                        if db.add_user_to_group(g.id, u.id).is_ok() {
+                            self.grant(i, ('m', g.description, u.access_key_id));
+                        }
+                    }
+                }
+                Op::AddRule(i, g) => {
+                    let v = self.token("i");
+                    let db = &self.nodes[i].db;
+                    if let Some(g) = db
+                        .load_groups()
+                        .unwrap()
+                        .into_iter()
+                        .find(|x| x.name == GROUPS[g])
+                    {
+                        db.create_group_mapping_rule(&CreateMappingRuleRequest {
+                            provider_id: None,
+                            priority: 0,
+                            match_type: "email_domain".into(),
+                            match_field: "email".into(),
+                            match_value: v.clone(),
+                            group_id: g.id,
+                        })
+                        .unwrap();
+                        self.grant(i, ('r', v, g.description));
+                    }
+                }
+                Op::SignIn(i, s) => {
+                    let k = self.token("AKS");
+                    let sub = format!("sub-{s}");
+                    let db = &self.nodes[i].db;
+                    let pid = db.get_auth_provider_by_name("okta").unwrap().unwrap().id;
+                    let linked = db.find_external_identity(pid, &sub).unwrap().is_some();
+                    let taken = db.load_users().unwrap().iter().any(|u| u.name == "Alex");
+                    if !linked && !taken {
+                        let u = db.create_external_user("Alex", &k, "s").unwrap();
+                        db.create_external_identity(u.id, pid, &sub, None, None, None, true)
+                            .unwrap();
+                        self.grant(i, ('l', sub, k));
+                    }
+                }
+                Op::FreshJoin(i) => {
+                    let n = &mut self.nodes[i];
+                    let scratch = n.path.with_extension("scratch");
+                    let _ = std::fs::remove_file(&scratch);
+                    n.db = ConfigDb::open_or_create(&scratch, PASS).unwrap();
+                    std::fs::remove_file(&n.path).unwrap();
+                    let _ = std::fs::remove_file(&n.base);
+                    n.db = ConfigDb::open_or_create(&n.path, PASS).unwrap();
+                    for j in n.pending.drain(..) {
+                        self.lost.insert(j);
+                    }
+                    self.pull(i);
+                    self.check()?;
+                }
+                Op::Pull(i) => {
+                    self.pull(i);
+                    self.check()?;
+                }
+                Op::Upload(i) => {
+                    self.upload(i);
+                    self.check()?;
+                }
+            }
+            Ok(())
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 12, max_shrink_iters: 64, ..ProptestConfig::default() })]
+        #[test]
+        fn three_nodes_join_only_what_the_model_joined(ops in proptest::collection::vec(op(), 1..16)) {
+            let mut w = World::new();
+            for op in ops {
+                w.apply(op)?;
+            }
+            for _ in 0..3 {
+                for i in 0..3 {
+                    w.upload(i);
+                }
+            }
+            for i in 0..3 {
+                w.pull(i);
+            }
+            w.check()?;
+            let first = content(&w.nodes[0].db);
+            for n in &w.nodes[1..] {
+                prop_assert_eq!(&content(&n.db), &first);
+            }
+            // A membership whose ends nobody deleted and that no wipe dropped stays live.
+            let live: BTreeSet<_> = joins(&w.nodes[0].db).into_iter().collect();
+            for j in w.granted.iter().filter(|j| j.0 == 'm') {
+                if w.lost.contains(j) || w.deleted.contains(&j.1) || w.deleted.contains(&j.2) {
+                    continue;
+                }
+                prop_assert!(live.contains(j), "membership {j:?} lost");
+            }
+        }
+    }
+}
+
+fn declarative_apply(db: &ConfigDb, yaml: &DeclarativeIam) {
+    let actor = super::super::WriteActor::unattended(super::super::Unattended::Replace);
+    db.iam_write(&actor, |tx| {
+        crate::iam::reconcile_declarative_iam(
+            tx,
+            yaml,
+            crate::config_sections::IamMode::Declarative,
+        )
+        .map_err(ConfigDbError::Other)
+    })
+    .unwrap();
+}
+
+fn enabled_users(db: &ConfigDb) -> Vec<String> {
+    let mut v: Vec<String> = db
+        .load_users()
+        .unwrap()
+        .into_iter()
+        .filter(|u| u.enabled)
+        .map(|u| u.name)
+        .collect();
+    v.sort();
+    v
+}
+
+/// Test 13: a fresh declarative pod (no base) unions with a v30 copy that the
+/// upgrade moved to v32: one alice, enabled, in one ops. A GUI node that flips
+/// to declarative joins the same rows, and the next reconcile finds nothing to fix.
+#[test]
+fn a_fresh_declarative_pod_unions_with_a_migrated_v30_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let bucket = dir.path().join("bucket.db");
+    {
+        let old = ConfigDb::create_v29_for_test(&bucket, PASS);
+        let g = old.create_group("ops", "", &[perm("ops/*")]).unwrap();
+        let u = old
+            .create_user("alice", "AKALICE000000001", "secret-secret-1", true, &[])
+            .unwrap();
+        old.conn
+            .execute(
+                "INSERT INTO group_members (group_id, user_id) VALUES (?1, ?2)",
+                [g.id, u.id],
+            )
+            .unwrap();
+        super::super::step_v29_to_v30(&old.conn).unwrap();
+        old.conn.pragma_update(None, "user_version", 30).unwrap();
+        old.conn
+            .execute("UPDATE sync_state SET sync_generation = 3", [])
+            .unwrap();
+    }
+    drop(open(&bucket));
+    let yaml = import_yaml(&[("ops", "ops/*")], ("alice", "AKALICE000000001", "ops"));
+    let fresh = dir.path().join("fresh.db");
+    declarative_apply(&ConfigDb::open_or_create(&fresh, PASS).unwrap(), &yaml);
+    open(&fresh).merge_iam_from(&bucket, None, PASS, 0).unwrap();
+    let gui = dir.path().join("gui.db");
+    {
+        let db = ConfigDb::open_or_create(&gui, PASS).unwrap();
+        let g = db.create_group("ops", "", &[perm("ops/*")]).unwrap();
+        let u = db
+            .create_user("alice", "AKALICE000000001", "secret-secret-1", true, &[])
+            .unwrap();
+        db.add_user_to_group(g.id, u.id).unwrap();
+        declarative_apply(&db, &yaml);
+        db.merge_iam_from(&bucket, None, PASS, 0).unwrap();
+    }
+    for p in [&fresh, &gui] {
+        let db = open(p);
+        assert_eq!(enabled_users(&db), vec!["alice"]);
+        assert_eq!(names(&db, "users"), vec!["alice"]);
+        assert_eq!(names(&db, "groups"), vec!["ops"]);
+        assert_eq!(group_grants(&db, "AKALICE000000001"), one("ops/*"));
+        assert_eq!(uid_in(&db, "groups", "ops"), n_uid("groups", "ops"));
+        declarative_apply(&db, &yaml);
+        assert_eq!(names(&db, "users"), vec!["alice"]);
+    }
+}
+
+/// A suffixed name keeps the head of the name and fits the name limit.
+#[test]
+fn a_suffixed_name_keeps_its_head_and_fits_the_limit() {
+    let uid = "0123456789abcdef0123456789abcdef";
+    let long_name = "g".repeat(crate::names::NAME_MAX_LEN);
+    for name in ["ops", long_name.as_str()] {
+        let short = uid_suffixed_name(name, uid, |_| false);
+        let long = uid_suffixed_name(name, uid, |c| c == short);
+        let third = uid_suffixed_name(name, uid, |c| c == short || c == long);
+        for n in [&short, &long, &third] {
+            assert!(n.chars().count() <= crate::names::NAME_MAX_LEN, "{n}");
+            assert!(n.starts_with(&name[..3]), "{n}");
+        }
+        assert_eq!(short.len() - short.rfind('-').unwrap(), 9);
+        assert!(third.ends_with("-2"), "{third}");
+    }
+}

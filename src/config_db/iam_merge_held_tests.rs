@@ -752,6 +752,55 @@ fn a_restore_on_one_node_beats_a_discard_on_another() {
     }
 }
 
+/// Held group versions restore onto their own uid only.
+#[test]
+fn a_held_group_restores_only_while_its_uid_and_name_are_free() {
+    let c = Cluster::new(3, |db| {
+        db.create_group("eng", "", &[]).unwrap();
+    });
+    let describe = |i: usize, d: &str| {
+        let db = c.db(i);
+        db.update_group(
+            &CheckedRow::for_tests(group_id(&db, "eng")),
+            None,
+            Some(d),
+            None,
+        )
+        .unwrap();
+    };
+    delete_group(&c.db(0), "eng");
+    c.upload(0);
+    describe(1, "a");
+    describe(2, "b");
+    c.pull(1);
+    c.upload(1);
+    c.pull(2);
+    let db = c.db(2);
+    let keys: Vec<String> = db
+        .conn
+        .prepare("SELECT hold_key FROM iam_held_rows WHERE source_table = 'groups'")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(keys.len(), 2);
+    // A group of another uid holds the name: today's refusal.
+    let other = db.create_group("eng", "", &[]).unwrap();
+    let refused = db.restore_held_row(&keys[0]).unwrap_err();
+    assert!(
+        refused.to_string().contains("A group named eng exists"),
+        "{refused}"
+    );
+    db.delete_group(&CheckedDelete::for_tests(other.id))
+        .unwrap();
+    db.restore_held_row(&keys[0]).unwrap().unwrap();
+    // The uid is live again: the other version cannot restore.
+    let refused = db.restore_held_row(&keys[1]).unwrap_err();
+    assert!(refused.to_string().contains("exists again"), "{refused}");
+    assert_eq!(count(&db, GROUP, "eng"), 1);
+}
+
 #[test]
 fn held_rows_list_with_a_named_line_and_why_a_restore_waits() {
     let t = trio(|db| {

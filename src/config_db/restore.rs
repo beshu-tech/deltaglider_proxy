@@ -900,6 +900,139 @@ mod tests {
         }
     }
 
+    fn uid_of(db: &ConfigDb, table: &str, name: &str) -> String {
+        db.conn
+            .query_row(
+                &format!("SELECT uid FROM {table} WHERE name = ?1"),
+                [name],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    fn by_uid(groups: Vec<BackupGroup>, users: Vec<BackupUser>) -> IamBackup {
+        IamBackup {
+            provider_uids: Default::default(),
+            version: 2,
+            users,
+            groups,
+            auth_providers: vec![],
+            mapping_rules: vec![],
+            external_identities: vec![],
+        }
+    }
+
+    /// A merge restore matches by uid: the live row of that uid stays, also
+    /// under another name, and no second row is made.
+    #[test]
+    fn a_merge_restore_matches_groups_by_uid() {
+        let (_d, db) = open();
+        db.create_group("Eng-renamed", "", &[]).unwrap();
+        let mut g = engineering();
+        g.uid = Some(uid_of(&db, "groups", "Eng-renamed"));
+        db.restore_iam(&by_uid(vec![g], vec![]), IamRestoreMode::Merge, None, None)
+            .unwrap();
+        let names: Vec<String> = db
+            .load_groups()
+            .unwrap()
+            .into_iter()
+            .map(|g| g.name)
+            .collect();
+        assert_eq!(names, vec!["Eng-renamed"]);
+    }
+
+    /// A backup group whose name another uid holds is skipped and listed; its
+    /// members never join the live group.
+    #[test]
+    fn a_merge_restore_skips_a_name_that_another_uid_holds() {
+        let (_d, db) = open();
+        let live = db.create_group("Engineering", "", &[]).unwrap();
+        let mut g = engineering();
+        g.uid = Some(iam_merge_uid("other-eng"));
+        g.member_ids = vec![1];
+        let mut u = backup_user(1, "dana", "AKDANA", vec![3]);
+        u.uid = Some(iam_merge_uid("dana"));
+        let r = db
+            .restore_iam(&by_uid(vec![g], vec![u]), IamRestoreMode::Merge, None, None)
+            .unwrap();
+        assert_eq!(r.groups_skipped, 1);
+        assert!(
+            r.other_identities
+                .iter()
+                .any(|l| l.contains("group Engineering")),
+            "{r:?}"
+        );
+        assert!(db.get_group_members(live.id).unwrap().is_empty());
+        assert_eq!(names(&db), vec!["dana"]);
+    }
+
+    /// A backup user whose access key another uid holds is skipped; no backup
+    /// membership lands on the key holder.
+    #[test]
+    fn a_merge_restore_skips_a_user_whose_key_another_uid_holds() {
+        let (_d, db) = open();
+        let holder = db.create_user("erin", "AKDANA", "s", true, &[]).unwrap();
+        let mut g = engineering();
+        g.uid = Some(iam_merge_uid("eng"));
+        g.member_ids = vec![1];
+        let mut u = backup_user(1, "dana", "AKDANA", vec![3]);
+        u.uid = Some(iam_merge_uid("dana"));
+        let r = db
+            .restore_iam(&by_uid(vec![g], vec![u]), IamRestoreMode::Merge, None, None)
+            .unwrap();
+        assert_eq!(r.users_skipped, 1);
+        assert!(
+            r.other_identities.iter().any(|l| l.contains("user dana")),
+            "{r:?}"
+        );
+        assert_eq!(names(&db), vec!["erin"]);
+        let gid = db.load_groups().unwrap()[0].id;
+        assert!(!db.get_group_members(gid).unwrap().contains(&holder.id));
+    }
+
+    /// A backup uid that is empty or malformed refuses the restore; nothing is written.
+    #[test]
+    fn a_backup_with_a_bad_uid_is_refused() {
+        for bad in ["", "n-xyz", "ABCDEF0123456789ABCDEF0123456789"] {
+            let (_d, db) = open();
+            let mut g = engineering();
+            g.uid = Some(bad.into());
+            let err = db
+                .restore_iam(
+                    &by_uid(vec![g], vec![backup_user(1, "dana", "AKDANA", vec![])]),
+                    IamRestoreMode::Merge,
+                    None,
+                    None,
+                )
+                .unwrap_err();
+            assert!(matches!(err, ConfigDbError::Refused(_)), "{bad:?}: {err:?}");
+            assert!(names(&db).is_empty() && db.load_groups().unwrap().is_empty());
+        }
+    }
+
+    /// A Replace restore writes the backup uids.
+    #[test]
+    fn a_replace_restore_keeps_the_backup_uids() {
+        let (_d, db) = open();
+        let mut g = engineering();
+        g.uid = Some(iam_merge_uid("eng"));
+        let mut u = backup_user(1, "dana", "AKDANA", vec![3]);
+        u.uid = Some(iam_merge_uid("dana"));
+        db.restore_iam(
+            &by_uid(vec![g], vec![u]),
+            IamRestoreMode::Replace,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(uid_of(&db, "groups", "Engineering"), iam_merge_uid("eng"));
+        assert_eq!(uid_of(&db, "users", "dana"), iam_merge_uid("dana"));
+    }
+
+    fn iam_merge_uid(seed: &str) -> String {
+        super::super::iam_merge::uid_of(&["test", seed])
+    }
+
     /// NEW-04: a merge restore of one backup twice keeps one copy of each
     /// mapping rule, also when the DB rule has a random (GUI) uid.
     #[test]

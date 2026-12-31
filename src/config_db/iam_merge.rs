@@ -1142,7 +1142,7 @@ pub(crate) fn uid_suffixed_name(name: &str, uid: &str, taken: impl Fn(&str) -> b
     if !taken(&short) {
         return short;
     }
-    let long = format!("-{tag}");
+    let long = format!("-{}", &tag[..32]);
     let first = fit(&long);
     if !taken(&first) {
         return first;
