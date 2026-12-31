@@ -930,3 +930,106 @@ async fn ha_concurrent_creates_on_two_nodes_both_survive() {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     }
 }
+
+/// R60-2: MinIO answers 404 to `If-Match` on a deleted synced copy. The node writes no
+/// new copy and says why; after the object is put back, its parked change lands.
+#[tokio::test]
+async fn ha_node_waits_for_a_deleted_synced_copy_to_come_back() {
+    skip_unless_minio!();
+
+    let sync_key = unique_config_sync_object_key();
+    let build = |key: &'static str, secret: &'static str| {
+        TestServer::builder()
+            .auth(key, secret)
+            .s3_endpoint(&minio_endpoint_url())
+            .bucket(MINIO_BUCKET)
+            .config_sync_bucket(MINIO_BUCKET)
+            .config_sync_object_key(&sync_key)
+            .build()
+    };
+    let a = build("HAKEY-GONE-A", "HASECRET-GONE-A-1234567890").await;
+    let admin_a = admin_http_client(&a.endpoint()).await;
+    let first = unique_user_name("gone-1");
+    create_user(&admin_a, &a.endpoint(), &first).await;
+    wait_for_sync_object(&sync_key).await;
+    let s3 = common::minio_client().await;
+    let last_version = s3
+        .get_object()
+        .bucket(MINIO_BUCKET)
+        .key(&sync_key)
+        .send()
+        .await
+        .unwrap()
+        .body
+        .collect()
+        .await
+        .unwrap()
+        .into_bytes();
+    s3.delete_object()
+        .bucket(MINIO_BUCKET)
+        .key(&sync_key)
+        .send()
+        .await
+        .unwrap();
+
+    let second = unique_user_name("gone-2");
+    create_user(&admin_a, &a.endpoint(), &second).await;
+    let sync_status = || async {
+        admin_a
+            .get(format!("{}/_/api/admin/config/sync", a.endpoint()))
+            .send()
+            .await
+            .unwrap()
+            .json::<serde_json::Value>()
+            .await
+            .unwrap()
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let status = loop {
+        let status = sync_status().await;
+        if status["push_error"].is_string() || std::time::Instant::now() >= deadline {
+            break status;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    };
+    let error = status["push_error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains("is gone from the sync bucket") && error.contains("HTTP 404 NoSuchKey"),
+        "{status}"
+    );
+    assert!(
+        s3.head_object()
+            .bucket(MINIO_BUCKET)
+            .key(&sync_key)
+            .send()
+            .await
+            .is_err(),
+        "no new copy"
+    );
+
+    // The operator puts the object back; the parked change lands at the next upload.
+    s3.put_object()
+        .bucket(MINIO_BUCKET)
+        .key(&sync_key)
+        .body(last_version.into())
+        .send()
+        .await
+        .unwrap();
+    let third = unique_user_name("gone-3");
+    create_user(&admin_a, &a.endpoint(), &third).await;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !sync_status().await["push_error"].is_null() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{}",
+            sync_status().await
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let b = build("HAKEY-GONE-B", "HASECRET-GONE-B-1234567890").await;
+    let admin_b = admin_http_client(&b.endpoint()).await;
+    let names = user_names(&admin_b, &b.endpoint()).await;
+    for name in [&first, &second, &third] {
+        assert!(names.contains(name), "B pulls {name}: {names:?}");
+    }
+}

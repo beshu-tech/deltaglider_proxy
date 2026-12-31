@@ -1065,6 +1065,14 @@ pub(crate) async fn start() -> (String, Arc<FakeS3>) {
                         {
                             return (StatusCode::NOT_IMPLEMENTED, HeaderMap::new(), Vec::new());
                         }
+                        // S3 answers `If-Match` on a missing key with 404 NoSuchKey.
+                        if method == Method::PUT && if_match.is_some() && current.is_none() && !f.rgw() {
+                            return (
+                                StatusCode::NOT_FOUND,
+                                HeaderMap::new(),
+                                b"<Error><Code>NoSuchKey</Code><Message>The specified key does not exist.</Message></Error>".to_vec(),
+                            );
+                        }
                         let failed = match method {
                             // RGW: the stored ETag without its quotes.
                             Method::PUT if f.rgw() => {

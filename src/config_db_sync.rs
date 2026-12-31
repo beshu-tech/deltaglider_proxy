@@ -883,7 +883,8 @@ impl ConfigDbSync {
     ///     changed the remote copy since we last saw it;
     ///   - if we've never seen the remote object (`last_etag` is `None`),
     ///     send `If-None-Match: *` so the PUT fails with 412 if a peer
-    ///     created it concurrently (instead of overwriting their copy).
+    ///     created it concurrently (instead of overwriting their copy);
+    ///   - a 404 to `If-Match` (copy gone) fails the upload: a new copy could undo a peer's rows.
     ///
     /// On a precondition failure the upload is reported as
     /// [`UploadError::Conflict`]; `upload_with_reconcile` pulls the peer's
@@ -950,7 +951,8 @@ impl ConfigDbSync {
         let put_result = match sent {
             Ok(result) => result,
             Err(e) => {
-                match classify_upload_error(&sdk_error_signal(&e)) {
+                let signal = sdk_error_signal(&e);
+                match classify_upload_error(&signal) {
                     UploadError::Conflict => {
                         // A peer instance updated the remote config DB since we
                         // last synced. Forget our stale ETag so the next download
@@ -964,7 +966,14 @@ impl ConfigDbSync {
                         return Err(UploadError::Conflict);
                     }
                     UploadError::Other(_) => {
-                        return Err(UploadError::Other(upload_failure_text(&self.bucket, &e)));
+                        let text = if expected_etag.is_some()
+                            && crate::coordination::cas::if_match_target_gone(&signal)
+                        {
+                            copy_gone_text(&self.bucket, &self.object_key, &e)
+                        } else {
+                            upload_failure_text(&self.bucket, &e)
+                        };
+                        return Err(UploadError::Other(text));
                     }
                 }
             }
@@ -1515,20 +1524,63 @@ where
     is_object_absent(&sdk_error_signal(e))
 }
 
-/// Human-readable form of an SDK error for logs and API responses: the
-/// status + code signal, then the full source chain. `SdkError`'s own
-/// Display is only "service error" / "dispatch failure", which tells an
-/// operator nothing.
+/// THE text of an SDK error: `HTTP <status> <code>: <message>` plus the request id and the
+/// bucket region of a store answer (never the raw response); the source chain when no answer came.
 pub(crate) fn describe_sdk_error<E>(e: &aws_sdk_s3::error::SdkError<E>) -> String
 where
     E: aws_sdk_s3::error::ProvideErrorMetadata + std::error::Error + 'static,
 {
-    format!(
-        "{} ({})",
-        aws_sdk_s3::error::DisplayErrorContext(e),
-        sdk_error_signal(e)
-    )
+    use aws_sdk_s3::error::ProvideErrorMetadata;
+    let aws_sdk_s3::error::SdkError::ServiceError(svc) = e else {
+        return format!(
+            "{} ({})",
+            aws_sdk_s3::error::DisplayErrorContext(e),
+            sdk_error_signal(e)
+        );
+    };
+    let raw = svc.raw();
+    let header = |name: &str| {
+        raw.headers()
+            .get(name)
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+    };
+    let mut text = format!("HTTP {}", raw.status().as_u16());
+    // Without an error code, a short cut of the body is the only hint.
+    let body = raw.body().bytes().map(String::from_utf8_lossy);
+    match (
+        e.code(),
+        e.message().map(str::trim).filter(|m| !m.is_empty()),
+    ) {
+        (Some(code), Some(m)) => text += &format!(" {code}: {}", cut_store_text(m)),
+        (Some(code), None) => text += &format!(" {code}"),
+        (None, m) => match m.or(body.as_deref().map(str::trim).filter(|b| !b.is_empty())) {
+            Some(hint) => text += &format!(" (no error code): {}", cut_store_text(hint)),
+            None => text += " (no error code)",
+        },
+    }
+    if let Some(region) = header("x-amz-bucket-region") {
+        text += &format!(" (bucket region {region})");
+    }
+    if let Some(id) = header("x-amz-request-id") {
+        text += &format!(" (request id {id})");
+    }
+    text
 }
+
+/// One line of store text, at most [`STORE_MESSAGE_MAX`] characters (`…` when cut).
+fn cut_store_text(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cut: String = line.chars().take(STORE_MESSAGE_MAX).collect();
+    if cut.len() < line.len() {
+        format!("{cut}…")
+    } else {
+        cut
+    }
+}
+
+/// The longest store message (in characters) that an error text keeps.
+const STORE_MESSAGE_MAX: usize = 200;
 
 /// The text of a failed upload: the step, the bucket and the store's answer.
 fn upload_failure_text<E>(bucket: &str, e: &aws_sdk_s3::error::SdkError<E>) -> String
@@ -1541,10 +1593,22 @@ where
     )
 }
 
-/// Pure classifier: map a stringified S3 PUT error to [`UploadError`] — a
-/// lost conditional write (412, or AWS's 409 ConditionalRequestConflict,
-/// see [`crate::coordination::cas::conditional_write_lost`]) becomes
-/// `Conflict`, everything else `Other`.
+/// The parked state after a 404 to `If-Match`: what happened and what the operator does next.
+fn copy_gone_text<E>(bucket: &str, key: &str, e: &aws_sdk_s3::error::SdkError<E>) -> String
+where
+    E: aws_sdk_s3::error::ProvideErrorMetadata + std::error::Error + 'static,
+{
+    format!(
+        "The synced copy '{key}' is gone from the sync bucket '{bucket}' ({}). This instance keeps \
+         its changes and writes no new copy, because a new copy can undo changes that another \
+         instance made. Put the deleted object back, for example its last version if the bucket \
+         keeps versions; the next upload then goes on",
+        describe_sdk_error(e)
+    )
+}
+
+/// Pure: `Conflict` for a lost conditional write (412, or AWS's 409
+/// ConditionalRequestConflict); everything else, a 404 included, is `Other`.
 fn classify_upload_error(err_str: &str) -> UploadError {
     if crate::coordination::cas::conditional_write_lost(err_str) {
         UploadError::Conflict
@@ -3331,6 +3395,15 @@ mod tests {
             classify_upload_error("status=409 code=BucketNotEmpty"),
             UploadError::Other(_)
         ));
+        // A gone copy is no conflict: a create after it could undo a peer's rows.
+        assert!(matches!(
+            classify_upload_error("status=404 code=NoSuchKey"),
+            UploadError::Other(_)
+        ));
+        assert!(matches!(
+            classify_upload_error("status=404 code=NoSuchBucket"),
+            UploadError::Other(_)
+        ));
     }
 
     /// A synced copy of another schema: its bucket object, a node with a v32
@@ -4021,5 +4094,211 @@ mod tests {
         drop(busy);
         assert_eq!(reset.await, Ok(3));
         assert_eq!(jobs.lock().await.sync_floor(&sync.floor_target).unwrap(), 0);
+    }
+
+    /// A node with its DB, a sync of bucket `b` and a jobs DB of its own. (Fake S3.)
+    async fn fake_node(
+        endpoint: &str,
+        dir: &std::path::Path,
+        key: &str,
+    ) -> (ConfigDbSync, Option<Arc<Mutex<ConfigDb>>>) {
+        let db_path = dir.join("deltaglider_config.db");
+        let db = ConfigDb::open_or_create(&db_path, key).unwrap();
+        let jobs = Arc::new(Mutex::new(
+            crate::config_db::JobsDb::in_memory(key).unwrap(),
+        ));
+        let sync = fake_sync(endpoint, "b", &db_path, key, &jobs).await;
+        (sync, Some(Arc::new(Mutex::new(db))))
+    }
+
+    async fn add_user(db: &Option<Arc<Mutex<ConfigDb>>>, name: &str) {
+        db.as_ref()
+            .unwrap()
+            .lock()
+            .await
+            .test_iam()
+            .create_user(name, &format!("AK{name}0001"), "s", true, &[])
+            .unwrap();
+    }
+
+    async fn local_names(db: &Option<Arc<Mutex<ConfigDb>>>) -> Vec<String> {
+        let mut names: Vec<String> = db
+            .as_ref()
+            .unwrap()
+            .lock()
+            .await
+            .load_users()
+            .unwrap()
+            .into_iter()
+            .map(|u| u.name)
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// R60-2: a node whose synced copy is gone (404 to `If-Match`) writes no new copy.
+    /// It stays parked across a restart, and the parked state says what to do. (Fake S3.)
+    #[tokio::test]
+    async fn a_node_whose_synced_copy_is_gone_stays_parked_and_says_why() {
+        let (endpoint, fake) = crate::storage::fake_s3::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let key = "k".repeat(40);
+        let iam: SharedIamState = Arc::new(arc_swap::ArcSwap::from_pointee(IamState::Disabled));
+        let (sync, db) = fake_node(&endpoint, dir.path(), &key).await;
+        add_user(&db, "dana").await;
+        upload_with_reconcile(&sync, &db, &key, &iam, &None, None, "test")
+            .await
+            .unwrap();
+        assert_eq!(fake.remove_prefix("b/k.db"), 1);
+        add_user(&db, "zed").await;
+        assert!(
+            upload_with_reconcile(&sync, &db, &key, &iam, &None, None, "test")
+                .await
+                .is_err()
+        );
+        assert_eq!(fake.stored_count("b/k.db"), 0, "no new copy");
+        assert!(sync.has_pending_upload());
+        let error = sync.status().push_error.unwrap_or_default();
+        assert!(
+            error.starts_with("The synced copy 'k.db' is gone from the sync bucket 'b'")
+                && error.contains("Put the deleted object back"),
+            "{error}"
+        );
+        drop(sync);
+        let jobs = Arc::new(Mutex::new(
+            crate::config_db::JobsDb::in_memory(&key).unwrap(),
+        ));
+        let db_path = dir.path().join("deltaglider_config.db");
+        let restarted = fake_sync(&endpoint, "b", &db_path, &key, &jobs).await;
+        poll_round(&restarted, &db, &key, &iam, &None, None).await;
+        assert!(restarted.has_pending_upload(), "still parked");
+        assert_eq!(
+            fake.stored_count("b/k.db"),
+            0,
+            "no new copy after a restart"
+        );
+        assert_eq!(local_names(&db).await, ["dana", "zed"], "nothing lost");
+    }
+
+    /// Review r602 B1: node A never pulled B's last copy (with `xavier`) when the copy
+    /// was deleted. A must not write a copy that B's merge reads as a delete of
+    /// `xavier`. Putting the last version back lets every node go on. (Fake S3.)
+    #[tokio::test]
+    async fn a_stale_node_never_undoes_a_peer_row_after_the_copy_is_gone() {
+        let (endpoint, fake) = crate::storage::fake_s3::start().await;
+        let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let key = "k".repeat(40);
+        let iam: SharedIamState = Arc::new(arc_swap::ArcSwap::from_pointee(IamState::Disabled));
+        let (sync_a, db_a) = fake_node(&endpoint, dir_a.path(), &key).await;
+        let (sync_b, db_b) = fake_node(&endpoint, dir_b.path(), &key).await;
+        add_user(&db_a, "dana").await;
+        upload_with_reconcile(&sync_a, &db_a, &key, &iam, &None, None, "a")
+            .await
+            .unwrap();
+        pull_and_merge(&sync_b, &db_b, &key, &iam, &None, None, "b")
+            .await
+            .unwrap();
+        add_user(&db_b, "xavier").await;
+        upload_with_reconcile(&sync_b, &db_b, &key, &iam, &None, None, "b")
+            .await
+            .unwrap();
+        let last_version = bucket_bytes(&sync_b).await;
+        assert_eq!(fake.remove_prefix("b/k.db"), 1);
+
+        add_user(&db_a, "yan").await;
+        let a_upload = upload_with_reconcile(&sync_a, &db_a, &key, &iam, &None, None, "a").await;
+        pull_and_merge(&sync_b, &db_b, &key, &iam, &None, None, "b")
+            .await
+            .unwrap();
+        assert!(
+            local_names(&db_b).await.contains(&"xavier".to_string()),
+            "B keeps xavier"
+        );
+        assert!(a_upload.is_err(), "A writes no new copy");
+
+        // The operator puts the last version back; both parked uploads go on.
+        fake.insert_object("b/k.db", &last_version, &[]);
+        upload_with_reconcile(&sync_a, &db_a, &key, &iam, &None, None, "a")
+            .await
+            .unwrap();
+        add_user(&db_b, "zoe").await;
+        upload_with_reconcile(&sync_b, &db_b, &key, &iam, &None, None, "b")
+            .await
+            .unwrap();
+        assert_eq!(
+            user_names_in(&bucket_bytes(&sync_b).await, &key),
+            ["dana", "xavier", "yan", "zoe"]
+        );
+    }
+
+    fn put_error(
+        status: u16,
+        code: Option<&str>,
+        message: Option<&str>,
+        body: &'static str,
+        headers: &[(&'static str, &'static str)],
+    ) -> aws_sdk_s3::error::SdkError<aws_sdk_s3::operation::put_object::PutObjectError> {
+        use aws_smithy_runtime_api::http::{Response, StatusCode};
+        let mut meta = aws_sdk_s3::error::ErrorMetadata::builder();
+        if let Some(c) = code {
+            meta = meta.code(c);
+        }
+        if let Some(m) = message {
+            meta = meta.message(m);
+        }
+        let inner = aws_sdk_s3::operation::put_object::PutObjectError::generic(meta.build());
+        let mut resp = Response::new(
+            StatusCode::try_from(status).unwrap(),
+            aws_smithy_types::body::SdkBody::from(body),
+        );
+        for (k, v) in headers {
+            resp.headers_mut().insert(*k, *v);
+        }
+        aws_sdk_s3::error::SdkError::service_error(inner, resp)
+    }
+
+    /// A store error reads as status, code, message, region hint and request id; the raw
+    /// response never goes in, and a long message is cut at 200 characters.
+    #[test]
+    fn the_text_of_a_store_error_is_short_and_keeps_its_hints() {
+        let e = put_error(
+            403,
+            Some("AccessDenied"),
+            Some("Access Denied"),
+            "<Error>secret-looking body</Error>",
+            &[("x-amz-request-id", "RID123"), ("date", "Thu")],
+        );
+        assert_eq!(
+            describe_sdk_error(&e),
+            "HTTP 403 AccessDenied: Access Denied (request id RID123)"
+        );
+        let e = put_error(
+            301,
+            Some("PermanentRedirect"),
+            None,
+            "",
+            &[("x-amz-bucket-region", "eu-west-1")],
+        );
+        assert_eq!(
+            describe_sdk_error(&e),
+            "HTTP 301 PermanentRedirect (bucket region eu-west-1)"
+        );
+        let e = put_error(502, None, None, "<html>\n  Bad   gateway\n</html>", &[]);
+        assert_eq!(
+            describe_sdk_error(&e),
+            "HTTP 502 (no error code): <html> Bad gateway </html>"
+        );
+        let long = "é".repeat(250);
+        let e = put_error(400, Some("InvalidRequest"), Some(&long), "", &[]);
+        let text = describe_sdk_error(&e);
+        assert_eq!(
+            text,
+            format!("HTTP 400 InvalidRequest: {}…", "é".repeat(200))
+        );
+        let e = put_error(400, Some("InvalidRequest"), Some(&"é".repeat(200)), "", &[]);
+        assert!(
+            !describe_sdk_error(&e).ends_with('…'),
+            "no mark when nothing is cut"
+        );
     }
 }
