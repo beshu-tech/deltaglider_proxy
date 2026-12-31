@@ -353,7 +353,7 @@ impl BucketRules<'_> {
     }
 
     /// Is a LIST under `prefix` refused? The answer of the S3 LIST request
-    /// line itself (`GET`, no key, the list prefix, [`MethodView::Line`]), so
+    /// line itself (`GET`, no key, the list prefix, `MethodView::Line`), so
     /// an actor with no request line lists exactly what an S3 LIST may.
     pub fn list_refusal(&self, prefix: &str) -> Option<Refusal> {
         let mut info = self.info(Effect::Read, None);

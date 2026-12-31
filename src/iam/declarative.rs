@@ -40,7 +40,7 @@
 //! flow — the reconciler PRESERVES it (skips the delete). `auth_source
 //! == "local"` users keep the plain "delete if absent from YAML"
 //! behaviour. The pure diff computes what a login could rebuild
-//! ([`external_logins`]) from the stored identities and mapping rules and the
+//! (`external_logins`) from the stored identities and mapping rules and the
 //! providers of the INCOMING YAML, so the cull judges the state after the apply.
 //!
 //! ## Naming: name, not id
@@ -233,7 +233,7 @@ pub struct CurrentIam {
     pub mapping_rules: Vec<GroupMappingRule>,
     /// The stored OAuth login bindings by name, so [`diff_iam`] carries
     /// only the YAML bindings that change something, and judges which
-    /// external users a login could rebuild ([`external_logins`]).
+    /// external users a login could rebuild (`external_logins`).
     pub external_identities: Vec<DeclarativeExternalIdentity>,
 }
 

@@ -51,7 +51,15 @@ fn the_login_unit_rule_table() {
     let base = login(&cur, Some(S2), 100);
     let b = Some(&base);
     // (name, base, local, remote, want local?, want conflict)
-    let cases: Vec<(&str, Option<&Login>, Login, Login, bool, bool)> = vec![
+    type Case<'a> = (
+        &'a str,
+        Option<&'a Login<'a>>,
+        Login<'a>,
+        Login<'a>,
+        bool,
+        bool,
+    );
+    let cases: Vec<Case> = vec![
         (
             "newer login on local",
             b,
