@@ -2,6 +2,10 @@ import { useState } from 'react';
 import { Button, Typography } from 'antd';
 import type { HeldRow, PlainError } from '../adminApi';
 import { plainError } from '../plainError';
+import { goneText, isGone } from '../adminFailure';
+import { isSessionExpired } from '../errorHandling';
+import { useSessionExpiredOn } from '../hooks/useSessionExpiredOn';
+import { message } from '../toast';
 import { HELD_ROWS_INTRO, heldRowsBannerText } from '../heldRowsView';
 import { useDiscardHeldRow, useHeldRows, useRestoreHeldRow } from '../queries/heldRows';
 import { Alert } from './Alert';
@@ -10,8 +14,9 @@ import PlainErrorAlert from './PlainErrorAlert';
 import { SPACE } from './shared-styles';
 
 /** A notice on the IAM pages when a sync kept changes aside; Review opens the list. */
-export default function HeldRowsNote() {
+export default function HeldRowsNote({ onSessionExpired }: { onSessionExpired?: () => void }) {
   const held = useHeldRows();
+  useSessionExpiredOn(held.error, onSessionExpired);
   const [open, setOpen] = useState(false);
   const rows = held.data ?? [];
   const text = heldRowsBannerText(rows.length);
@@ -28,16 +33,22 @@ export default function HeldRowsNote() {
         />
       )}
       <Modal open={open} title="Kept-aside changes" onCancel={() => setOpen(false)} footer={<Button onClick={() => setOpen(false)}>Close</Button>}>
-        <HeldRowsList rows={rows} />
+        <HeldRowsList rows={rows} onSessionExpired={onSessionExpired} />
       </Modal>
     </>
   );
 }
 
-function HeldRowsList({ rows }: { rows: HeldRow[] }) {
+function HeldRowsList({ rows, onSessionExpired }: { rows: HeldRow[]; onSessionExpired?: () => void }) {
   const restore = useRestoreHeldRow();
   const discard = useDiscardHeldRow();
   const [error, setError] = useState<PlainError | null>(null);
+  // A session end signs in again; a row that is gone leaves the list (read again on settle) with one toast.
+  const failed = (e: unknown, fallback: string) => {
+    if (isSessionExpired(e)) onSessionExpired?.();
+    else if (isGone(e)) void message.info(goneText('held_row'));
+    else setError(plainError(e, fallback));
+  };
   const busy = restore.isPending || discard.isPending;
   const onDiscard = (row: HeldRow) =>
     Modal.confirm({
@@ -46,7 +57,7 @@ function HeldRowsList({ rows }: { rows: HeldRow[] }) {
       okText: 'Discard',
       okButtonProps: { danger: true },
       autoFocusButton: 'cancel',
-      onOk: () => discard.mutateAsync(row.key).catch((e: unknown) => setError(plainError(e, 'The change was not discarded.'))),
+      onOk: () => discard.mutateAsync(row.key).catch((e: unknown) => failed(e, 'The change was not discarded.')),
     });
   return (
     <div>
@@ -65,7 +76,7 @@ function HeldRowsList({ rows }: { rows: HeldRow[] }) {
                 disabled={busy}
                 onClick={() => {
                   setError(null);
-                  restore.mutate(row.key, { onError: (e) => setError(plainError(e, 'The change was not restored.')) });
+                  restore.mutate(row.key, { onError: (e) => failed(e, 'The change was not restored.') });
                 }}
               >
                 Restore

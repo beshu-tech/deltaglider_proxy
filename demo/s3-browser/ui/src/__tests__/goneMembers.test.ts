@@ -61,6 +61,10 @@ const MEMBERS: Record<AdminEntity, { next: Proof; classic: Proof }> = {
     next: at('deliveryNext.test.tsx', 'Send Test Event of a destination that another admin removed'),
     classic: at('WebhookDeliveryPanel.validation.test.tsx', 'Send test event of a destination that another admin removed'),
   },
+  held_row: {
+    next: at('heldRows.test.tsx', 'next: Discard of a row that is gone closes the confirm'),
+    classic: at('heldRows.test.tsx', 'classic: a row that is gone toasts and leaves no error'),
+  },
 };
 
 function readIf(path: string): string | null {

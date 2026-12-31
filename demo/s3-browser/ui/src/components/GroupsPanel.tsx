@@ -249,7 +249,7 @@ export default function GroupsPanel({ onSessionExpired, onSavingChange, initialG
       banner={
         <>
           <IamSourceBanner iamMode={iamMode} loadError={iamLoadError} resource="groups" />
-          <HeldRowsNote />
+          <HeldRowsNote onSessionExpired={onSessionExpired} />
         </>
       }
       title="Groups"

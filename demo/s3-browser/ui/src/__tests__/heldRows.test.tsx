@@ -5,10 +5,13 @@ import { AdminBanners } from '../next/AdminBanners';
 import HeldRowsNote from '../components/HeldRowsNote';
 import { json, mockFetch } from '../test/fetchMock';
 import { renderWithQuery } from '../test/render';
+import { ToastProvider } from '../kit/Toast';
 
 const LIST = '/_/api/admin/iam/held';
-const RULE = { key: 'group_mapping_rules:aa', kind: 'rule', label: 'Sign-in mapping rule email domain example.com → group Engineering', blocked_by: null, held_at: '2026-12-31 10:00:00' };
+const RULE = { key: 'group_mapping_rules:aa', kind: 'mapping_rule', label: 'Sign-in mapping rule email domain example.com → group Engineering', blocked_by: null, held_at: '2026-12-31 10:00:00' };
 const MEMBER = { key: 'group_members:bb', kind: 'membership', label: 'dana in group Engineering', blocked_by: 'Group Engineering does not exist. Create it first, or discard this change.', held_at: '2026-12-31 10:00:00' };
+const GONE = { error: 'not_found', message: 'This change no longer exists.', entity: 'held_row' };
+const ENDED = { error: 'unauthorized', message: 'Session expired' };
 let http: ReturnType<typeof mockFetch>;
 
 beforeEach(() => {
@@ -65,4 +68,54 @@ test('classic: the note opens the list; a refused restore shows the server sente
   expect(within(dialog).getByText('dana in group Engineering')).toBeInTheDocument();
   await userEvent.click(within(dialog).getByRole('button', { name: 'Restore' }));
   expect(await within(dialog).findByText('Provider corp does not exist. Create it first, or discard this change.')).toBeInTheDocument();
+});
+
+test('next: Discard of a row that is gone closes the confirm, toasts once and reads the list again, with one DELETE', async () => {
+  http.on('DELETE', `${LIST}/${encodeURIComponent(MEMBER.key)}`, json(GONE, 404));
+  renderWithQuery(
+    <ToastProvider>
+      <AdminBanners onSystem={false} onIam onSessionExpired={vi.fn()} />
+    </ToastProvider>,
+  );
+  await userEvent.click(await screen.findByRole('button', { name: 'Review…' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Kept-Aside Changes' });
+  const reads = http.callsTo('GET', LIST).length;
+  await userEvent.click(within(dialog).getAllByRole('button', { name: 'Discard…' })[1]);
+  const ask = await screen.findByRole('alertdialog', { name: 'Discard Change?' });
+  await userEvent.click(within(ask).getByRole('button', { name: 'Discard' }));
+  await waitFor(() => expect(screen.queryByRole('alertdialog', { name: 'Discard Change?' })).toBeNull());
+  expect(await screen.findAllByText('This change no longer exists.')).toHaveLength(1);
+  await waitFor(() => expect(http.callsTo('GET', LIST).length).toBeGreaterThan(reads));
+  expect(http.callsTo('DELETE', `${LIST}/${encodeURIComponent(MEMBER.key)}`)).toHaveLength(1);
+});
+
+test('next: an ended session on Restore signs in again and shows no text', async () => {
+  const onSessionExpired = vi.fn();
+  http.on('POST', `${LIST}/${encodeURIComponent(RULE.key)}/restore`, json(ENDED, 401));
+  renderWithQuery(
+    <ToastProvider>
+      <AdminBanners onSystem={false} onIam onSessionExpired={onSessionExpired} />
+    </ToastProvider>,
+  );
+  await userEvent.click(await screen.findByRole('button', { name: 'Review…' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Kept-Aside Changes' });
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Restore' }));
+  await waitFor(() => expect(onSessionExpired).toHaveBeenCalled());
+  expect(within(dialog).queryByRole('alert')).toBeNull();
+});
+
+test('classic: a row that is gone toasts and leaves no error; an ended session signs in again', async () => {
+  const onSessionExpired = vi.fn();
+  http.on('POST', `${LIST}/${encodeURIComponent(RULE.key)}/restore`, json(GONE, 404));
+  renderWithQuery(<HeldRowsNote onSessionExpired={onSessionExpired} />);
+  await userEvent.click(await screen.findByRole('button', { name: 'Review' }));
+  const dialog = await screen.findByRole('dialog');
+  const reads = http.callsTo('GET', LIST).length;
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Restore' }));
+  expect(await screen.findByText('This change no longer exists.')).toBeInTheDocument();
+  expect(within(dialog).queryByText('This change no longer exists.')).toBeNull();
+  await waitFor(() => expect(http.callsTo('GET', LIST).length).toBeGreaterThan(reads));
+  http.on('POST', `${LIST}/${encodeURIComponent(RULE.key)}/restore`, json(ENDED, 401));
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Restore' }));
+  await waitFor(() => expect(onSessionExpired).toHaveBeenCalled());
 });

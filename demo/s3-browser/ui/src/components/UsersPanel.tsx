@@ -258,7 +258,7 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
       banner={
         <>
           <IamSourceBanner iamMode={iamMode} loadError={iamLoadError} resource="users" />
-          <HeldRowsNote />
+          <HeldRowsNote onSessionExpired={onSessionExpired} />
         </>
       }
       title="Users"

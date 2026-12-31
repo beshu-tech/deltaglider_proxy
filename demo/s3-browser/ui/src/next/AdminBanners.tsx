@@ -66,7 +66,7 @@ export function AdminBanners({ onSystem, onIam = false, onSessionExpired }: { on
           {heldText}
         </Banner>
       )}
-      <HeldRowsDialog isOpen={reviewing} rows={held.data ?? []} onClose={() => setReviewing(false)} />
+      <HeldRowsDialog isOpen={reviewing} rows={held.data ?? []} onClose={() => setReviewing(false)} onSessionExpired={onSessionExpired} />
     </>
   );
 }

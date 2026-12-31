@@ -6,17 +6,19 @@ import { Button } from '../kit/Button';
 import { Dialog } from '../kit/Dialog';
 import { useDiscardHeldRow, useRestoreHeldRow } from '../queries/heldRows';
 import { DialogError } from './DialogParts';
-import { failureText } from './errorText';
+import { useDialogFailure } from './dialogFailure';
 
 /** The kept-aside rows, one named line each, with Restore and Discard. */
-export function HeldRowsDialog({ isOpen, rows, onClose }: { isOpen: boolean; rows: HeldRow[]; onClose: () => void }) {
+export function HeldRowsDialog({ isOpen, rows, onClose, onSessionExpired }: { isOpen: boolean; rows: HeldRow[]; onClose: () => void; onSessionExpired: () => void }) {
   const restore = useRestoreHeldRow();
   const discard = useDiscardHeldRow();
+  const failed = useDialogFailure(onSessionExpired);
   const [error, setError] = useState<string | null>(null);
   const [discarding, setDiscarding] = useState<HeldRow | null>(null);
   const onRestore = (row: HeldRow) => {
     setError(null);
-    restore.mutate(row.key, { onError: (e) => setError(failureText(e, 'The change was not restored.')) });
+    // A row that is gone leaves the list (read again); the list dialog stays open.
+    restore.mutate(row.key, { onError: (e) => setError(failed(e, 'The change was not restored.', () => undefined)) });
   };
   return (
     <>
@@ -59,7 +61,7 @@ export function HeldRowsDialog({ isOpen, rows, onClose }: { isOpen: boolean; row
             await discard.mutateAsync(discarding.key);
             setDiscarding(null);
           } catch (e) {
-            return failureText(e, 'The change was not discarded.');
+            return failed(e, 'The change was not discarded.', () => setDiscarding(null));
           }
         }}
       >
