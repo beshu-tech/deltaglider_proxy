@@ -37,9 +37,8 @@ fn rules_of(a: Admission) -> Option<ResourceRules> {
 
 /// The rules of an actor with no request line (the admin bulk endpoints).
 fn lineless(chain: Arc<AdmissionChain>, ip: Option<&str>) -> Option<ResourceRules> {
-    Some(ResourceRules::new(
+    Some(ResourceRules::lineless(
         chain,
-        "",
         ip.map(|i| i.parse().unwrap()),
         true,
     ))
@@ -201,7 +200,82 @@ const POOL: &[&str] = &[
     "{name: b10, match: {path_glob: \"secret/**\"}, action: continue}",
 ];
 
+/// The blocks of `picks`, each pool entry at most once, in pick order.
+fn pool_blocks(picks: Vec<usize>) -> Vec<&'static str> {
+    let mut seen = std::collections::HashSet::new();
+    picks
+        .into_iter()
+        .filter(|i| seen.insert(*i))
+        .map(|i| POOL[i])
+        .collect()
+}
+
+fn ips() -> impl proptest::strategy::Strategy<Value = Option<&'static str>> {
+    proptest::prop_oneof![
+        proptest::strategy::Just(Some("10.1.2.3")),
+        proptest::strategy::Just(Some("192.0.2.1")),
+        proptest::strategy::Just(None),
+    ]
+}
+
 proptest::proptest! {
+    /// Whatever the chain, an actor with no request line lists a prefix exactly when the S3 LIST line may.
+    #[test]
+    fn the_bulk_list_judgement_equals_the_s3_list_line(
+        picks in proptest::collection::vec(0usize..POOL.len(), 0..5),
+        ip in ips(),
+        bucket in proptest::prop_oneof![
+            proptest::strategy::Just("src"),
+            proptest::strategy::Just("dst"),
+        ],
+        prefix in proptest::prop_oneof![
+            proptest::strategy::Just(""),
+            proptest::strategy::Just("in/"),
+            proptest::strategy::Just("secret/"),
+            proptest::strategy::Just("secret/x/"),
+        ],
+    ) {
+        let blocks = pool_blocks(picks);
+        let c = chain(&blocks);
+        let mut s3 = line("GET", bucket, "", ip);
+        s3.list_prefix = prefix.into();
+        let s3_refused = refused(&super::evaluator::evaluate(&c, &s3.as_ref()));
+        let bulk_refused = lineless(c, ip)
+            .and_then(|r| r.list_refusal(bucket, prefix))
+            .is_some();
+        proptest::prop_assert_eq!(bulk_refused, s3_refused, "{:?} ip={:?} {}/{}", blocks, ip, bucket, prefix);
+    }
+
+    /// Whatever the chain, a folder that loses its storage facts holds a key that a GET refuses.
+    #[test]
+    fn withheld_storage_facts_mean_a_key_of_the_folder_is_refused_to_a_get(
+        picks in proptest::collection::vec(0usize..POOL.len(), 0..5),
+        ip in ips(),
+        method in proptest::prop_oneof![
+            proptest::strategy::Just("PUT"),
+            proptest::strategy::Just("GET"),
+        ],
+        bucket in proptest::prop_oneof![
+            proptest::strategy::Just("src"),
+            proptest::strategy::Just("dst"),
+        ],
+        folder in proptest::prop_oneof![
+            proptest::strategy::Just(""),
+            proptest::strategy::Just("in/"),
+            proptest::strategy::Just("secret/"),
+        ],
+    ) {
+        let blocks = pool_blocks(picks);
+        let c = chain(&blocks);
+        let rules = ResourceRules::new(c, method, ip.map(|i| i.parse().unwrap()), true);
+        if rules.in_bucket(bucket).may_refuse_in_folder(folder) {
+            let refused_key = ["k", "a.zip", "x"]
+                .iter()
+                .any(|name| rules.refusal(Effect::Read, bucket, &format!("{folder}{name}")).is_some());
+            proptest::prop_assert!(refused_key, "{:?} {} ip={:?} {}/{}", blocks, method, ip, bucket, folder);
+        }
+    }
+
     /// Whatever the chain, a copy that it admits reads only a source that a GET may read.
     #[test]
     fn an_admitted_copy_reads_only_what_a_get_may_read(
@@ -216,8 +290,7 @@ proptest::proptest! {
             proptest::strategy::Just("open/k"),
         ],
     ) {
-        let mut seen = std::collections::HashSet::new();
-        let blocks: Vec<&str> = picks.into_iter().filter(|i| seen.insert(*i)).map(|i| POOL[i]).collect();
+        let blocks = pool_blocks(picks);
         let c = chain(&blocks);
         let copy = admit(&c, &line("PUT", "dst", "in/k", ip));
         let line_admitted = !refused(&copy.decision);
