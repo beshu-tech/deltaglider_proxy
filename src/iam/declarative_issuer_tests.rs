@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Full-IAM YAML sign-in links carry the issuer that made them.
 
 use super::*;

@@ -848,7 +848,7 @@ async fn a_transfer_job_stops_when_its_principal_is_disabled_or_demoted() {
             false,
             "disabled",
             json!({ "enabled": false }),
-            "disabled or gone",
+            "disabled, gone or changed",
         ),
         (
             "move",

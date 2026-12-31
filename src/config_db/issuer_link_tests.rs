@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BUSL-1.1
+
 //! A sign-in link acts only for the issuer that made it.
 
 use super::auth_providers::{AuthProviderConfig, CreateAuthProviderRequest};
