@@ -1115,6 +1115,19 @@
   flex: none;
 }
 @media (max-width: 599px) {
+  /* Two actions beside a label squeeze it: they go under it. */
+  .kit-row:has(> .kit-row__action > :nth-child(2)) {
+    flex-wrap: wrap;
+  }
+  .kit-row:has(> .kit-row__action > :nth-child(2)) > .kit-row__text {
+    flex: 1 1 100%;
+  }
+  .kit-row:has(> .kit-row__action > :nth-child(2)) > .kit-row__action {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-bottom: 8px;
+  }
   /* A value that does not fit beside its name goes under it. */
   .kit-row:has(> .kit-row__value):not(.kit-row--acted) {
     flex-wrap: wrap;
