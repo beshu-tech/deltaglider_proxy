@@ -2688,12 +2688,19 @@ mod review3_tests {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 
-    /// Two different IdP people whose first login lands on two nodes inside
-    /// one poll window both get the user name "Alex". The merge keys users by
-    /// name, keeps one row, and binds BOTH identities to it: two people now
-    /// share one access key, one secret and one `${iam:username}` home.
+    /// Two IdP people whose first login lands on two nodes inside one poll
+    /// window both get the user name "Alex", pending at the v32 upgrade, so the
+    /// backfill gives both rows one uid. The merge splits them: two users.
     #[test]
     fn review3_two_idp_people_with_one_display_name_stay_two_users() {
+        let backfilled = |db: &ConfigDb| {
+            db.conn
+                .execute(
+                    "UPDATE users SET uid = ?1 WHERE name = 'Alex'",
+                    [n_uid("users", "Alex")],
+                )
+                .unwrap();
+        };
         let t = trio(seed_okta);
         let local = open(&t.local);
         let p = local.get_auth_provider_by_name("okta").unwrap().unwrap().id;
@@ -2703,6 +2710,7 @@ mod review3_tests {
         local
             .create_external_identity(x.id, p, "sub-x", None, None, None, true)
             .unwrap();
+        backfilled(&local);
         {
             let remote = open(&t.remote);
             let y = remote
@@ -2711,18 +2719,20 @@ mod review3_tests {
             remote
                 .create_external_identity(y.id, p, "sub-y", None, None, None, true)
                 .unwrap();
+            backfilled(&remote);
         }
         local
             .merge_iam_from(&t.remote, Some(&t.base), PASS, 0)
             .unwrap();
-        let ix = local.find_external_identity(p, "sub-x").unwrap();
-        let iy = local.find_external_identity(p, "sub-y").unwrap();
-        if let (Some(ix), Some(iy)) = (ix, iy) {
-            assert_ne!(
-                ix.user_id, iy.user_id,
-                "two IdP subjects are bound to one IAM user after the merge"
-            );
-        }
+        let ix = local.find_external_identity(p, "sub-x").unwrap().unwrap();
+        let iy = local.find_external_identity(p, "sub-y").unwrap().unwrap();
+        assert_ne!(
+            ix.user_id, iy.user_id,
+            "two IdP subjects are bound to one IAM user after the merge"
+        );
+        let key = |id: i64| local.get_user_by_id(id).unwrap().access_key_id;
+        assert_eq!(key(ix.user_id), "AKALEXX000001");
+        assert_eq!(key(iy.user_id), "AKALEXY000001");
         // One row keeps the name; the other takes a suffixed name.
         let n = names(&local);
         assert_eq!(n.len(), 2);
