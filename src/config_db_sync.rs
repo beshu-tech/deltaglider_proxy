@@ -2055,7 +2055,20 @@ pub async fn reopen_and_rebuild_iam(
             });
         }
     };
-    if !report.base_used {
+    if report.live_older_than_base {
+        warn!(
+            "Config DB S3 sync ({context}): the config DB is older than its merge base (put \
+             back from a copy?) — merged as a union with no deletes"
+        );
+        crate::audit::audit_log(
+            "iam_sync_rebased",
+            "config-sync",
+            "config DB older than its merge base: union, no deletes",
+            &axum::http::HeaderMap::new(),
+            "",
+            "",
+        );
+    } else if !report.base_used {
         info!(
             "Config DB S3 sync ({context}): no merge base yet — merged as a union, so a \
              delete that was not synced yet comes back (first sync or upgrade)"
@@ -3440,12 +3453,15 @@ mod tests {
         db.test_iam()
             .create_user("gone", "AKGONE000001", "s2", true, &[])
             .unwrap();
-        // An upgraded node holds the backfilled uid, as the base does.
+        // An upgraded node holds the backfilled uid and the generation of its base.
         db.conn
             .execute(
                 "UPDATE users SET uid = ?1 WHERE name = 'gone'",
                 [crate::config_db::iam_merge::n_uid("users", "gone")],
             )
+            .unwrap();
+        db.conn
+            .execute("UPDATE sync_state SET sync_generation = 1", [])
             .unwrap();
         let v29 = |name: &str, users: &[&str], generation: i64| -> Vec<u8> {
             let path = dir.path().join(name);

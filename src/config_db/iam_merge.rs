@@ -305,6 +305,13 @@ pub(crate) fn rollback_limit(base_gen: Option<i64>, floor: i64) -> (i64, &'stati
     }
 }
 
+/// Pure: a live file below its base's generation was put back from a copy
+/// (merges and uploads keep live >= base). Every row it lacks would read as
+/// a local delete, so the merge drops the base: a union with no deletes.
+pub(crate) fn live_is_older(live_gen: i64, base_gen: i64) -> bool {
+    live_gen < base_gen
+}
+
 /// Pure: whether a merge base can order the copies. A generation of 0 is
 /// "never uploaded": without one the merge is a union with no deletes.
 pub(crate) fn usable_base(remote_gen: i64, base_gen: i64) -> bool {
@@ -486,6 +493,8 @@ pub struct MergeReport {
     pub changed: bool,
     /// The sync generation of the copy that this merge accepted.
     pub remote_generation: i64,
+    /// The live file is older than the base (put back from a copy): the merge was a union.
+    pub live_older_than_base: bool,
 }
 
 fn read_rows(conn: &Connection, schema: &str, table: &str) -> Result<Vec<Row>, ConfigDbError> {
@@ -1608,6 +1617,11 @@ impl ConfigDb {
                 .and_then(|p| self.read_base(p, passphrase))
                 .filter(|(_, base_gen)| usable_base(remote_gen, *base_gen));
             let (limit, what) = rollback_limit(base_read.as_ref().map(|(_, g)| *g), floor);
+            let live_gen = read_generation(&self.conn, "main")?;
+            let live_older_than_base = base_read
+                .as_ref()
+                .is_some_and(|(_, base_gen)| live_is_older(live_gen, *base_gen));
+            let base_read = base_read.filter(|_| !live_older_than_base);
             if copy_order(remote_gen, limit) == CopyOrder::RolledBack {
                 return Err(ConfigDbError::RollbackRefused {
                     detail: format!(
@@ -1632,6 +1646,7 @@ impl ConfigDb {
                     conflicts: std::mem::take(&mut out.conflicts),
                     remote_generation: remote_gen,
                     base_used: base.is_some(),
+                    live_older_than_base,
                     ..Default::default()
                 };
                 let plan = out.plan_ids();

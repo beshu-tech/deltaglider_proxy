@@ -2101,6 +2101,98 @@ fn a_split_ends_the_sessions_of_the_moved_local_user() {
     );
 }
 
+fn uid_of_key(db: &ConfigDb, key: &str) -> String {
+    db.conn
+        .query_row(
+            "SELECT uid FROM users WHERE access_key_id = ?1",
+            [key],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+/// A live file older than its merge base (a `.db.bak` put back over it) must
+/// not read the rows it lacks as local deletes, nor give a published uid to
+/// the person of the old file.
+#[test]
+fn a_merge_with_a_live_file_older_than_its_base_deletes_nothing_and_keeps_each_person() {
+    let t = trio(|_| {});
+    let grant = |db: &ConfigDb, resource: &str| {
+        db.conn
+            .execute(
+                "INSERT INTO permissions (user_id, effect, actions, resources) \
+                 SELECT id, 'Allow', '[\"read\"]', ?1 FROM users WHERE name = 'Alex'",
+                [format!("[\"{resource}\"]")],
+            )
+            .unwrap();
+    };
+    pending_alex(&open(&t.local), "AKAAAAAAAAAAAAA1");
+    grant(&open(&t.local), "releases/*");
+    tick();
+    pending_alex(&open(&t.remote), "AKBBBBBBBBBBBBB1");
+    grant(&open(&t.remote), "downloads/*");
+    open(&t.remote)
+        .create_user("zed", "AKZED00000000001", "s", true, &[])
+        .unwrap();
+    let dir = t.base.parent().unwrap().to_path_buf();
+    let rewound = dir.join("local.db.bak");
+    std::fs::copy(&t.local, &rewound).unwrap();
+    // R uploads (generation 2); L pulls it: the split, then the copy becomes L's base.
+    let bucket = dir.join("bucket.db");
+    let rbase = dir.join("rbase.db");
+    upload(&t.remote, &bucket, &rbase, 2);
+    let first = open(&t.local)
+        .merge_iam_from(&bucket, Some(&t.base), PASS, 0)
+        .unwrap();
+    assert!(first.base_used);
+    std::fs::copy(&bucket, &t.base).unwrap();
+    // The old file goes back over the live file; the base stays.
+    std::fs::copy(&rewound, &t.local).unwrap();
+    let report = open(&t.local)
+        .merge_iam_from(&bucket, Some(&t.base), PASS, 0)
+        .unwrap();
+    let u = n_uid("users", "Alex");
+    {
+        let l = open(&t.local);
+        assert!(
+            names(&l, "users").contains(&"zed".to_string()),
+            "zed is kept"
+        );
+        assert_eq!(
+            user_grants(&l, "AKAAAAAAAAAAAAA1"),
+            vec!["[\"releases/*\"]"]
+        );
+        assert_ne!(
+            uid_of_key(&l, "AKAAAAAAAAAAAAA1"),
+            u,
+            "the old file's person moves off the published uid"
+        );
+    }
+    // L uploads; R pulls it against its own base.
+    upload(&t.local, &bucket, &dir.join("lbase.db"), 3);
+    pull(&t.remote, &bucket, &rbase);
+    let r = open(&t.remote);
+    assert!(
+        names(&r, "users").contains(&"zed".to_string()),
+        "zed is kept on R"
+    );
+    assert_eq!(
+        uid_of_key(&r, "AKBBBBBBBBBBBBB1"),
+        u,
+        "R's person keeps the published uid"
+    );
+    assert_eq!(
+        user_grants(&r, "AKBBBBBBBBBBBBB1"),
+        vec!["[\"downloads/*\"]"]
+    );
+    assert_eq!(
+        user_grants(&r, "AKAAAAAAAAAAAAA1"),
+        vec!["[\"releases/*\"]"]
+    );
+    assert!(!report.base_used, "the base is newer than the live file");
+    assert!(report.live_older_than_base, "{report:?}");
+}
+
 /// Test 19, declarative variant: three declarative pods with persistent files,
 /// two YAML documents, boots, wipes, attended applies, sign-ins and restores.
 mod declarative_model {

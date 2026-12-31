@@ -348,8 +348,9 @@ single-instance planes below are addressed.
   else local if free, else fresh; FKs resolve through uids (external
   identities follow), and local user ids that change owner, are renamed by `resolve_unique`, are disabled, or are
   linked to a renamed provider end their live external sessions. An OIDC flow is bound to the provider uid
-  (`PendingAuth::provider_uid`). No usable base (first sync, unreadable base, or a base/copy with
-  `sync_generation` 0) → union, no deletes (never "remote wins"). A downloaded copy is a rollback only when its
+  (`PendingAuth::provider_uid`). No usable base (first sync, unreadable base, a base/copy with
+  `sync_generation` 0, or a live DB below the base's generation: a file put back from a copy, `live_is_older`,
+  audit `iam_sync_rebased`) → union, no deletes (never "remote wins"). A downloaded copy is a rollback only when its
   `sync_generation` (v29, one row in `sync_state`, bumped before every upload
   above the local DB and the base) is below the base's. A synced copy below v29 is refused
   (`PullFailure::RemoteSchemaOlder`, confirms the local DB); a v29/v30/v31 copy moves to v32 on the downloaded
