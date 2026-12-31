@@ -118,6 +118,14 @@ describe('Re-Encrypt Buckets', () => {
     expect(screen.getByText(/1 bucket is not listed: the job has nothing to change there/)).toBeInTheDocument();
   });
 
+  test('R59-5: the count line and the not-listed note both show', async () => {
+    const user = userEvent.setup();
+    reencrypt();
+    expect(await screen.findByText(/^Nothing is selected until you choose it\. 1 bucket is not listed/)).toBeInTheDocument();
+    await user.click(await box('releases'));
+    expect(screen.getByText(/^1 of 2 selected\. 1 bucket is not listed/)).toBeInTheDocument();
+  });
+
   test('it sends the classic request for the checked buckets', async () => {
     http.on('POST', START, json({ started: [{ bucket: 'releases', job_id: 4 }, { bucket: 'db-archive', job_id: 5 }], errors: [] }, 202));
     const user = userEvent.setup();

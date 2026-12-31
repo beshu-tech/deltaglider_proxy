@@ -4,6 +4,10 @@
 
 ### Changed
 
+- In the new and the classic interface, the Config Database Sync row on the System page shows "Failing" with the last error and its time when the uploads to the sync bucket fail (UX hunt r59). Before, it said "Active" while the changes of this instance did not reach the other instances. The error text names the step and the answer of the store, for example "Upload of the config DB to the sync bucket 'x' failed: … (status=404 code=NoSuchKey)". Before, it said only "service error".
+- In the new interface, a kept-aside row with Restore and Discard… shows the two buttons under its label on a narrow screen (UX hunt r59). Before, they left the label about 100 px.
+- In the new interface, the status sentence of a conversion row on the Backends page uses the body font (UX hunt r59). Before, it used the code font.
+- In the new interface, the Re-Encrypt Buckets dialog on the Jobs page shows the "N of M selected" line and the "not listed" note together (UX hunt r59). Before, the note replaced the count.
 - In the new and the classic interface, the kept-aside changes list reads again after a group, user, provider or mapping rule write, and when you open it (UX hunt r59). Before, a row that waited for a group stayed blocked after you created the group, and Restore showed only after a page reload.
 - In the new and the classic interface, the check before a single download asks the proxy again and never reads the answer from the browser cache (UX hunt r58). Before, Firefox could answer it from its cache, so a `deny` rule added after the details pane loaded was missed and the download started and was then cancelled.
 - In the new interface, the dialog that offers a re-encrypt after an encryption change says "2 of 2 selected" when every bucket starts selected (UX hunt r58). Before, it said "Nothing is selected until you choose it".
