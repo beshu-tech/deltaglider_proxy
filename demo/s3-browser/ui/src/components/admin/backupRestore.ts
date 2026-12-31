@@ -32,7 +32,7 @@ export const RESTORE_MODES: { mode: ImportBackupMode; label: string; help: strin
 ];
 
 /** What every restore of users costs on this node; shown before and after it. */
-export const RESTORE_ENDS_SESSIONS =
+const RESTORE_ENDS_SESSIONS =
   'A restore of users ends every IAM session on this node, yours too, and stops every delete, copy and move job on this node. Sign in again and start the jobs again.';
 
 /** How an IAM-writing restore treats the users and groups that exist now. */
