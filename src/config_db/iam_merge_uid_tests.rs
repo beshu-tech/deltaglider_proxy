@@ -2111,11 +2111,11 @@ fn uid_of_key(db: &ConfigDb, key: &str) -> String {
         .unwrap()
 }
 
-/// A live file older than its merge base (a `.db.bak` put back over it) must
-/// not read the rows it lacks as local deletes, nor give a published uid to
-/// the person of the old file.
+/// A live file older than its merge base (a `.db.bak` put back over it) is
+/// rebased onto the base: the rows it lacks stay, the published uid keeps the
+/// base's person, and the old file's own person is kept aside.
 #[test]
-fn a_merge_with_a_live_file_older_than_its_base_deletes_nothing_and_keeps_each_person() {
+fn a_merge_with_a_live_file_older_than_its_base_rebases_onto_the_base() {
     let t = trio(|_| {});
     let grant = |db: &ConfigDb, resource: &str| {
         db.conn
@@ -2152,21 +2152,33 @@ fn a_merge_with_a_live_file_older_than_its_base_deletes_nothing_and_keeps_each_p
         .merge_iam_from(&bucket, Some(&t.base), PASS, 0)
         .unwrap();
     let u = n_uid("users", "Alex");
+    let old_person = |db: &ConfigDb| {
+        assert!(
+            db.get_user_by_access_key("AKAAAAAAAAAAAAA1")
+                .unwrap()
+                .is_none(),
+            "the old file's person is not live"
+        );
+        assert!(
+            held_payloads(db)
+                .iter()
+                .any(|p| p.contains("AKAAAAAAAAAAAAA1") && p.contains("releases/*")),
+            "the old file's person is kept aside: {:?}",
+            held_payloads(db)
+        );
+    };
     {
         let l = open(&t.local);
         assert!(
             names(&l, "users").contains(&"zed".to_string()),
             "zed is kept"
         );
+        assert_eq!(uid_of_key(&l, "AKBBBBBBBBBBBBB1"), u);
         assert_eq!(
-            user_grants(&l, "AKAAAAAAAAAAAAA1"),
-            vec!["[\"releases/*\"]"]
+            user_grants(&l, "AKBBBBBBBBBBBBB1"),
+            vec!["[\"downloads/*\"]"]
         );
-        assert_ne!(
-            uid_of_key(&l, "AKAAAAAAAAAAAAA1"),
-            u,
-            "the old file's person moves off the published uid"
-        );
+        old_person(&l);
     }
     // L uploads; R pulls it against its own base.
     upload(&t.local, &bucket, &dir.join("lbase.db"), 3);
@@ -2185,12 +2197,81 @@ fn a_merge_with_a_live_file_older_than_its_base_deletes_nothing_and_keeps_each_p
         user_grants(&r, "AKBBBBBBBBBBBBB1"),
         vec!["[\"downloads/*\"]"]
     );
-    assert_eq!(
-        user_grants(&r, "AKAAAAAAAAAAAAA1"),
-        vec!["[\"releases/*\"]"]
-    );
-    assert!(!report.base_used, "the base is newer than the live file");
+    old_person(&r);
+    assert!(report.base_used, "the base stands in for the old file");
     assert!(report.live_older_than_base, "{report:?}");
+}
+
+fn member(db: &ConfigDb, group: &str, user_name: &str) -> bool {
+    db.conn
+        .query_row(
+            "SELECT count(*) FROM group_members m JOIN groups g ON g.id = m.group_id \
+             JOIN users u ON u.id = m.user_id WHERE g.name = ?1 AND u.name = ?2",
+            [group, user_name],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap()
+        > 0
+}
+
+/// A peer deletes a user and an admin membership after this node's base; the
+/// live file is then put back from an older copy. Neither comes back.
+#[test]
+fn a_rebase_keeps_a_peer_delete_made_after_the_base() {
+    let t = trio(|db| {
+        db.create_user("mallory", "AKMALLORY0000001", "s", true, &[])
+            .unwrap();
+        db.create_user("dana", "AKDANA0000000001", "s", true, &[])
+            .unwrap();
+        let g = db.create_group("admins", "", &[perm("*")]).unwrap();
+        db.add_user_to_group(g.id, user(db, "dana")).unwrap();
+    });
+    let dir = t.base.parent().unwrap().to_path_buf();
+    let bucket = dir.join("bucket.db");
+    let rbase = dir.join("rbase.db");
+    let old = dir.join("local.db.bak");
+    std::fs::copy(&t.local, &old).unwrap();
+    // L uploads (generation 2); R pulls it.
+    upload(&t.local, &bucket, &t.base, 2);
+    std::fs::copy(&bucket, &rbase).unwrap();
+    pull(&t.remote, &bucket, &rbase);
+    tick();
+    {
+        let r = open(&t.remote);
+        r.delete_user(&CheckedDelete::for_tests(user(&r, "mallory")))
+            .unwrap();
+        r.conn
+            .execute(
+                "DELETE FROM group_members WHERE user_id = (SELECT id FROM users WHERE name = 'dana')",
+                [],
+            )
+            .unwrap();
+    }
+    upload(&t.remote, &bucket, &rbase, 3);
+    std::fs::copy(&old, &t.local).unwrap();
+    let report = open(&t.local)
+        .merge_iam_from(&bucket, Some(&t.base), PASS, 0)
+        .unwrap();
+    assert!(report.live_older_than_base, "{report:?}");
+    upload(&t.local, &bucket, &dir.join("lbase.db"), 4);
+    pull(&t.remote, &bucket, &rbase);
+    for (node, path) in [("L", &t.local), ("R", &t.remote)] {
+        let db = open(path);
+        assert_eq!(
+            names(&db, "users"),
+            vec!["dana"],
+            "{node}: mallory stays deleted"
+        );
+        assert!(
+            !member(&db, "admins", "dana"),
+            "{node}: dana stays out of admins"
+        );
+        assert!(
+            held_payloads(&db).is_empty(),
+            "{node}: {:?}",
+            held_payloads(&db)
+        );
+    }
 }
 
 /// Test 19, declarative variant: three declarative pods with persistent files,

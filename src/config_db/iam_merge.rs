@@ -306,8 +306,7 @@ pub(crate) fn rollback_limit(base_gen: Option<i64>, floor: i64) -> (i64, &'stati
 }
 
 /// Pure: a live file below its base's generation was put back from a copy
-/// (merges and uploads keep live >= base). Every row it lacks would read as
-/// a local delete, so the merge drops the base: a union with no deletes.
+/// (merges and uploads keep live >= base): the merge rebases it ([`rebase_snapshots`]).
 pub(crate) fn live_is_older(live_gen: i64, base_gen: i64) -> bool {
     live_gen < base_gen
 }
@@ -493,7 +492,7 @@ pub struct MergeReport {
     pub changed: bool,
     /// The sync generation of the copy that this merge accepted.
     pub remote_generation: i64,
-    /// The live file is older than the base (put back from a copy): the merge was a union.
+    /// The live file was older than the base (put back from a copy): the merge rebased it.
     pub live_older_than_base: bool,
 }
 
@@ -815,12 +814,14 @@ struct Held {
 
 /// Pure: THE rule of what a merge may remove. Every version on LOCAL or
 /// REMOTE that `merged` lacks is held, unless the ORIGINAL base (before any
-/// rename) holds the same payload. Sign-in links, `sign-in` memberships and
-/// held rows themselves are never held.
+/// rename) holds the same payload. A rebase also passes the OLD file: each of
+/// its versions is held unless the base or `merged` holds the same payload.
+/// Sign-in links, `sign-in` memberships and held rows themselves are never held.
 fn hold_unseen(
     base: &Snapshot,
     local: &Snapshot,
     remote: &Snapshot,
+    old: Option<&Snapshot>,
     merged: &Merged,
     labels: &Labels,
 ) -> Vec<Held> {
@@ -831,9 +832,15 @@ fn hold_unseen(
     {
         let kept = merged.get(spec.table);
         let base_t = base.get(spec.table);
-        for side in [local, remote] {
+        let sides = [(local, false), (remote, false)]
+            .into_iter()
+            .chain(old.map(|o| (o, true)));
+        for (side, is_old) in sides {
             for (k, e) in side.get(spec.table).into_iter().flatten() {
-                if kept.is_some_and(|t| t.contains_key(k)) {
+                let in_merged = kept.and_then(|t| t.get(k));
+                if in_merged.is_some_and(|(m, _)| {
+                    !is_old || held_payload(spec.table, m) == held_payload(spec.table, e)
+                }) {
                     continue;
                 }
                 if spec.table == "group_members" && !origin_is_admin(e) {
@@ -1044,6 +1051,7 @@ impl MergeOutcome {
     /// THE end of a merge: every unseen version that `merged` lacks joins the
     /// held table of `merged` (a set union by content address), so the write
     /// that follows stores it.
+    #[allow(clippy::too_many_arguments)]
     fn settle(
         original_base: &Snapshot,
         mut merged: Merged,
@@ -1051,10 +1059,11 @@ impl MergeOutcome {
         local: Snapshot,
         remote: Snapshot,
         on_disk: Snapshot,
+        old: Option<&Snapshot>,
         labels: &Labels,
     ) -> Self {
         resolve_unique(&mut merged, &mut conflicts);
-        let held = hold_unseen(original_base, &local, &remote, &merged, labels);
+        let held = hold_unseen(original_base, &local, &remote, old, &merged, labels);
         let held_targets: HashSet<(&str, &str)> =
             held.iter().map(|h| (h.table, h.target.as_str())).collect();
         conflicts.retain(|c| {
@@ -1336,14 +1345,34 @@ pub(crate) fn merge_snapshots(
     local: &Snapshot,
     remote: &Snapshot,
 ) -> Result<MergeOutcome, ConfigDbError> {
+    merge_with(base, local, remote, None)
+}
+
+/// Pure: the merge of a live file older than its base ([`live_is_older`]). Every
+/// row the old file shares with the base is stale, so the base is the local
+/// side; each version only the old file holds is held ([`hold_unseen`]).
+pub(crate) fn rebase_snapshots(
+    base: &Snapshot,
+    old: &Snapshot,
+    remote: &Snapshot,
+) -> Result<MergeOutcome, ConfigDbError> {
+    merge_with(Some(base), base, remote, Some(old))
+}
+
+fn merge_with(
+    base: Option<&Snapshot>,
+    local: &Snapshot,
+    remote: &Snapshot,
+    old: Option<&Snapshot>,
+) -> Result<MergeOutcome, ConfigDbError> {
     let empty = BTreeMap::new();
     let has_base = base.is_some();
     let base = base.cloned().unwrap_or_default();
-    let on_disk = local.clone();
+    let on_disk = old.unwrap_or(local).clone();
     let (mut local, remote) = (local.clone(), remote.clone());
     let mut conflicts = Vec::new();
     split_same_uid_users(&base, has_base, &mut local, &remote, &mut conflicts)?;
-    let labels = Labels::of(&[&local, &remote, &base]);
+    let labels = Labels::of(&[&local, &remote, &base, &on_disk]);
     let mut merged = Merged::new();
     for spec in SPECS {
         let get = |s: &'static str, snap: &Snapshot| -> BTreeMap<String, Entity> {
@@ -1395,7 +1424,7 @@ pub(crate) fn merge_snapshots(
         });
     }
     Ok(MergeOutcome::settle(
-        &base, merged, conflicts, local, remote, on_disk, &labels,
+        &base, merged, conflicts, local, remote, on_disk, old, &labels,
     ))
 }
 
@@ -1621,7 +1650,6 @@ impl ConfigDb {
             let live_older_than_base = base_read
                 .as_ref()
                 .is_some_and(|(_, base_gen)| live_is_older(live_gen, *base_gen));
-            let base_read = base_read.filter(|_| !live_older_than_base);
             if copy_order(remote_gen, limit) == CopyOrder::RolledBack {
                 return Err(ConfigDbError::RollbackRefused {
                     detail: format!(
@@ -1641,7 +1669,10 @@ impl ConfigDb {
                     [remote_gen],
                 )?;
                 let local = read_snapshot(&self.conn, "main")?;
-                let mut out = merge_snapshots(base.as_ref(), &local, &remote)?;
+                let mut out = match base.as_ref() {
+                    Some(b) if live_older_than_base => rebase_snapshots(b, &local, &remote)?,
+                    b => merge_snapshots(b, &local, &remote)?,
+                };
                 let mut report = MergeReport {
                     conflicts: std::mem::take(&mut out.conflicts),
                     remote_generation: remote_gen,
@@ -1717,6 +1748,25 @@ impl ConfigDb {
             [base_gen],
         )?;
         read_generation(&self.conn, "main")
+    }
+
+    /// THE check of a live file put back from an older copy: when the base at
+    /// `base_path` is newer, rebase onto it at once (the base is the peer copy), so
+    /// the live generation is the base's before any write or upload takes the next one.
+    pub fn rebase_if_older_than_base(
+        &self,
+        base_path: &Path,
+        passphrase: &str,
+    ) -> Result<Option<MergeReport>, ConfigDbError> {
+        let Some((_, base_gen)) = self.read_base(base_path, passphrase) else {
+            return Ok(None);
+        };
+        let live_gen = read_generation(&self.conn, "main")?;
+        if base_gen <= 0 || !live_is_older(live_gen, base_gen) {
+            return Ok(None);
+        }
+        self.merge_iam_from(base_path, Some(base_path), passphrase, 0)
+            .map(Some)
     }
 
     /// The `sync_generation` of this DB (`0` before its first upload).

@@ -1658,8 +1658,9 @@ pub fn park_upload(local_path: &std::path::Path) -> std::io::Result<()> {
 /// (boot, recovery promotion, `--set-bootstrap-password`) goes through here:
 /// when the DB moved to the primary key, the synced copy is still under the
 /// old key, so one upload is parked for the sync start, while the old key is
-/// still a fallback on the other nodes. `sync_enabled = false` parks nothing
-/// (no sync bucket).
+/// still a fallback on the other nodes. With `sync_enabled`, a file older than its
+/// merge base (put back from a copy) is rebased onto the base here, before any
+/// write or upload. `sync_enabled = false` parks and rebases nothing (no sync bucket).
 ///
 /// The open can re-encrypt the file, and a running server keeps its own
 /// handle on the old file. So the caller must hold the state directory lock
@@ -1681,6 +1682,19 @@ pub fn open_live_db(
     if sync_enabled && matches!(opened, crate::config_db::OpenedWith::Migrated(_)) {
         if let Err(e) = park_upload(path) {
             warn!("Could not queue the re-encrypted config DB for upload: {e}");
+        }
+    }
+    // A file put back from an older copy is rebased before any write or upload.
+    let fresh = matches!(opened, crate::config_db::OpenedWith::Created) || db.is_placeholder()?;
+    if sync_enabled && !fresh {
+        let rebased = db.rebase_if_older_than_base(&sync_base_path(path), keys.primary.expose())?;
+        if let Some(report) = rebased {
+            log_merge_report(&report, "open");
+            if report.changed {
+                if let Err(e) = park_upload(path) {
+                    warn!("Could not queue the rebased config DB for upload: {e}");
+                }
+            }
         }
     }
     Ok((db, opened))
@@ -1977,6 +1991,48 @@ async fn pull_locked(
     Ok(Some(applied))
 }
 
+/// The log lines and audit entries of one IAM merge (rebase, union, each conflict).
+fn log_merge_report(report: &crate::config_db::iam_merge::MergeReport, context: &str) {
+    if report.live_older_than_base {
+        warn!(
+            "Config DB S3 sync ({context}): the config DB is older than its merge base (put \
+             back from a copy?) — rebased onto the base; rows only the old file holds are kept aside"
+        );
+        crate::audit::audit_log(
+            "iam_sync_rebased",
+            "config-sync",
+            "config DB older than its merge base: rebased, old-only rows kept aside",
+            &axum::http::HeaderMap::new(),
+            "",
+            "",
+        );
+    } else if !report.base_used {
+        info!(
+            "Config DB S3 sync ({context}): no merge base yet — merged as a union, so a \
+             delete that was not synced yet comes back (first sync or upgrade)"
+        );
+    }
+    for c in &report.conflicts {
+        warn!(
+            "Config DB S3 sync ({context}): {} '{}' changed on this node and a peer; kept {}",
+            c.table, c.target, c.resolution
+        );
+        let action = if c.resolution == "held" {
+            "iam_sync_held"
+        } else {
+            "iam_sync_conflict"
+        };
+        crate::audit::audit_log(
+            action,
+            "config-sync",
+            &format!("{}:{} -> {}", c.table, c.target, c.resolution),
+            &axum::http::HeaderMap::new(),
+            "",
+            "",
+        );
+    }
+}
+
 /// Reopen the config DB file after an S3-sync download has replaced it
 /// on disk, and rebuild the in-memory IAM index from the new content.
 ///
@@ -2055,44 +2111,7 @@ pub async fn reopen_and_rebuild_iam(
             });
         }
     };
-    if report.live_older_than_base {
-        warn!(
-            "Config DB S3 sync ({context}): the config DB is older than its merge base (put \
-             back from a copy?) — merged as a union with no deletes"
-        );
-        crate::audit::audit_log(
-            "iam_sync_rebased",
-            "config-sync",
-            "config DB older than its merge base: union, no deletes",
-            &axum::http::HeaderMap::new(),
-            "",
-            "",
-        );
-    } else if !report.base_used {
-        info!(
-            "Config DB S3 sync ({context}): no merge base yet — merged as a union, so a \
-             delete that was not synced yet comes back (first sync or upgrade)"
-        );
-    }
-    for c in &report.conflicts {
-        warn!(
-            "Config DB S3 sync ({context}): {} '{}' changed on this node and a peer; kept {}",
-            c.table, c.target, c.resolution
-        );
-        let action = if c.resolution == "held" {
-            "iam_sync_held"
-        } else {
-            "iam_sync_conflict"
-        };
-        crate::audit::audit_log(
-            action,
-            "config-sync",
-            &format!("{}:{} -> {}", c.table, c.target, c.resolution),
-            &axum::http::HeaderMap::new(),
-            "",
-            "",
-        );
-    }
+    log_merge_report(&report, context);
     if let Some(sessions) = sessions {
         let ended = sessions.revoke_external_user_ids(&report.stale_user_ids);
         if ended > 0 {
@@ -3520,6 +3539,151 @@ mod tests {
             "reading the base moved it to v32"
         );
         assert!(!sync.needs_upload.load(Ordering::SeqCst));
+    }
+
+    /// The live file of a node put back from an older copy (no `zed`, generation 1)
+    /// next to a newer base (with `zed`, generation 2). Returns the base bytes.
+    fn rewound_live_file(db_path: &std::path::Path, key: &str) -> Vec<u8> {
+        let old = db_path.with_extension("db.old");
+        {
+            let db = ConfigDb::open_or_create(db_path, key).unwrap();
+            db.test_iam()
+                .create_user("dana", "AKDANA0000000001", "s", true, &[])
+                .unwrap();
+            db.conn
+                .execute("UPDATE sync_state SET sync_generation = 1", [])
+                .unwrap();
+        }
+        std::fs::copy(db_path, &old).unwrap();
+        {
+            let db = ConfigDb::open_or_create(db_path, key).unwrap();
+            db.test_iam()
+                .create_user("zed", "AKZED00000000001", "s", true, &[])
+                .unwrap();
+            db.conn
+                .execute("UPDATE sync_state SET sync_generation = 2", [])
+                .unwrap();
+        }
+        std::fs::copy(db_path, sync_base_path(db_path)).unwrap();
+        std::fs::copy(&old, db_path).unwrap();
+        std::fs::read(sync_base_path(db_path)).unwrap()
+    }
+
+    fn user_names_in(bytes: &[u8], key: &str) -> Vec<String> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("copy.db");
+        std::fs::write(&path, bytes).unwrap();
+        let db = ConfigDb::open_or_create(&path, key).unwrap();
+        let mut names: Vec<String> = db
+            .load_users()
+            .unwrap()
+            .into_iter()
+            .map(|u| u.name)
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// The open rebases a live file older than its base before any upload
+    /// attempt can take a newer generation and hide that it is older.
+    #[test]
+    fn opening_a_live_file_older_than_its_base_rebases_it_before_any_upload() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = "k".repeat(40);
+        let db_path = dir.path().join("deltaglider_config.db");
+        rewound_live_file(&db_path, &key);
+        let base = sync_base_path(&db_path);
+        let lock = crate::data_dir_lock::acquire(dir.path(), std::time::Duration::ZERO, || {})
+            .expect("state lock");
+        let keys = crate::config_db::ConfigDbKeys::primary_only(&key);
+        let (db, _) = open_live_db(&db_path, &keys, true, &lock).unwrap();
+        let open_gen = db.sync_generation().unwrap();
+        // An upload attempt takes the next generation; its 412 reconcile merges the bucket copy.
+        db.next_sync_generation(Some(&base), &key).unwrap();
+        db.merge_iam_from(&base, Some(&base), &key, 0).unwrap();
+        let mut names: Vec<String> = db
+            .load_users()
+            .unwrap()
+            .into_iter()
+            .map(|u| u.name)
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            ["dana", "zed"],
+            "zed must not read as a local delete"
+        );
+        assert_eq!(
+            open_gen, 2,
+            "the open gives the live file the base generation"
+        );
+    }
+
+    /// A parked upload whose ETag still matches the bucket is flushed with no
+    /// merge: the open must rebase the old file first, or the flush uploads it.
+    #[tokio::test]
+    async fn a_parked_upload_never_sends_a_live_file_older_than_its_base() {
+        let (endpoint, _fake) = crate::storage::fake_s3::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let key = "k".repeat(40);
+        let db_path = dir.path().join("deltaglider_config.db");
+        let base_bytes = rewound_live_file(&db_path, &key);
+        let backend = BackendConfig::S3 {
+            endpoint: Some(endpoint),
+            region: "us-east-1".into(),
+            force_path_style: true,
+            access_key_id: Some("k".into()),
+            secret_access_key: Some("s".into()),
+            allow_local: true,
+            session_token: None,
+        };
+        let cell = crate::coordination::if_match::ProfileCell::unknown();
+        cell.prove(Default::default());
+        let new_sync = || async {
+            ConfigDbSync::new(
+                &backend,
+                "b".into(),
+                "k.db".into(),
+                db_path.clone(),
+                crate::config_db::ConfigDbKeys::primary_only(&key),
+            )
+            .await
+            .unwrap()
+            .with_profile_cell(cell.clone())
+        };
+        let etag = {
+            let sync = new_sync().await;
+            sync.s3_client
+                .put_object()
+                .bucket("b")
+                .key("k.db")
+                .body(ByteStream::from(base_bytes))
+                .send()
+                .await
+                .unwrap()
+                .e_tag
+                .expect("etag")
+        };
+        let marker = serde_json::to_vec(&PendingUpload {
+            base_etag: Some(etag),
+        })
+        .unwrap();
+        std::fs::write(pending_marker_path(&db_path), marker).unwrap();
+        let lock = crate::data_dir_lock::acquire(dir.path(), std::time::Duration::ZERO, || {})
+            .expect("state lock");
+        let keys = crate::config_db::ConfigDbKeys::primary_only(&key);
+        let (db, _) = open_live_db(&db_path, &keys, true, &lock).unwrap();
+        let db = Some(Arc::new(Mutex::new(db)));
+        let sync = new_sync().await;
+        assert!(sync.has_pending_upload());
+        let iam: SharedIamState = Arc::new(arc_swap::ArcSwap::from_pointee(IamState::Disabled));
+        poll_round(&sync, &db, &key, &iam, &None, None).await;
+        assert!(!sync.has_pending_upload(), "the park is flushed");
+        assert_eq!(
+            user_names_in(&bucket_bytes(&sync).await, &key),
+            ["dana", "zed"],
+            "the bucket copy keeps zed"
+        );
     }
 
     /// The floor lives in the node-local jobs DB: after the base file and the local
