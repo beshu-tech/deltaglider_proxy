@@ -2845,6 +2845,82 @@ advanced:\n  event_delivery:\n    enabled: true\n    destinations:\n    - name: 
         assert!(!d.contains("IAM DB not restored"), "{d}");
     }
 
+    /// A restore under a declarative config gives the YAML rows the uid of their
+    /// name; an external user that the reconcile keeps keeps its backup uid.
+    #[tokio::test]
+    async fn a_declarative_restore_binds_yaml_rows_and_keeps_an_external_uid() {
+        use crate::config_db::iam_merge::n_uid;
+        use crate::config_db::restore::IamRestoreMode;
+        const GUI_ALICE: &str = "0123456789abcdef0123456789abcdef";
+        const GUI_OPS: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        const ALEX: &str = "fedcba9876543210fedcba9876543210";
+        for mode in [IamRestoreMode::Replace, IamRestoreMode::Merge] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut state = std::sync::Arc::into_inner(
+                crate::api::admin::AdminState::for_tests(dir.path()).await,
+            )
+            .unwrap();
+            let db = crate::config_db::ConfigDb::open_or_create(
+                &dir.path().join("c.db"),
+                &"k".repeat(40),
+            )
+            .unwrap();
+            state.config_db = Some(std::sync::Arc::new(tokio::sync::Mutex::new(db)));
+            let yaml = format!(
+                "storage:\n  filesystem: {}\naccess:\n  iam_mode: declarative\n  iam_users:\n  - name: alice\n    access_key_id: AKALICE000000001\n    secret_access_key: secret-secret-0001\n    groups: [ops]\n  iam_groups:\n  - name: ops\n    permissions:\n    - actions: [read]\n      resources: [\"ops/*\"]\n",
+                dir.path().display()
+            );
+            *state.config.write().await = crate::config::Config::from_yaml_str(&yaml).unwrap();
+            let backup: IamBackup = serde_json::from_value(serde_json::json!({
+                "version": 3,
+                "users": [
+                    {"id":1,"name":"alice","access_key_id":"AKALICE000000001","secret_access_key":"secret-secret-0001",
+                     "enabled":true,"permissions":[],"group_ids":[7],"uid":GUI_ALICE},
+                    {"id":2,"name":"Alex","access_key_id":"AKALEX0000000001","secret_access_key":"secret-secret-0002",
+                     "enabled":true,"permissions":[{"actions":["read"],"resources":["alex/*"]}],"group_ids":[],
+                     "auth_source":"external","uid":ALEX}
+                ],
+                "groups": [
+                    {"id":7,"name":"ops","permissions":[{"actions":["read"],"resources":["ops/*"]}],"member_ids":[1],"uid":GUI_OPS}
+                ]
+            }))
+            .unwrap();
+            let state = std::sync::Arc::new(state);
+            let _imported = super::import_backup_iam(
+                state.clone(),
+                axum::http::HeaderMap::new(),
+                backup,
+                mode,
+                false,
+            )
+            .await
+            .unwrap();
+            let db = state.config_db.as_ref().unwrap().lock().await;
+            let uid = |table: &str, name: &str| -> String {
+                db.conn
+                    .query_row(
+                        &format!("SELECT uid FROM {table} WHERE name = ?1"),
+                        [name],
+                        |r| r.get(0),
+                    )
+                    .unwrap()
+            };
+            assert_eq!(uid("users", "alice"), n_uid("users", "alice"), "{mode:?}");
+            assert_eq!(uid("groups", "ops"), n_uid("groups", "ops"), "{mode:?}");
+            assert_eq!(uid("users", "Alex"), ALEX, "{mode:?}");
+            let members: i64 = db
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM group_members m JOIN users u ON u.id = m.user_id \
+                     JOIN groups g ON g.id = m.group_id WHERE u.name = 'alice' AND g.name = 'ops'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(members, 1, "{mode:?}");
+        }
+    }
+
     /// A user that the reconcile deletes after the restore created it is no
     /// creation; a deleted user that the restore did not create is a deletion.
     #[test]
