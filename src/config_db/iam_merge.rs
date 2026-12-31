@@ -461,15 +461,15 @@ pub(crate) fn merge_cascades() -> Vec<(&'static str, &'static str, &'static str)
 /// The IAM tables of one DB, by table then by logical key.
 pub(crate) type Snapshot = BTreeMap<&'static str, BTreeMap<String, Entity>>;
 
-/// A row changed on both sides (or deleted on one, changed on the other).
-/// `resolution` is "local", "remote", "deleted", "renamed",
-/// "rename-collision" or "disabled" (lost its access key to another user).
+/// A row changed on both sides (or deleted on one, changed on the other), or a
+/// row that the merge renamed, disabled or held.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MergeConflict {
     pub table: &'static str,
     /// Human-readable row name for the audit line (never a secret or an IdP subject).
     pub target: String,
-    /// "local", "remote" or "deleted".
+    /// "local", "remote", "deleted", "renamed" (split), "name-taken", "disabled"
+    /// (lost its access key to another user) or "held".
     pub resolution: &'static str,
 }
 
@@ -962,9 +962,76 @@ pub(crate) struct MergeOutcome {
     /// `merged`, so ids are planned from these.
     local: Snapshot,
     remote: Snapshot,
+    /// The local snapshot as it is on disk, before the split.
+    on_disk: Snapshot,
 }
 
 impl MergeOutcome {
+    /// The ids to write, planned from the settled snapshots.
+    fn plan_ids(&self) -> IdPlan {
+        plan_ids(&self.merged, &self.local, &self.remote)
+    }
+
+    /// THE local user ids whose sessions end: an id now on another uid, a person on another id
+    /// (after the split), renamed by `resolve_unique`, disabled, or linked to a renamed provider.
+    fn stale_user_ids(&self, new_ids: Option<&HashMap<String, i64>>) -> Vec<i64> {
+        let (local, remote, merged) = (&self.local, &self.remote, &self.merged);
+        let holder: HashMap<i64, &String> = new_ids
+            .into_iter()
+            .flatten()
+            .map(|(uid, id)| (*id, uid))
+            .collect();
+        let mut out: Vec<i64> = self
+            .on_disk
+            .get("users")
+            .into_iter()
+            .flatten()
+            .filter_map(|(uid, e)| e.id.filter(|id| holder.get(id) != Some(&uid)))
+            .collect();
+        let col = |e: &Entity, c: &str| e.row.get(c).cloned();
+        let renamed_providers: HashSet<&String> = local
+            .get("auth_providers")
+            .into_iter()
+            .flatten()
+            .filter(|(uid, e)| {
+                merged
+                    .get("auth_providers")
+                    .and_then(|t| t.get(*uid))
+                    .is_some_and(|(m, _)| col(m, "name") != col(e, "name"))
+            })
+            .map(|(uid, _)| uid)
+            .collect();
+        let linked: HashSet<String> = merged
+            .get("external_identities")
+            .into_iter()
+            .flatten()
+            .filter(|(_, (e, _))| renamed_providers.contains(&text(e.row.get("provider_id"))))
+            .map(|(_, (e, _))| text(e.row.get("user_id")))
+            .collect();
+        for (uid, e) in local.get("users").into_iter().flatten() {
+            let Some(old) = e.id else { continue };
+            let now = new_ids.and_then(|m| m.get(uid)).copied();
+            let peer_name = remote
+                .get("users")
+                .and_then(|t| t.get(uid))
+                .map(|r| col(r, "name"));
+            let kept = merged
+                .get("users")
+                .and_then(|t| t.get(uid))
+                .is_some_and(|(m, _)| {
+                    (col(m, "name") == col(e, "name") || Some(col(m, "name")) == peer_name)
+                        && !(col(e, "enabled") == Some(Value::Integer(1))
+                            && col(m, "enabled") != Some(Value::Integer(1)))
+                });
+            if now != Some(old) || !kept || linked.contains(uid) {
+                out.push(old);
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     /// THE end of a merge: every unseen version that `merged` lacks joins the
     /// held table of `merged` (a set union by content address), so the write
     /// that follows stores it.
@@ -974,6 +1041,7 @@ impl MergeOutcome {
         mut conflicts: Vec<MergeConflict>,
         local: Snapshot,
         remote: Snapshot,
+        on_disk: Snapshot,
         labels: &Labels,
     ) -> Self {
         resolve_unique(&mut merged, &mut conflicts);
@@ -1012,6 +1080,7 @@ impl MergeOutcome {
             conflicts,
             local,
             remote,
+            on_disk,
         }
     }
 }
@@ -1261,6 +1330,7 @@ pub(crate) fn merge_snapshots(
     let empty = BTreeMap::new();
     let has_base = base.is_some();
     let base = base.cloned().unwrap_or_default();
+    let on_disk = local.clone();
     let (mut local, remote) = (local.clone(), remote.clone());
     let mut conflicts = Vec::new();
     split_same_uid_users(&base, has_base, &mut local, &remote, &mut conflicts)?;
@@ -1316,7 +1386,7 @@ pub(crate) fn merge_snapshots(
         });
     }
     Ok(MergeOutcome::settle(
-        &base, merged, conflicts, local, remote, &labels,
+        &base, merged, conflicts, local, remote, on_disk, &labels,
     ))
 }
 
@@ -1465,58 +1535,6 @@ fn write_merged(
     Ok(ids)
 }
 
-/// Pure: the local user ids whose live sessions must end: the user is gone,
-/// moved to another id, renamed by `resolve_unique`, disabled by the merge, or
-/// is linked to a provider that the merge renamed (a session names its provider).
-fn stale_user_ids(
-    local: &Snapshot,
-    remote: &Snapshot,
-    merged: &Merged,
-    new_ids: Option<&HashMap<String, i64>>,
-) -> Vec<i64> {
-    let col = |e: &Entity, c: &str| e.row.get(c).cloned();
-    let renamed_providers: HashSet<&String> = local
-        .get("auth_providers")
-        .into_iter()
-        .flatten()
-        .filter(|(uid, e)| {
-            merged
-                .get("auth_providers")
-                .and_then(|t| t.get(*uid))
-                .is_some_and(|(m, _)| col(m, "name") != col(e, "name"))
-        })
-        .map(|(uid, _)| uid)
-        .collect();
-    let linked: HashSet<String> = merged
-        .get("external_identities")
-        .into_iter()
-        .flatten()
-        .filter(|(_, (e, _))| renamed_providers.contains(&text(e.row.get("provider_id"))))
-        .map(|(_, (e, _))| text(e.row.get("user_id")))
-        .collect();
-    let mut out = Vec::new();
-    for (uid, e) in local.get("users").into_iter().flatten() {
-        let Some(old) = e.id else { continue };
-        let now = new_ids.and_then(|m| m.get(uid)).copied();
-        let peer_name = remote
-            .get("users")
-            .and_then(|t| t.get(uid))
-            .map(|r| col(r, "name"));
-        let kept = merged
-            .get("users")
-            .and_then(|t| t.get(uid))
-            .is_some_and(|(m, _)| {
-                (col(m, "name") == col(e, "name") || Some(col(m, "name")) == peer_name)
-                    && !(col(e, "enabled") == Some(Value::Integer(1))
-                        && col(m, "enabled") != Some(Value::Integer(1)))
-            });
-        if now != Some(old) || !kept || linked.contains(uid) {
-            out.push(old);
-        }
-    }
-    out
-}
-
 /// True when writing `merged` with `plan` would leave `local` as it is
 /// (content, ids and mtimes).
 fn unchanged(merged: &Merged, plan: &IdPlan, local: &Snapshot) -> bool {
@@ -1609,20 +1627,18 @@ impl ConfigDb {
                     [remote_gen],
                 )?;
                 let local = read_snapshot(&self.conn, "main")?;
-                let out = merge_snapshots(base.as_ref(), &local, &remote)?;
+                let mut out = merge_snapshots(base.as_ref(), &local, &remote)?;
                 let mut report = MergeReport {
-                    conflicts: out.conflicts,
+                    conflicts: std::mem::take(&mut out.conflicts),
                     remote_generation: remote_gen,
                     base_used: base.is_some(),
                     ..Default::default()
                 };
-                let merged = out.merged;
-                let plan = plan_ids(&merged, &out.local, &out.remote);
-                if !unchanged(&merged, &plan, &local) {
-                    let ids = write_merged(&self.conn, &merged, &plan)?;
+                let plan = out.plan_ids();
+                if !unchanged(&out.merged, &plan, &local) {
+                    let ids = write_merged(&self.conn, &out.merged, &plan)?;
                     report.changed = true;
-                    report.stale_user_ids =
-                        stale_user_ids(&local, &out.remote, &merged, ids.get(&Parent::Users));
+                    report.stale_user_ids = out.stale_user_ids(ids.get(&Parent::Users));
                 }
                 self.conn.execute(
                     "INSERT INTO main.session_revocations (identity, revoked_since)

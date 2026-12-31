@@ -1873,3 +1873,29 @@ fn a_runtime_flip_then_a_peer_edit_keeps_one_identity_per_name() {
 fn a_runtime_flip_then_a_peer_edit_keeps_one_identity_per_name_mirror() {
     runtime_flip_then_peer_edit(1);
 }
+
+/// A split moves the local person to a new uid and id; the remote person
+/// takes the old id. Sessions bound to that old id must end.
+#[test]
+fn a_split_ends_the_sessions_of_the_moved_local_user() {
+    let t = trio(|_| {});
+    pending_alex(&open(&t.local), "AKAAAAAAAAAAAAA1");
+    pending_alex(&open(&t.remote), "AKBBBBBBBBBBBBB1");
+    let l_id = user(&open(&t.local), "Alex");
+    assert_eq!(
+        l_id,
+        user(&open(&t.remote), "Alex"),
+        "both nodes use one id"
+    );
+    let report = merge(&t);
+    let l = open(&t.local);
+    assert_eq!(
+        l.get_user_by_id(l_id).unwrap().access_key_id,
+        "AKBBBBBBBBBBBBB1",
+        "the remote person takes the old id"
+    );
+    assert!(
+        report.stale_user_ids.contains(&l_id),
+        "the sessions of id {l_id} must end: {report:?}"
+    );
+}
