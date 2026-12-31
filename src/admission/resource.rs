@@ -146,9 +146,9 @@ pub enum PrefixVerdict {
 #[derive(Debug, Clone)]
 pub struct ResourceRules {
     chain: Arc<AdmissionChain>,
-    /// The method of the request line: a key that the request writes or
-    /// deletes also matches a block that names it.
-    line_method: String,
+    /// The method of the request line (`None`: no line, as for the admin bulk
+    /// endpoints): a key that the request writes or deletes also matches a block that names it.
+    line_method: Option<String>,
     source_ip: Option<IpAddr>,
     authenticated: bool,
     /// The request was admitted as anonymous by an operator block: it sees
@@ -183,6 +183,22 @@ impl ResourceRules {
         ext
     }
 
+    /// The rules of an actor with no request line (the admin bulk endpoints):
+    /// only the effect on each key counts.
+    pub fn lineless(
+        chain: Arc<AdmissionChain>,
+        source_ip: Option<IpAddr>,
+        authenticated: bool,
+    ) -> Self {
+        Self::build(
+            chain,
+            None,
+            source_ip,
+            authenticated,
+            &Decision::Continue { matched: None },
+        )
+    }
+
     /// The rules of a request that no operator `allow-anonymous` block admitted.
     pub fn new(
         chain: Arc<AdmissionChain>,
@@ -210,13 +226,23 @@ impl ResourceRules {
         authenticated: bool,
         decision: &Decision,
     ) -> Self {
+        Self::build(chain, Some(line_method), source_ip, authenticated, decision)
+    }
+
+    fn build(
+        chain: Arc<AdmissionChain>,
+        line_method: Option<&str>,
+        source_ip: Option<IpAddr>,
+        authenticated: bool,
+        decision: &Decision,
+    ) -> Self {
         let anonymous_block = matches!(
             decision,
             Decision::AllowAnonymous { matched } if !matched.starts_with(PUBLIC_PREFIX_BLOCK_PREFIX)
         );
         Self {
             chain,
-            line_method: line_method.to_ascii_uppercase(),
+            line_method: line_method.map(str::to_ascii_uppercase),
             source_ip,
             authenticated,
             anonymous_block,
@@ -238,7 +264,7 @@ impl ResourceRules {
         match effect {
             Effect::Read => MethodView::Read,
             Effect::Write | Effect::Delete => MethodView::Mutation {
-                line: &self.line_method,
+                line: self.line_method.as_deref(),
             },
         }
     }

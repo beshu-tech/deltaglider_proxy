@@ -73,8 +73,8 @@ pub(super) enum MethodView<'a> {
     Read,
     /// A key that the request WRITES or DELETES (a form POST key, a
     /// DeleteObjects key): the effect (`req.method`, `PUT` or `DELETE`) or the
-    /// method of the request line, `line`.
-    Mutation { line: &'a str },
+    /// method of the request line, `line` (`None`: the actor has no request line).
+    Mutation { line: Option<&'a str> },
 }
 
 /// [`evaluate`] for a resource that the request reaches beyond its request
@@ -230,7 +230,7 @@ pub(super) fn request_facts_match(
                 // Any other block decides a read as it decides a GET of the key.
                 Action::AllowAnonymous | Action::Continue => names("GET"),
             },
-            MethodView::Mutation { line } => names(req.method) || names(line),
+            MethodView::Mutation { line } => names(req.method) || line.is_some_and(names),
         };
         if !ok {
             return false;

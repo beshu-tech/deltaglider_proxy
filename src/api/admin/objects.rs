@@ -366,7 +366,7 @@ impl BulkActor {
             user,
             context: Box::new(context),
             // The admin endpoints have no S3 request line: only the effect counts.
-            rules: crate::admission::ResourceRules::new(chain.clone(), "", client_ip, true),
+            rules: crate::admission::ResourceRules::lineless(chain.clone(), client_ip, true),
             refused: RefusalTally::default(),
         })
     }
