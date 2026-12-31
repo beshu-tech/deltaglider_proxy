@@ -1506,3 +1506,370 @@ fn review3_two_idp_people_on_v30_nodes_stay_two_users_after_the_upgrade() {
 fn review3_two_idp_people_on_v30_nodes_stay_two_users_after_the_upgrade_mirror() {
     two_idp_people_on_v30_nodes(true);
 }
+
+/// A YAML team: group ops (`ops/*`), every user in ops, and okta if `okta`.
+fn team(users: &[(&str, &str)], okta: bool) -> DeclarativeIam {
+    DeclarativeIam {
+        users: users
+            .iter()
+            .map(|(n, k)| DeclarativeUser {
+                name: (*n).into(),
+                access_key_id: (*k).into(),
+                secret_access_key: format!("secret-of-{n}"),
+                enabled: true,
+                groups: vec!["ops".into()],
+                permissions: vec![],
+                auth_source: None,
+            })
+            .collect(),
+        groups: vec![DeclarativeGroup {
+            name: "ops".into(),
+            description: String::new(),
+            permissions: vec![perm("ops/*")],
+        }],
+        auth_providers: okta
+            .then(|| crate::iam::DeclarativeAuthProvider {
+                name: "okta".parse().unwrap(),
+                provider_type: "oidc".into(),
+                enabled: true,
+                priority: 0,
+                display_name: None,
+                client_id: Some("cid".into()),
+                client_secret: Some("okta-client-secret".into()),
+                issuer_url: Some("https://a.example".into()),
+                scopes: "openid".into(),
+                extra_config: None,
+            })
+            .into_iter()
+            .collect(),
+        ..Default::default()
+    }
+}
+
+/// Pods of one group: a persistent DB file and base each, one bucket copy.
+struct Pods {
+    _dir: tempfile::TempDir,
+    bucket: PathBuf,
+    gen: i64,
+    dbs: Vec<PathBuf>,
+    bases: Vec<PathBuf>,
+    base_gen: Vec<i64>,
+}
+
+impl Pods {
+    fn new(n: usize) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |i: usize, ext: &str| dir.path().join(format!("p{i}.{ext}"));
+        Pods {
+            bucket: dir.path().join("bucket.db"),
+            gen: 0,
+            dbs: (0..n).map(|i| file(i, "db")).collect(),
+            bases: (0..n).map(|i| file(i, "base")).collect(),
+            base_gen: vec![0; n],
+            _dir: dir,
+        }
+    }
+
+    /// A boot as `startup.rs` runs it: the reconcile before the sync, and a diff
+    /// that deletes a local row refuses the boot. Then a pull.
+    fn boot(&mut self, i: usize, yaml: &DeclarativeIam) -> Result<(), String> {
+        {
+            let db = ConfigDb::open_or_create(&self.dbs[i], PASS).unwrap();
+            let (diff, _) = crate::iam::preview_declarative_iam_at_boot(&db, yaml).unwrap();
+            let deletes = diff.local_user_delete_count()
+                + diff.groups_to_delete.len()
+                + diff.providers_to_delete.len();
+            if deletes > 0 {
+                return Err(format!("pod {i}: the boot refuses {deletes} deletes"));
+            }
+            let boot = super::super::WriteActor::unattended(super::super::Unattended::Boot);
+            db.iam_write(&boot, |tx| {
+                crate::iam::reconcile_declarative_iam_at_boot(tx, yaml)
+                    .map_err(ConfigDbError::Other)
+            })
+            .unwrap();
+        }
+        self.pull(i);
+        Ok(())
+    }
+
+    /// The pod loses its DB and its base.
+    fn wipe(&mut self, i: usize) {
+        std::fs::remove_file(&self.dbs[i]).unwrap();
+        let _ = std::fs::remove_file(&self.bases[i]);
+    }
+
+    fn pull(&mut self, i: usize) {
+        if !self.bucket.exists() {
+            return;
+        }
+        let base = self.bases[i].exists().then_some(self.bases[i].as_path());
+        open(&self.dbs[i])
+            .merge_iam_from(&self.bucket, base, PASS, 0)
+            .unwrap();
+        std::fs::copy(&self.bucket, &self.bases[i]).unwrap();
+        self.base_gen[i] = self.gen;
+    }
+
+    fn upload(&mut self, i: usize) {
+        if self.bucket.exists() && self.base_gen[i] != self.gen {
+            self.pull(i);
+        }
+        self.gen += 1;
+        open(&self.dbs[i])
+            .conn
+            .execute("UPDATE sync_state SET sync_generation = ?1", [self.gen])
+            .unwrap();
+        std::fs::copy(&self.dbs[i], &self.bucket).unwrap();
+        std::fs::copy(&self.dbs[i], &self.bases[i]).unwrap();
+        self.base_gen[i] = self.gen;
+    }
+
+    /// Two upload rounds, then every pod pulls.
+    fn settle(&mut self) {
+        for _ in 0..2 {
+            for i in 0..self.dbs.len() {
+                self.upload(i);
+            }
+        }
+        for i in 0..self.dbs.len() {
+            self.pull(i);
+        }
+    }
+
+    /// Every pod holds `users` in ops, under name uids, and nothing else.
+    fn assert_team(&self, users: &[(&str, &str)]) {
+        let mut want: Vec<String> = users.iter().map(|(n, _)| n.to_string()).collect();
+        want.sort();
+        let first = {
+            let db = open(&self.dbs[0]);
+            let mut c = model_content(&db);
+            c.sort();
+            c
+        };
+        for (i, p) in self.dbs.iter().enumerate() {
+            let db = open(p);
+            assert_eq!(enabled_users(&db), want, "pod {i}");
+            assert_eq!(names(&db, "groups"), vec!["ops"], "pod {i}");
+            assert_eq!(
+                uid_in(&db, "groups", "ops"),
+                n_uid("groups", "ops"),
+                "pod {i}"
+            );
+            for (n, k) in users {
+                assert_eq!(uid_in(&db, "users", n), n_uid("users", n), "pod {i}");
+                assert_eq!(group_grants(&db, k), one("ops/*"), "pod {i}: {n}");
+            }
+            assert!(held_payloads(&db).is_empty(), "pod {i}");
+            let mut c = model_content(&db);
+            c.sort();
+            assert_eq!(c, first, "pod {i} differs from pod 0");
+        }
+    }
+
+    fn assert_nothing_to_fix(&self, yaml: &DeclarativeIam) {
+        for (i, p) in self.dbs.iter().enumerate() {
+            let (diff, _) = crate::iam::preview_declarative_iam_at_boot(&open(p), yaml).unwrap();
+            assert!(diff.is_empty(), "pod {i}: {diff:?}");
+        }
+    }
+}
+
+/// Users, groups, providers, memberships and links of a DB, by name.
+fn model_content(db: &ConfigDb) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for t in ["users", "groups", "auth_providers"] {
+        v.extend(names(db, t).into_iter().map(|n| format!("{t}:{n}")));
+    }
+    let mut q = db
+        .conn
+        .prepare(
+            "SELECT g.name || '<' || u.name FROM group_members m \
+             JOIN groups g ON g.id = m.group_id JOIN users u ON u.id = m.user_id \
+             UNION ALL SELECT e.external_sub || '>' || u.name FROM external_identities e \
+             JOIN users u ON u.id = e.user_id",
+        )
+        .unwrap();
+    v.extend(q.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap));
+    v
+}
+
+const ALICE: (&str, &str) = ("alice", "AKALICE000000001");
+const BOB: (&str, &str) = ("bob", "AKBOB00000000001");
+
+/// Test 13 (R3 B2): three declarative pods boot fresh, restart, and take an
+/// attended apply that removes bob. The delete syncs, every pod restarts with
+/// the new YAML, and a pod that loses its DB joins again: no pod serves bob.
+#[test]
+fn three_declarative_pods_boot_restart_and_remove_a_user() {
+    let v1 = team(&[ALICE, BOB], false);
+    let v2 = team(&[ALICE], false);
+    let mut p = Pods::new(3);
+    for i in 0..3 {
+        p.boot(i, &v1).unwrap();
+        p.upload(i);
+    }
+    p.settle();
+    p.assert_team(&[ALICE, BOB]);
+    for i in 0..3 {
+        p.boot(i, &v1).unwrap();
+    }
+    p.settle();
+    p.assert_team(&[ALICE, BOB]);
+    p.assert_nothing_to_fix(&v1);
+
+    declarative_apply(&open(&p.dbs[0]), &v2);
+    p.upload(0);
+    p.pull(1);
+    p.pull(2);
+    for i in 0..3 {
+        p.boot(i, &v2).unwrap();
+    }
+    p.settle();
+    p.assert_team(&[ALICE]);
+    p.wipe(2);
+    p.boot(2, &v2).unwrap();
+    p.settle();
+    p.assert_team(&[ALICE]);
+    p.assert_nothing_to_fix(&v2);
+}
+
+/// Test 13 (R3 B3): a rollout adds okta on pod 0 first, and a person signs in
+/// there. The other pods take the provider and the link by merge before their
+/// own restart, then boot with the new YAML; one okta row everywhere.
+#[test]
+fn a_provider_rolled_out_on_one_pod_reaches_every_pod_with_its_link() {
+    let v2 = team(&[ALICE], false);
+    let v3 = team(&[ALICE], true);
+    let mut p = Pods::new(3);
+    for i in 0..3 {
+        p.boot(i, &v2).unwrap();
+        p.upload(i);
+    }
+    p.settle();
+    p.boot(0, &v3).unwrap();
+    {
+        let db = open(&p.dbs[0]);
+        let pid = db.get_auth_provider_by_name("okta").unwrap().unwrap().id;
+        let u = db
+            .create_external_user("Alex", "AKALEX0000000001", "s")
+            .unwrap();
+        db.create_external_identity(u.id, pid, "sub-1", None, None, None, true)
+            .unwrap();
+        // A boot reconcile removes an external user that a sign-in rebuilds; this one has more.
+        db.update_user(
+            &CheckedRow::for_tests(u.id),
+            None,
+            None,
+            Some(&[perm("alex/*")]),
+        )
+        .unwrap();
+    }
+    p.upload(0);
+    let link: BTreeMap<String, String> =
+        [("sub-1".to_string(), "AKALEX0000000001".to_string())].into();
+    for i in 1..3 {
+        p.pull(i);
+        let db = open(&p.dbs[i]);
+        assert_eq!(links_to_keys(&db), link, "pod {i} took the link by merge");
+        assert_eq!(
+            uid_in(&db, "auth_providers", "okta"),
+            n_uid("auth_providers", "okta"),
+            "pod {i}"
+        );
+    }
+    for i in 1..3 {
+        p.boot(i, &v3).unwrap();
+    }
+    p.settle();
+    let first = model_content(&open(&p.dbs[0]));
+    for (i, path) in p.dbs.iter().enumerate() {
+        let db = open(path);
+        assert_eq!(names(&db, "auth_providers"), vec!["okta"], "pod {i}");
+        assert_eq!(links_to_keys(&db), link, "pod {i} keeps the link");
+        assert_eq!(model_content(&db), first, "pod {i} differs from pod 0");
+        assert!(held_payloads(&db).is_empty(), "pod {i}");
+    }
+    p.assert_nothing_to_fix(&v3);
+}
+
+/// Test 13 (R3 B1): two synced GUI nodes; one flips to declarative by a runtime
+/// apply while the other, still GUI, edits ops. The edit is held, not lost and
+/// not live; after the second flip both nodes hold one ops and one alice under
+/// name uids, and the next reconcile finds nothing to fix.
+fn runtime_flip_then_peer_edit(first: usize) {
+    let other = 1 - first;
+    let yaml = team(&[ALICE], false);
+    let mut p = Pods::new(2);
+    {
+        let db = ConfigDb::open_or_create(&p.dbs[first], PASS).unwrap();
+        let g = db.create_group("ops", "", &[perm("ops/*")]).unwrap();
+        let u = db
+            .create_user(ALICE.0, ALICE.1, "secret-of-alice", true, &[])
+            .unwrap();
+        db.add_user_to_group(g.id, u.id).unwrap();
+    }
+    drop(ConfigDb::open_or_create(&p.dbs[other], PASS).unwrap());
+    p.upload(first);
+    p.pull(other);
+    assert_ne!(
+        uid_in(&open(&p.dbs[other]), "groups", "ops"),
+        n_uid("groups", "ops"),
+        "a GUI create has a random uid"
+    );
+
+    declarative_apply(&open(&p.dbs[first]), &yaml);
+    p.upload(first);
+    {
+        let db = open(&p.dbs[other]);
+        db.update_group(
+            &CheckedRow::for_tests(gid(&db, "ops")),
+            None,
+            Some("peer-edit"),
+            None,
+        )
+        .unwrap();
+    }
+    p.pull(other);
+    declarative_apply(&open(&p.dbs[other]), &yaml);
+    p.settle();
+    for (i, path) in p.dbs.iter().enumerate() {
+        let db = open(path);
+        assert_eq!(names(&db, "groups"), vec!["ops"], "node {i}");
+        assert_eq!(names(&db, "users"), vec!["alice"], "node {i}");
+        assert_eq!(
+            uid_in(&db, "groups", "ops"),
+            n_uid("groups", "ops"),
+            "node {i}"
+        );
+        assert_eq!(
+            uid_in(&db, "users", "alice"),
+            n_uid("users", "alice"),
+            "node {i}"
+        );
+        assert_eq!(group_grants(&db, ALICE.1), one("ops/*"), "node {i}");
+        let held = held_payloads(&db);
+        assert!(
+            held.iter().any(|h| h.contains("peer-edit")),
+            "node {i}: the peer edit is held: {held:?}"
+        );
+        assert!(
+            db.load_groups()
+                .unwrap()
+                .iter()
+                .all(|g| g.description != "peer-edit"),
+            "node {i}: the held edit is not live"
+        );
+    }
+    p.assert_nothing_to_fix(&yaml);
+}
+
+#[test]
+fn a_runtime_flip_then_a_peer_edit_keeps_one_identity_per_name() {
+    runtime_flip_then_peer_edit(0);
+}
+
+#[test]
+fn a_runtime_flip_then_a_peer_edit_keeps_one_identity_per_name_mirror() {
+    runtime_flip_then_peer_edit(1);
+}
