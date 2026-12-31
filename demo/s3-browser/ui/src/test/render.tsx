@@ -3,15 +3,18 @@ import type { ReactElement, ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ConfigProvider, type ConfigProviderProps, type ThemeConfig } from 'antd';
 import { render, renderHook, type RenderOptions } from '@testing-library/react';
+import { linkHeldRowsToIamLists } from '../queries/heldRows';
 
 /** A QueryClient that never retries and never caches between tests. */
 export function testQueryClient(): QueryClient {
-  return new QueryClient({
+  const client = new QueryClient({
     defaultOptions: {
       queries: { retry: false, gcTime: 0, staleTime: 0 },
       mutations: { retry: false },
     },
   });
+  linkHeldRowsToIamLists(client);
+  return client;
 }
 
 /**

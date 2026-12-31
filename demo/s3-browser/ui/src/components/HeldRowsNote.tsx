@@ -29,7 +29,10 @@ export default function HeldRowsNote({ onSessionExpired }: { onSessionExpired?: 
           showIcon
           style={{ marginBottom: SPACE.lg }}
           title={text}
-          action={<Button size="small" onClick={() => setOpen(true)}>Review</Button>}
+          action={<Button size="small" onClick={() => {
+            void held.refetch();
+            setOpen(true);
+          }}>Review</Button>}
         />
       )}
       <Modal open={open} title="Kept-aside changes" onCancel={() => setOpen(false)} footer={<Button onClick={() => setOpen(false)}>Close</Button>}>

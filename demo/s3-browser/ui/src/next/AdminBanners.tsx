@@ -58,7 +58,14 @@ export function AdminBanners({ onSystem, onIam = false, onSessionExpired }: { on
       {heldText && (
         <Banner
           action={
-            <Button variant="flat" onPress={() => setReviewing(true)}>
+            <Button
+              variant="flat"
+              onPress={() => {
+                // Read the list again: a group made since the banner may have freed a row.
+                void held.refetch();
+                setReviewing(true);
+              }}
+            >
               Review…
             </Button>
           }

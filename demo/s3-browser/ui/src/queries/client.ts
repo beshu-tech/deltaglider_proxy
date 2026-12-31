@@ -1,5 +1,6 @@
 import { QueryClient } from '@tanstack/react-query';
 import { ApiError } from '../errorHandling';
+import { linkHeldRowsToIamLists } from './heldRows';
 
 /** One more try for a failed read, except for a config database that is busy or locked: the proxy already waited for the lock. */
 export function shouldRetryQuery(failures: number, error: unknown): boolean {
@@ -34,3 +35,6 @@ export const queryClient = new QueryClient({
     },
   },
 });
+
+// Every IAM list write also refreshes the kept-aside list.
+linkHeldRowsToIamLists(queryClient);
