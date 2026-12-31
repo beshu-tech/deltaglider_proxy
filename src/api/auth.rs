@@ -2128,7 +2128,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod review3_tests {
+mod replay_cache_tests {
     use super::*;
     use axum::http::{Method, StatusCode};
 
@@ -2143,7 +2143,7 @@ mod review3_tests {
     /// next insert is over it again: every later mutation runs an O(500k)
     /// retain + clone + select on the request path.
     #[test]
-    fn review3_hard_cap_prune_leaves_headroom() {
+    fn hard_cap_prune_leaves_headroom() {
         let cache: ReplayCache = Arc::new(DashMap::new());
         let now = Instant::now();
         let sealed_at = |at| ReplaySlot {
@@ -2167,7 +2167,7 @@ mod review3_tests {
     /// and the inline prune ran on the request path, for a check that never
     /// fires.
     #[test]
-    fn review3_a_zero_window_stores_nothing() {
+    fn a_zero_window_stores_nothing() {
         let cache: ReplayCache = Arc::new(DashMap::new());
         for i in 0..3 {
             assert_ne!(

@@ -1129,8 +1129,8 @@ async fn test_s3_list_metadata_true_carries_storage_facts() {
     );
 }
 
-/// A fresh backend bucket for one review3 test (its own root namespace).
-async fn review3_bucket(tag: &str) -> String {
+/// A fresh backend bucket for one test (its own root namespace).
+async fn fresh_bucket(tag: &str) -> String {
     let bucket = format!("r3-{tag}-{}", PREFIX_COUNTER.fetch_add(1, Ordering::SeqCst))
         .chars()
         .take(40)
@@ -1147,9 +1147,9 @@ async fn review3_bucket(tag: &str) -> String {
 /// object before the first user key: one upstream page per 1000 facts, for
 /// a one-key page. The facts below are what 2500 delta/encrypted PUTs leave.
 #[tokio::test]
-async fn review3_a_root_listing_does_not_walk_the_facts_namespace() {
+async fn a_root_listing_does_not_walk_the_facts_namespace() {
     skip_unless_minio!();
-    let bucket = review3_bucket("rootwalk").await;
+    let bucket = fresh_bucket("rootwalk").await;
     let raw = minio_client().await;
     for i in 0..2500 {
         raw.put_object()
@@ -1195,9 +1195,9 @@ async fn review3_a_root_listing_does_not_walk_the_facts_namespace() {
 /// Review3 C3: `.dg/facts/` is hidden only where its parent `.dg/` would be
 /// a CommonPrefix. A LIST of `.dg/` with a delimiter shows `.dg/facts/`.
 #[tokio::test]
-async fn review3_the_facts_namespace_is_not_listed() {
+async fn the_facts_namespace_is_not_listed() {
     skip_unless_minio!();
-    let bucket = review3_bucket("hidden").await;
+    let bucket = fresh_bucket("hidden").await;
     let raw = minio_client().await;
     raw.put_object()
         .bucket(&bucket)
@@ -1238,7 +1238,7 @@ async fn review3_the_facts_namespace_is_not_listed() {
 #[tokio::test]
 async fn l1_a_key_below_dg_is_hidden_refused_and_removed_with_the_bucket() {
     skip_unless_minio!();
-    let bucket = review3_bucket("dgleft").await;
+    let bucket = fresh_bucket("dgleft").await;
     let raw = minio_client().await;
     for key in [
         ".dg/old.txt",
@@ -1315,9 +1315,9 @@ async fn l1_a_key_below_dg_is_hidden_refused_and_removed_with_the_bucket() {
 /// logical) gets a facts object on PUT, but the raw `delete_passthrough`
 /// queues no cleanup: the entry stays forever.
 #[tokio::test]
-async fn review3_a_deleted_multipart_passthrough_leaves_no_facts() {
+async fn a_deleted_multipart_passthrough_leaves_no_facts() {
     skip_unless_minio!();
-    let bucket = review3_bucket("mpufacts").await;
+    let bucket = fresh_bucket("mpufacts").await;
     let server = TestServer::builder()
         .s3_endpoint(&common::minio_endpoint_url())
         .bucket(&bucket)
@@ -1442,7 +1442,7 @@ async fn test_s3_leading_space_key_serves_its_own_bytes() {
 #[tokio::test]
 async fn delete_bucket_reclaims_an_orphan_reference() {
     skip_unless_minio!();
-    let bucket = review3_bucket("orphanref").await;
+    let bucket = fresh_bucket("orphanref").await;
     let server = TestServer::builder()
         .s3_endpoint(&common::minio_endpoint_url())
         .bucket(&bucket)
@@ -1514,7 +1514,7 @@ async fn delete_bucket_reclaims_an_orphan_reference() {
 #[tokio::test]
 async fn delete_bucket_removes_old_versions_of_a_versioned_bucket() {
     skip_unless_minio!();
-    let bucket = review3_bucket("versioned").await;
+    let bucket = fresh_bucket("versioned").await;
     let raw = minio_client().await;
     raw.put_bucket_versioning()
         .bucket(&bucket)

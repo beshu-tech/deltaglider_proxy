@@ -2660,7 +2660,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod review3_tests {
+mod merge_identity_tests {
     use super::*;
     use crate::api::admin::row_version::CheckedDelete;
     use crate::api::admin::row_version::CheckedRow;
@@ -2757,7 +2757,7 @@ mod review3_tests {
     /// window both get the user name "Alex", pending at the v32 upgrade, so the
     /// backfill gives both rows one uid. The merge splits them: two users.
     #[test]
-    fn review3_two_idp_people_with_one_display_name_stay_two_users() {
+    fn two_idp_people_with_one_display_name_stay_two_users() {
         let backfilled = |db: &ConfigDb| {
             db.conn
                 .execute(
@@ -2809,7 +2809,7 @@ mod review3_tests {
     /// edit of the same user on node B: row-level last-writer-wins keeps B's
     /// whole row, so the LEAKED key and secret come back and work again.
     #[test]
-    fn review3_a_key_rotation_survives_a_later_edit_on_the_peer() {
+    fn a_key_rotation_survives_a_later_edit_on_the_peer() {
         let t = trio(|db| {
             db.create_user("u1", "AKLEAKED00001", "leaked", true, &[perm("a/*")])
                 .unwrap();
@@ -2862,7 +2862,7 @@ mod review3_tests {
     /// retain drops the binding with no conflict entry. The next login makes
     /// a fresh user without the old groups and permissions.
     #[test]
-    fn review3_a_rename_keeps_a_concurrently_updated_identity() {
+    fn a_rename_keeps_a_concurrently_updated_identity() {
         let t = trio(|db| {
             seed_okta(db);
             let p = db.get_auth_provider_by_name("okta").unwrap().unwrap().id;
@@ -3046,7 +3046,7 @@ mod review3_tests {
     /// remote side wins. A 412 reconcile then drops the local create and
     /// brings back the local delete, and the retry uploads that.
     #[test]
-    fn review3_without_a_base_local_unsynced_changes_survive() {
+    fn without_a_base_local_unsynced_changes_survive() {
         let t = trio(|db| {
             db.create_user("u1", "AKU1000000001", "s1", true, &[])
                 .unwrap();

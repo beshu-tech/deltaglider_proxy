@@ -2621,7 +2621,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod review3_tests {
+mod no_wait_tests {
     use super::*;
 
     /// A queued waiter takes the free permits (tokio's semaphore assigns them
@@ -2629,7 +2629,7 @@ mod review3_tests {
     /// 4 MiB free is refused: every buffered delta PUT and relayed part is
     /// a SlowDown while one large GET waits.
     #[tokio::test]
-    async fn review3_a_queued_waiter_starves_every_no_wait_request() {
+    async fn a_queued_waiter_starves_every_no_wait_request() {
         const MIB: u64 = 1024 * 1024;
         let tmp = tempfile::tempdir().unwrap();
         let pool = SpoolDir::new(tmp.path().to_path_buf(), 8 * MIB).unwrap();

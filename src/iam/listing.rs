@@ -1548,7 +1548,7 @@ mod tests {
     /// engine pages for one LIST. Here `a/` spends the whole budget on
     /// hidden keys, so `b/` must not be read.
     #[tokio::test]
-    async fn review3_one_page_budget_per_request() {
+    async fn one_page_budget_per_request() {
         let mut keys: Vec<String> = (0..3000).map(|i| format!("a/{i:04}.png")).collect();
         keys.push("b/v.png".into());
         let lister = counting(keys);
@@ -1599,7 +1599,7 @@ mod tests {
     /// spends the page budget (one engine page of `max_keys + 1` keys per
     /// step), and the request fails before the readable prefix is reached.
     #[tokio::test]
-    async fn review3_a_write_only_grant_does_not_hide_the_readable_prefix() {
+    async fn a_write_only_grant_does_not_hide_the_readable_prefix() {
         let dir = tempfile::tempdir().unwrap();
         let backend: Box<crate::storage::DynStorageBackend<'static>> = DynStorageBackend::new_box(
             crate::storage::FilesystemBackend::new(crate::storage::marked_root(dir.path()))

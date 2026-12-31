@@ -9,7 +9,7 @@ use super::*;
 /// node (up to the 24 h idle TTL for an abandoned upload) while the disk
 /// use of this one upload grows without a bound.
 #[test]
-fn review3_relay_parts_past_the_budget_are_not_written_for_free() {
+fn relay_parts_past_the_budget_are_not_written_for_free() {
     let dir = tempfile::tempdir().unwrap();
     // 16 MiB budget: one upload may hold 4 MiB of it.
     let spool = SpoolDir::new(dir.path().join("spool"), 16 << 20).unwrap();

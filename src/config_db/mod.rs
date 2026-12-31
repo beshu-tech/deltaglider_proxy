@@ -2575,7 +2575,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod review3_tests {
+mod companion_rekey_tests {
     use super::*;
 
     const OLD_KEY: &str = "old-config-db-key-0123456789abcdef0123456789";
@@ -2587,7 +2587,7 @@ mod review3_tests {
     /// again, so the base stays unreadable for good and every later 412
     /// reconcile runs base-less (remote wins, local unsynced edits lost).
     #[test]
-    fn review3_a_crash_before_the_companion_rekey_heals_on_the_next_open() {
+    fn a_crash_before_the_companion_rekey_heals_on_the_next_open() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("deltaglider_config.db");
         ConfigDb::open_or_create(&path, OLD_KEY)
@@ -2638,7 +2638,7 @@ mod review3_tests {
     /// empty (or junk-free zero-byte) file reads as a fresh DB under ANY key,
     /// so every candidate "matches" and the operator is told to use it.
     #[test]
-    fn review3_probe_key_does_not_accept_any_key_for_an_empty_file() {
+    fn probe_key_does_not_accept_any_key_for_an_empty_file() {
         let dir = tempfile::tempdir().unwrap();
         let bak = dir.path().join("deltaglider_config.db.bak");
         std::fs::write(&bak, b"").unwrap();

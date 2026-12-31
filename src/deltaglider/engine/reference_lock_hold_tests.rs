@@ -589,7 +589,7 @@ struct FencingFs {
     inner: FilesystemBackend,
     versions: parking_lot::Mutex<HashMap<String, u64>>,
     peer_race: AtomicBool,
-    /// review3: the peer's baseline lands right before our next DELTA
+    /// The peer's baseline lands right before our next DELTA
     /// write (not a reference write) lands.
     peer_race_on_delta: AtomicBool,
     /// A conditional reference write is refused as an S3 backend does that
@@ -1050,7 +1050,7 @@ async fn a_first_baseline_the_backend_refuses_is_stored_whole() {
 /// against the old baseline) still lands and the PUT answers 200: the
 /// object is unreadable afterwards.
 #[tokio::test]
-async fn review3_a_delta_against_a_replaced_baseline_is_not_acknowledged() {
+async fn a_delta_against_a_replaced_baseline_is_not_acknowledged() {
     let lock = ScriptedLock::new(true, Duration::from_secs(60));
     let (_tmp, engine) = fencing_engine(lock).await;
     let a = vec![7u8; 4096];

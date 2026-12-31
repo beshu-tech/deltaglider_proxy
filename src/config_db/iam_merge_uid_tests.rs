@@ -1645,12 +1645,12 @@ fn two_idp_people_on_v30_nodes(mirror: bool) {
 /// Test 10: two IdP people sign in as Alex on two v30 nodes before a sync. After
 /// the v32 upgrade the merge keeps two users, each with their own link and key.
 #[test]
-fn review3_two_idp_people_on_v30_nodes_stay_two_users_after_the_upgrade() {
+fn two_idp_people_on_v30_nodes_stay_two_users_after_the_upgrade() {
     two_idp_people_on_v30_nodes(false);
 }
 
 #[test]
-fn review3_two_idp_people_on_v30_nodes_stay_two_users_after_the_upgrade_mirror() {
+fn two_idp_people_on_v30_nodes_stay_two_users_after_the_upgrade_mirror() {
     two_idp_people_on_v30_nodes(true);
 }
 

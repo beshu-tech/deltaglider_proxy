@@ -2338,4 +2338,4 @@ fn cleanup_orphan_relay_entries_at(
 mod tests;
 
 #[cfg(test)]
-mod review3_tests;
+mod relay_budget_tests;

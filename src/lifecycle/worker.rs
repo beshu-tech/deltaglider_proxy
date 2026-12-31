@@ -4046,7 +4046,7 @@ fn local_lease(
 }
 
 #[cfg(test)]
-mod review3_tests {
+mod aborted_run_lease_tests {
     use super::*;
     use crate::config::Config;
     use crate::deltaglider::DeltaGliderEngine;
@@ -4059,7 +4059,7 @@ mod review3_tests {
     /// forever: run-now, the scheduler and rule delete are refused until a
     /// restart. The future drop stands in for the unwind here.
     #[tokio::test]
-    async fn review3_an_aborted_run_does_not_keep_its_lease_alive() {
+    async fn an_aborted_run_does_not_keep_its_lease_alive() {
         let dir = crate::storage::data_dir();
         let backend: Box<DynStorageBackend<'static>> = DynStorageBackend::new_box(
             FilesystemBackend::new(crate::storage::marked_root(dir.path()))

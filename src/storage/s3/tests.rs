@@ -1762,7 +1762,7 @@ mod classify_tests {
 }
 
 #[cfg(test)]
-mod review3_tests {
+mod conditional_conflict_tests {
     use super::*;
 
     /// AWS answers a conditional write that races another one with
@@ -1802,7 +1802,7 @@ mod review3_tests {
     }
 
     #[test]
-    fn review3_a_409_conditional_conflict_is_a_lost_fence() {
+    fn a_409_conditional_conflict_is_a_lost_fence() {
         let etag = RefFence::ETag("\"abc\"".into());
         assert_eq!(
             fenced_write_verdict(&etag, "status=409 code=ConditionalRequestConflict"),
