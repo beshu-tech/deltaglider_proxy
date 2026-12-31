@@ -42,6 +42,9 @@ export default function HeldRowsNote({ onSessionExpired }: { onSessionExpired?: 
   );
 }
 
+/** A label wider than this does not shrink beside the buttons: the buttons wrap under it. */
+const HELD_LABEL_BASIS = '16em';
+
 function HeldRowsList({ rows, onSessionExpired }: { rows: HeldRow[]; onSessionExpired?: () => void }) {
   const restore = useRestoreHeldRow();
   const discard = useDiscardHeldRow();
@@ -69,25 +72,27 @@ function HeldRowsList({ rows, onSessionExpired }: { rows: HeldRow[]; onSessionEx
       <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
         {rows.map((row) => (
           <li key={row.key} style={{ display: 'flex', gap: SPACE.sm, alignItems: 'center', padding: `${SPACE.sm}px 0`, flexWrap: 'wrap' }}>
-            <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+            <span style={{ flex: `1 1 ${HELD_LABEL_BASIS}`, minWidth: 0, overflowWrap: 'anywhere' }}>
               {row.label}
               {row.blocked_by && <Typography.Text type="secondary" style={{ display: 'block' }}>{row.blocked_by}</Typography.Text>}
             </span>
-            {row.blocked_by === null && (
-              <Button
-                size="small"
-                disabled={busy}
-                onClick={() => {
-                  setError(null);
-                  restore.mutate(row.key, { onError: (e) => failed(e, 'The change was not restored.') });
-                }}
-              >
-                Restore
+            <span style={{ display: 'inline-flex', gap: SPACE.sm }}>
+              {row.blocked_by === null && (
+                <Button
+                  size="small"
+                  disabled={busy}
+                  onClick={() => {
+                    setError(null);
+                    restore.mutate(row.key, { onError: (e) => failed(e, 'The change was not restored.') });
+                  }}
+                >
+                  Restore
+                </Button>
+              )}
+              <Button size="small" danger disabled={busy} onClick={() => onDiscard(row)}>
+                Discard
               </Button>
-            )}
-            <Button size="small" danger disabled={busy} onClick={() => onDiscard(row)}>
-              Discard
-            </Button>
+            </span>
           </li>
         ))}
       </ul>
