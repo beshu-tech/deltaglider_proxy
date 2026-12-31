@@ -1,0 +1,26 @@
+{
+  "failing": {
+    "base_present": true,
+    "healthy": false,
+    "held_rows": 0,
+    "last_error_at": 1798700020,
+    "last_pull_ok_at": 1798700000,
+    "last_push_ok_at": 1798700010,
+    "pending_upload": true,
+    "pull_error": null,
+    "push_error": "Upload of the config DB to the sync bucket 'sync' failed",
+    "sync_generation": 3
+  },
+  "healthy": {
+    "base_present": true,
+    "healthy": true,
+    "held_rows": 0,
+    "last_error_at": null,
+    "last_pull_ok_at": 1798700000,
+    "last_push_ok_at": 1798700010,
+    "pending_upload": false,
+    "pull_error": null,
+    "push_error": null,
+    "sync_generation": 3
+  }
+}

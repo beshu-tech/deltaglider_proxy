@@ -1,6 +1,6 @@
 import { formatDateTime } from './dateTime';
 
-/** The `status` of `GET /config/sync`: what this instance saw last. */
+/** The flat answer of `GET /config/sync`: what this instance saw last. The server test pins its shape (`tests/fixtures/admin_sync_status_contract.json`). */
 export interface SyncStatus {
   last_pull_ok_at: number | null;
   last_push_ok_at: number | null;
@@ -8,7 +8,10 @@ export interface SyncStatus {
   push_error: string | null;
   last_error_at: number | null;
   pending_upload: boolean;
+  base_present: boolean;
   healthy: boolean;
+  sync_generation: number | null;
+  held_rows: number | null;
 }
 
 /** The sentence for a sync that does not work, or `null` when it is healthy (or not read yet). */

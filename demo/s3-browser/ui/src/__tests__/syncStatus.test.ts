@@ -1,7 +1,8 @@
 import { expect, test } from 'vitest';
 import { syncProblem, type SyncStatus } from '../syncStatus';
+import { SYNC_STATUS_SERVER } from '../test/syncStatusFixture';
 
-const OK: SyncStatus = { healthy: true, pending_upload: false, push_error: null, pull_error: null, last_error_at: null, last_pull_ok_at: 1, last_push_ok_at: 1 };
+const OK: SyncStatus = SYNC_STATUS_SERVER.healthy;
 
 test('a healthy or unread sync has no problem', () => {
   expect(syncProblem(OK)).toBeNull();

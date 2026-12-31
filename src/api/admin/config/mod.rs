@@ -1130,6 +1130,61 @@ pub async fn reset_sync_floor(
 }
 
 #[cfg(test)]
+mod sync_status_shape_tests {
+    use super::SyncStatusResponse;
+    use crate::config_db_sync::SyncStatus;
+
+    fn answer(status: SyncStatus) -> serde_json::Value {
+        let r = SyncStatusResponse {
+            status,
+            sync_generation: Some(3),
+            held_rows: Some(0),
+        };
+        serde_json::to_value(r).unwrap()
+    }
+
+    /// The UI reads these exact answers (`tests/fixtures/admin_sync_status_contract.json`).
+    #[test]
+    fn the_sync_status_answer_is_the_golden_file() {
+        let healthy = SyncStatus {
+            last_pull_ok_at: Some(1_798_700_000),
+            last_push_ok_at: Some(1_798_700_010),
+            pull_error: None,
+            push_error: None,
+            last_error_at: None,
+            pending_upload: false,
+            base_present: true,
+            healthy: true,
+        };
+        let failing = SyncStatus {
+            push_error: Some("Upload of the config DB to the sync bucket 'sync' failed".into()),
+            last_error_at: Some(1_798_700_020),
+            pending_upload: true,
+            healthy: false,
+            ..healthy.clone()
+        };
+        let got = serde_json::to_string_pretty(&serde_json::json!({
+            "healthy": answer(healthy),
+            "failing": answer(failing),
+        }))
+        .unwrap();
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/admin_sync_status_contract.json"
+        );
+        let Ok(golden) = std::fs::read_to_string(path) else {
+            std::fs::write(path, format!("{got}\n")).unwrap();
+            panic!("golden file written to {path}: review and commit it");
+        };
+        assert_eq!(
+            golden.trim(),
+            got.trim(),
+            "GET /config/sync changed shape; if on purpose, update {path} and the UI type"
+        );
+    }
+}
+
+#[cfg(test)]
 mod sync_now_reply_tests {
     use super::sync_now_reply;
     use axum::http::StatusCode;
