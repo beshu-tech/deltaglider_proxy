@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { Button, Typography, Input, Divider } from 'antd';
+import { Button, Checkbox, Typography, Input, Divider } from 'antd';
 import { Alert } from './Alert';
 import { testFailureReason } from '../next/externalAuthView';
 import { message } from '../toast';
@@ -34,6 +34,7 @@ import HeldRowsNote from './HeldRowsNote';
 import MappingRuleRow from './MappingRuleRow';
 import MaskedSecretInput from './MaskedSecretInput';
 import { savingClearsTheSecret, signInProblem, splitSettings, withNetworkPolicy } from '../providerSecret';
+import { KEEP_LINKS_LABEL, activeLinkCount, inactiveLinkTag, issuerChangeNote, issuerChangeStopsLinks } from '../signInLinks';
 import { useQueryClient } from '@tanstack/react-query';
 import { qk } from '../queries/keys';
 import { ApiError } from '../errorHandling';
@@ -382,6 +383,7 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
               key={`${selectedProvider.id}:${providerForm.round}`}
               onReload={() => void providerForm.reload()}
               provider={selectedProvider}
+              links={activeLinkCount(identities, selectedProvider)}
               callbackUrl={callbackUrl}
               readOnly={readOnly}
               onSaved={() => { /* stays on the edit view; cache invalidation refreshes data */ }}
@@ -556,6 +558,7 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
           {shownIdentities.length === 0 && <Text type="secondary">{`No sign-in matches “${loginFilter.trim()}”`}</Text>}
           {shownIdentities.map(id => {
             const provider = providers.find(p => p.id === id.provider_id);
+            const inactive = inactiveLinkTag(id, provider);
             return (
               <div key={id.id} style={{
                 display: 'flex', alignItems: 'center', gap: SPACE.sm, padding: `${SPACE.xs}px ${SPACE.sm}px`,
@@ -567,6 +570,7 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
                   <div style={{ fontSize: 11, color: colors.TEXT_MUTED }}>
                     through {provider?.display_name || provider?.name || 'unknown'}
                     {id.last_login && ` · Last login: ${formatDate(id.last_login + 'Z')}`}
+                    {inactive && ` · ${inactive}`}
                   </div>
                 </div>
               </div>
@@ -588,6 +592,8 @@ interface ProviderFormProps {
   /** Mounts the form again with the stored provider (after a refused stale save). */
   onReload?: () => void;
   provider: AuthProvider | null; // null = create mode
+  /** Sign-in links of the provider's current issuer (edit mode). */
+  links?: number;
   callbackUrl: string;
   /** Declarative IAM: disable inputs, hide Save/Delete. Test connection and
    *  the Copy-callback-URL affordance stay live (non-mutating). */
@@ -606,7 +612,7 @@ interface ProviderFormProps {
   ) => void;
 }
 
-function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDeleted, onCancel, onTest, onReload }: ProviderFormProps) {
+function ProviderForm({ provider, links = 0, callbackUrl, readOnly = false, onSaved, onDeleted, onCancel, onTest, onReload }: ProviderFormProps) {
   const colors = useColors();
   const { cardStyle } = useCardStyles();
   const fid = useId();
@@ -628,6 +634,7 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
   const [formClientSecret, setFormClientSecret] = useState('');
   const [formScopes, setFormScopes] = useState(() => provider?.scopes ?? 'openid email profile');
   const [formEnabled, setFormEnabled] = useState(() => provider?.enabled ?? true);
+  const [keepLinks, setKeepLinks] = useState(false);
   // Network policy (extra_config.allow_local / ca_cert_path), read by the
   // server at save time and on every discovery request.
   const [formAllowLocal, setFormAllowLocal] = useState(() => provider?.extra_config?.allow_local === true);
@@ -668,6 +675,7 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
     formClientSecret,
   );
   const secretClearNote = 'Saving this change clears the stored client secret. Type the client secret again to keep the sign-in working.';
+  const linksStop = provider !== null && issuerChangeStopsLinks(provider, formIssuerUrl, links);
 
   const handleSave = async () => {
     if (!form.submit()) return;
@@ -701,6 +709,7 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
           extra_config: extraConfig,
         };
         if (formClientSecret) patch.client_secret = formClientSecret;
+        if (linksStop && keepLinks) patch.keep_links = true;
         const saved = await updateMutation.mutateAsync({ row: { id: provider.id, version }, patch });
         setVersion(saved.version);
         staleRow.saved(saved);
@@ -714,7 +723,7 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
       if (isStaleVersion(e)) staleRow.refuse();
       else if (e instanceof ApiError && e.status === 400 && serverConfigNameText('authentication provider', e.detail)) {
         setNameRefusal(serverConfigNameText('authentication provider', e.detail));
-      } else if (e instanceof ApiError && (e.status === 400 || e.status === 422) && e.detail) setSaveRefusal(e.detail);
+      } else if (e instanceof ApiError && (e.status === 400 || e.status === 409 || e.status === 422) && e.detail) setSaveRefusal(e.detail);
       else message.error(plainError(e, 'The proxy could not save the provider.').text);
     } finally {
       setSaving(false);
@@ -777,6 +786,12 @@ function ProviderForm({ provider, callbackUrl, readOnly = false, onSaved, onDele
       <FormField label="Issuer URL" error={issuerField.error} style={{ marginBottom: 16 }}>
         <Input {...issuerField.inputProps} placeholder="https://accounts.google.com" disabled={readOnly} />
       </FormField>
+      {linksStop && !readOnly && (
+        <div style={{ marginBottom: 16 }}>
+          <Text type="secondary" style={{ display: 'block', marginBottom: SPACE.xs }}>{issuerChangeNote(links)}</Text>
+          <Checkbox checked={keepLinks} onChange={(e) => setKeepLinks(e.target.checked)}>{KEEP_LINKS_LABEL}</Checkbox>
+        </div>
+      )}
 
       <FormField label="Client ID" error={clientIdField.error} style={{ marginBottom: 16 }}>
         <Input {...clientIdField.inputProps} placeholder="123456.apps.googleusercontent.com" disabled={readOnly} />

@@ -48,6 +48,8 @@ interface UpdateAuthProviderRequest {
   issuer_url?: string;
   scopes?: string;
   extra_config?: Record<string, unknown>;
+  /** With a new issuer: move the old issuer's sign-in links to it. */
+  keep_links?: boolean;
 }
 
 export interface ProviderTestResult {

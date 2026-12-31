@@ -29,6 +29,7 @@ import {
   PROVIDER_FORM,
 } from './externalAuthView';
 import { useCopy } from './useObjectActions';
+import { KEEP_LINKS_LABEL, issuerChangeNote, issuerChangeStopsLinks } from '../signInLinks';
 
 type ProviderField = 'name' | 'issuerUrl' | 'clientId';
 
@@ -38,12 +39,14 @@ type ProviderField = 'name' | 'issuerUrl' | 'clientId';
  * secret is never shown; an empty field keeps it. Test Connection tries
  * the values in the form and saves nothing.
  */
-export function ProviderDialog({ edit, callbackUrl, save, reread, onClose, onSessionExpired }: {
+export function ProviderDialog({ edit, links = 0, callbackUrl, save, reread, onClose, onSessionExpired }: {
   /** What Edit merges onto (the read it opened with and the latest read); null: a new provider. */
   edit: EditBase<AuthProvider, RowRead | null> | null;
+  /** Sign-in links of the provider's current issuer. */
+  links?: number;
   callbackUrl: string;
-  /** `draft`: the provider that Edit saves (null for a new one); `ticks`: the fields whose value of yours replaces the other admin's. */
-  save: (form: ProviderForm, draft: AuthProvider | null, ticks: readonly Tick[]) => Promise<void>;
+  /** `draft`: the provider that Edit saves (null for a new one); `ticks`: the fields whose value of yours replaces the other admin's; `keepLinks`: move the old issuer's links. */
+  save: (form: ProviderForm, draft: AuthProvider | null, ticks: readonly Tick[], keepLinks: boolean) => Promise<void>;
   /** Reads the stored provider again after a failed read; answers the sentence to show. */
   reread: (draft: AuthProvider) => Promise<string | null>;
   onClose: () => void;
@@ -63,6 +66,8 @@ export function ProviderDialog({ edit, callbackUrl, save, reread, onClose, onSes
   const [tested, setTested] = useState<{ ok: boolean; text: string } | null>(null);
   // The server refused the name: its sentence stands at the name field until the name changes.
   const [refusedName, setRefusedName] = useState<string | null>(null);
+  const [keepLinks, setKeepLinks] = useState(false);
+  const linksStop = saved !== null && issuerChangeStopsLinks(saved, form.issuerUrl, links);
   const errors = providerErrors(form);
   const valid = Object.keys(errors).length === 0;
   const draft = edit ? row : null;
@@ -77,7 +82,7 @@ export function ProviderDialog({ edit, callbackUrl, save, reread, onClose, onSes
     if (!valid) return;
     setError(null);
     await run.submit(
-      () => save(form, draft, ticks.ticks),
+      () => save(form, draft, ticks.ticks, linksStop && keepLinks),
       (e) => {
         const text = dialogError(e, 'The proxy did not save the provider');
         const nameText = serverConfigNameText('authentication provider', text);
@@ -131,6 +136,9 @@ export function ProviderDialog({ edit, callbackUrl, save, reread, onClose, onSes
         <EntryRow label="Display Name" help="The sign-in page shows the display name on its button" autoFocus value={form.displayName} onChange={set('displayName')} placeholder="Google Workspace" />
         <EntryRow label="Provider Name" help={bad(shown('name', errors.name) ?? refusedName ?? undefined)} mono isRequired value={form.name} onChange={set('name')} onBlur={() => touch('name')} placeholder="google-corp" isInvalid={Boolean(shown('name', errors.name) ?? refusedName)} />
         <EntryRow label="Issuer URL" help={bad(shown('issuerUrl', errors.issuerUrl))} mono isRequired placeholder="https://accounts.google.com" value={form.issuerUrl} onChange={set('issuerUrl')} onBlur={() => touch('issuerUrl')} isInvalid={Boolean(shown('issuerUrl', errors.issuerUrl))} />
+        {linksStop && (
+          <CheckRow title={KEEP_LINKS_LABEL} subtitle={issuerChangeNote(links)} isSelected={keepLinks} onChange={setKeepLinks} />
+        )}
         <EntryRow label="Client ID" help={bad(shown('clientId', errors.clientId))} mono isRequired value={form.clientId} onChange={set('clientId')} onBlur={() => touch('clientId')} placeholder="123456.apps.googleusercontent.com" isInvalid={Boolean(shown('clientId', errors.clientId))} />
         <EntryRow
           label="Client Secret"

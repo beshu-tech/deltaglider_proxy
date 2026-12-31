@@ -59,6 +59,7 @@ import { leafCaption, settingsHref } from './settingsNav';
 import { useRowDialog } from './rowDialog';
 import { usePageWrites } from './useSettingWrite';
 import { WriteBanner } from './WriteBanner';
+import { activeLinkCount, inactiveLinkTag } from '../signInLinks';
 
 // A dialog holds what Edit merges onto (null: a new item).
 type Edit<T extends object> = { edit: EditBase<T, RowRead | null> | null } | null;
@@ -146,7 +147,12 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
   const callbackUrl = oauthCallbackUrl(config.data?.oauth_callback_url, window.location.origin);
 
   // A stale row is read again, so the dialog shows the stored values when it opens the next time.
-  const providerWrite = (id: number): RowWrite<AuthProvider, RowRead | null> => ({ ...PROVIDER_MERGE, target: iamRowTarget(qc, 'provider', id), noun: 'provider', changed: IAM_CHANGED });
+  const providerWrite = (id: number, keepLinks = false): RowWrite<AuthProvider, RowRead | null> => {
+    const target = iamRowTarget(qc, 'provider', id);
+    // `keep_links` is no field of the row: it goes with this one save.
+    const put: typeof target.put = (value, version, from) => target.put(value.map((r) => ({ ...r, keep_links: true })), version, from);
+    return { ...PROVIDER_MERGE, target: keepLinks ? { ...target, put } : target, noun: 'provider', changed: IAM_CHANGED };
+  };
   const ruleWrite = (id: number): RowWrite<MappingRule, RowRead | null> => ({ target: iamRowTarget(qc, 'rule', id), noun: 'rule', changed: IAM_CHANGED });
 
   const testSaved = async (p: AuthProvider) => {
@@ -329,7 +335,8 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
             {people.length > 0 && shownPeople.length === 0 && <EmptyRow>{`No sign-in matches “${signInQ.trim()}”`}</EmptyRow>}
             {shownPeople.map((i) => {
               const row = identityRow(i, all);
-              return <PropertyRow key={i.id} label={row.title} below={row.subtitle} />;
+              const inactive = inactiveLinkTag(i, all.find((p) => p.id === i.provider_id));
+              return <PropertyRow key={i.id} label={row.title} below={inactive ? `${row.subtitle} · ${inactive}` : row.subtitle} />;
             })}
             {/* Sync writes memberships, which declarative mode refuses. */}
             {!readOnly && <ActionRow label={syncing ? 'Syncing Groups…' : 'Sync Groups'} onPress={() => void (syncing ? undefined : sync())} />}
@@ -340,14 +347,15 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
       {providerEdit && (
         <ProviderDialog
           edit={providerEdit.edit}
+          links={providerEdit.edit ? activeLinkCount(people, providerEdit.edit.origin.row) : 0}
           callbackUrl={callbackUrl}
           onClose={providerDialog.close}
           onSessionExpired={onSessionExpired}
-          save={async (form, draft, ticks) => {
+          save={async (form, draft, ticks, keepLinks) => {
             const ed = providerEdit.edit;
             const claim = providerDialog.claim();
             try {
-              if (ed && draft) await saveRow(providerWrite(ed.origin.row.id), ed, draft, ticks, (edit) => claim.set({ edit }));
+              if (ed && draft) await saveRow(providerWrite(ed.origin.row.id, keepLinks), ed, draft, ticks, (edit) => claim.set({ edit }));
               else await createAuthProvider(createProviderRequest(form));
             } catch (e) {
               if (!ed || !isGone(e)) throw e;

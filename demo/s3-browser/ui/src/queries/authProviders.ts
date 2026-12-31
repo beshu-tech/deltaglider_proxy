@@ -55,8 +55,11 @@ export function useUpdateAuthProvider() {
   const invalidate = useInvalidateAuthProviders();
   return useMutation<AuthProvider, Error, UpdateAuthProviderVars>({
     mutationFn: ({ row, patch }) => saveAuthProvider(qc, holdRow(qc, 'provider', row), patch),
-    // Also after a refusal: a stale row must be read again.
-    onSettled: invalidate,
+    // Also after a refusal: a stale row must be read again. An issuer edit can move links.
+    onSettled: () => {
+      invalidate();
+      qc.invalidateQueries({ queryKey: qk.externalIdentities.list() });
+    },
   });
 }
 

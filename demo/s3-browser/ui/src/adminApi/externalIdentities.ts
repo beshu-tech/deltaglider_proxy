@@ -5,6 +5,8 @@ export interface ExternalIdentity {
   id: number;
   user_id: number;
   provider_id: number;
+  /** The issuer that made the link; it acts only while its provider has this issuer. */
+  issuer: string;
   external_sub: string;
   email?: string;
   display_name?: string;

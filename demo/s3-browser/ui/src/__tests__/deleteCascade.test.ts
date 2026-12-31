@@ -6,7 +6,7 @@ import { deleteGroupText } from '../next/groupsView';
 
 const GOOGLE = { id: 2, name: 'google', display_name: 'Google' } as AuthProvider;
 const rule = (id: number, over: Partial<MappingRule> = {}): MappingRule => ({ id, provider_id: 2, priority: 0, match_type: 'email_domain', match_field: 'email', match_value: `d${id}.io`, group_id: 1, created_at: '', version: `v${id}`, ...over });
-const link = (id: number, over: Partial<ExternalIdentity> = {}): ExternalIdentity => ({ id, user_id: 4, provider_id: 2, external_sub: `s${id}`, email: `p${id}@x.io`, created_at: '', ...over });
+const link = (id: number, over: Partial<ExternalIdentity> = {}): ExternalIdentity => ({ id, user_id: 4, provider_id: 2, issuer: '', external_sub: `s${id}`, email: `p${id}@x.io`, created_at: '', ...over });
 const group = (id: number, name: string, member_ids: number[]) => ({ id, name, member_ids }) as IamGroup;
 
 test('a group names the rules that give it, three then "and N more"; the body sends each with its version', () => {

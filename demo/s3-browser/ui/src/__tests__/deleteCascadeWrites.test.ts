@@ -33,7 +33,7 @@ beforeEach(() => {
   users = [{ id: 4, name: 'dana', access_key_id: 'AK4', enabled: true, created_at: '', permissions: [], group_ids: [1], version: '' } as IamUser];
   providers = [{ id: 2, name: 'corp', provider_type: 'oidc', enabled: true, priority: 0, scopes: 'openid', created_at: '', updated_at: '', version: '' } as unknown as AuthProvider];
   rules = [{ id: 10, provider_id: 2, priority: 0, match_type: 'email_domain', match_field: 'email', match_value: 'example.com', group_id: 1, created_at: '', version: '' }];
-  links = [{ id: 20, user_id: 4, provider_id: 2, external_sub: 's-20', email: 'dana@example.com', created_at: '' }];
+  links = [{ id: 20, user_id: 4, provider_id: 2, issuer: '', external_sub: 's-20', email: 'dana@example.com', created_at: '' }];
   nextRule = 11;
   const stamp = () => {
     groups.forEach((g) => (g.version = gv(g)));
@@ -238,7 +238,7 @@ test('another admin switches the user off and adds a sign-in link: the refusal n
   const qc = seeded();
   users[0].enabled = false;
   users[0].version = uv(users[0]);
-  links.push({ id: 21, user_id: 4, provider_id: 2, external_sub: 's-21', email: 'eve@example.com', created_at: '' });
+  links.push({ id: 21, user_id: 4, provider_id: 2, issuer: '', external_sub: 's-21', email: 'eve@example.com', created_at: '' });
   const err = await removeRow(qc, 'user', holdRow(qc, 'user', cached<IamUser>(qc, qk.users.list(), 4)), shownNow(qc, 'user', 4)).catch((e: unknown) => e);
   expect(err).toBeInstanceOf(RowStale);
   expect((err as RowStale).message).toMatch(/so nothing was deleted\. What goes with it changed too: .*eve@example\.com/);
