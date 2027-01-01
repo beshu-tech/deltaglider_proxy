@@ -61,6 +61,84 @@ pub fn filter_rules_for_email_verification(
         .collect()
 }
 
+/// Claims that change at every sign-in: never stored, so never matched.
+pub const DROPPED_CLAIMS: [&str; 13] = [
+    "iat",
+    "exp",
+    "nbf",
+    "auth_time",
+    "nonce",
+    "at_hash",
+    "c_hash",
+    "jti",
+    "sid",
+    "session_state",
+    "uti",
+    "rh",
+    "aio",
+];
+
+/// Pure: a claim that [`stored_claims`] drops (any case).
+pub fn is_dropped_claim(field: &str) -> bool {
+    DROPPED_CLAIMS.iter().any(|c| c.eq_ignore_ascii_case(field))
+}
+
+/// THE stored form of a sign-in's claims: no per-login claim, every string array sorted.
+pub fn stored_claims(raw: &serde_json::Value) -> serde_json::Value {
+    fn sorted(v: &serde_json::Value) -> serde_json::Value {
+        match v {
+            serde_json::Value::Array(items) if items.iter().all(|i| i.is_string()) => {
+                let mut items = items.clone();
+                items.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+                serde_json::Value::Array(items)
+            }
+            serde_json::Value::Array(items) => {
+                serde_json::Value::Array(items.iter().map(sorted).collect())
+            }
+            serde_json::Value::Object(map) => {
+                serde_json::Value::Object(map.iter().map(|(k, v)| (k.clone(), sorted(v))).collect())
+            }
+            other => other.clone(),
+        }
+    }
+    match raw {
+        serde_json::Value::Object(map) => serde_json::Value::Object(
+            map.iter()
+                .filter(|(k, _)| !is_dropped_claim(k))
+                .map(|(k, v)| (k.clone(), sorted(v)))
+                .collect(),
+        ),
+        other => sorted(other),
+    }
+}
+
+/// The set of valid `match_type` discriminants for a group mapping rule.
+pub const VALID_MATCH_TYPES: &[&str] = &[
+    "email_exact",
+    "email_domain",
+    "email_glob",
+    "email_regex",
+    "claim_value",
+];
+
+/// THE check of a mapping rule (admin API, YAML, backup restore, kept-aside restore): a known
+/// `match_type`, an `email_regex` that compiles, and a `match_field` that is stored.
+pub fn check_rule(match_type: &str, match_field: &str, match_value: &str) -> Result<(), String> {
+    if !VALID_MATCH_TYPES.contains(&match_type) {
+        return Err(format!("invalid match_type: {match_type}"));
+    }
+    if match_type == "email_regex" && compile_email_regex(match_value).is_err() {
+        return Err(format!("invalid email_regex pattern: {match_value}"));
+    }
+    if is_dropped_claim(match_field) {
+        return Err(format!(
+            "match_field `{match_field}` is a claim that changes at every sign-in and is not \
+             stored, so no rule can match it"
+        ));
+    }
+    Ok(())
+}
+
 /// Preview which groups an email would match against.
 /// Used by the admin UI preview feature. Does not require a full identity —
 /// constructs a minimal one from just the email.
@@ -126,9 +204,18 @@ pub(crate) fn email_regex_behaviour_changed(pattern: &str) -> bool {
 }
 
 /// One warning for each stored `email_regex` rule that whole-address matching
-/// changed, so an operator sees which rules to write with `^…$`.
-pub fn warn_email_regex_rules_that_changed(rules: &[GroupMappingRule]) {
+/// changed, so an operator sees which rules to write with `^…$`, and for each
+/// rule on a claim that is not stored (it matches nobody).
+pub fn warn_stored_rules(rules: &[GroupMappingRule]) {
     for rule in rules {
+        if is_dropped_claim(&rule.match_field) {
+            tracing::warn!(
+                "mapping rule {} (match_field `{}`): the claim changes at every sign-in and \
+                 is not stored, so the rule matches nobody. Change or delete the rule.",
+                rule.id,
+                rule.match_field
+            );
+        }
         if rule.match_type == "email_regex" && email_regex_behaviour_changed(&rule.match_value) {
             tracing::warn!(
                 "mapping rule {} (email_regex `{}`): the pattern now matches the whole address \
@@ -248,6 +335,25 @@ mod tests {
             group_id,
             created_at: String::new(),
         }
+    }
+
+    /// A rule on a claim that the link does not store is refused by THE rule check.
+    #[test]
+    fn a_rule_on_a_claim_that_is_not_stored_is_refused() {
+        for field in ["sid", "SID", "nonce", "iat", "aio"] {
+            assert!(check_rule("claim_value", field, "x").is_err(), "{field}");
+        }
+        assert!(check_rule("claim_value", "groups", "x").is_ok());
+        assert!(check_rule("claim_value", "acr", "x").is_ok());
+        assert!(check_rule("email_exact", "email", "a@b.c").is_ok());
+        assert!(check_rule("nope", "email", "x").is_err());
+        let stored = stored_claims(&serde_json::json!({
+            "SID": "s", "exp": 1, "amr": ["pwd", "mfa"], "o": {"g": ["z", "y"]}, "n": [2, 1]
+        }));
+        assert_eq!(
+            stored,
+            serde_json::json!({"amr": ["mfa", "pwd"], "o": {"g": ["y", "z"]}, "n": [2, 1]})
+        );
     }
 
     // ─────────────── email-verification security gate (pure decision) ────────
@@ -649,7 +755,7 @@ mod tests {
             make_rule(9, None, "email_domain", "email", "x.com", 10),
             make_rule(11, Some(2), "email_regex", "email", "corp", 12),
         ];
-        warn_email_regex_rules_that_changed(&rules);
+        warn_stored_rules(&rules);
         let text = log.text();
         assert_eq!(text.matches("email_regex").count(), 2, "{text}");
         assert!(

@@ -244,21 +244,32 @@ pub struct ExternalIdentity {
 }
 
 impl ExternalIdentity {
-    /// Pure: whether a returning login changes a column that the config
-    /// sync compares. `last_login` and `raw_claims` change on every login
-    /// and do not count: an upload for them alone is a sync round (and a
-    /// CAS conflict with a peer's login) for nothing; they travel with the
-    /// next real change.
+    /// Pure: whether a returning login changes the stored login unit (email,
+    /// verified flag, display name, stored claims), which peers must see.
+    /// `last_login` alone does not count: it travels with the next real change.
     pub fn login_changes_synced_fields(
         &self,
         email: Option<&str>,
         display_name: Option<&str>,
         email_verified: bool,
+        raw_claims: Option<&serde_json::Value>,
     ) -> bool {
+        let stored = |c: Option<&serde_json::Value>| {
+            c.map(crate::iam::external_auth::mapping::stored_claims)
+        };
         self.email.as_deref() != email
             || self.display_name.as_deref() != display_name
             || self.email_verified != email_verified
+            || stored(self.raw_claims.as_ref()) != stored(raw_claims)
     }
+}
+
+/// THE text of `raw_claims` as a link stores it (`mapping::stored_claims`).
+pub(crate) fn stored_claims_json(raw: Option<&serde_json::Value>) -> Option<String> {
+    raw.map(|v| {
+        serde_json::to_string(&crate::iam::external_auth::mapping::stored_claims(v))
+            .unwrap_or_default()
+    })
 }
 
 // ── ConfigDb CRUD implementations ──
@@ -833,8 +844,7 @@ impl ConfigDb {
         email_verified: bool,
         stamp: LoginStamp<'_>,
     ) -> Result<i64, ConfigDbError> {
-        let claims_json: Option<String> =
-            raw_claims.map(|v| serde_json::to_string(v).unwrap_or_default());
+        let claims_json = stored_claims_json(raw_claims);
         let (now, kept) = match stamp {
             LoginStamp::Now => (true, None),
             LoginStamp::Restored(text) => (false, text.filter(|t| is_login_stamp(t))),
@@ -870,8 +880,7 @@ impl ConfigDb {
         raw_claims: Option<&serde_json::Value>,
         email_verified: bool,
     ) -> Result<ExternalIdentity, ConfigDbError> {
-        let claims_json: Option<String> =
-            raw_claims.map(|v| serde_json::to_string(v).unwrap_or_default());
+        let claims_json = stored_claims_json(raw_claims);
         self.conn.execute(
             "UPDATE external_identities SET email = ?1, display_name = ?2, \
              last_login = datetime('now'), raw_claims = ?3, email_verified = ?5 WHERE id = ?4",
@@ -1455,13 +1464,14 @@ mod tests {
         assert_eq!(for_user.len(), 1);
     }
 
-    /// A returning login that changes only the
-    /// login-time columns needs no config sync upload.
+    /// A returning login that changes the stored login unit needs a config
+    /// sync upload, a claims-only change too; per-login claims do not count.
     #[test]
-    fn only_profile_changes_of_a_login_need_a_sync() {
+    fn a_claims_only_login_change_is_synced() {
         let db = ConfigDb::in_memory("test-pass").unwrap();
         let user = db.create_user("u", "AK1", "SK1", true, &[]).unwrap();
         let provider = db.create_auth_provider(&make_provider_req("okta")).unwrap();
+        let claims = serde_json::json!({"groups": ["b", "a"], "iat": 1, "nonce": "n1"});
         let id = db
             .create_external_identity(
                 user.id,
@@ -1469,14 +1479,26 @@ mod tests {
                 "sub-x",
                 Some("a@x.com"),
                 Some("A"),
-                None,
+                Some(&claims),
                 true,
             )
             .unwrap();
-        assert!(!id.login_changes_synced_fields(Some("a@x.com"), Some("A"), true));
-        assert!(id.login_changes_synced_fields(Some("b@x.com"), Some("A"), true));
-        assert!(id.login_changes_synced_fields(Some("a@x.com"), None, true));
-        assert!(id.login_changes_synced_fields(Some("a@x.com"), Some("A"), false));
+        assert_eq!(
+            id.raw_claims,
+            Some(serde_json::json!({"groups": ["a", "b"]})),
+            "the stored claims drop per-login claims and sort string arrays"
+        );
+        let same = serde_json::json!({"groups": ["a", "b"], "iat": 2, "sid": "s2"});
+        let other = serde_json::json!({"groups": ["a", "c"], "iat": 2});
+        let c = Some(&same);
+        assert!(!id.login_changes_synced_fields(Some("a@x.com"), Some("A"), true, c));
+        assert!(id.login_changes_synced_fields(Some("b@x.com"), Some("A"), true, c));
+        assert!(id.login_changes_synced_fields(Some("a@x.com"), None, true, c));
+        assert!(id.login_changes_synced_fields(Some("a@x.com"), Some("A"), false, c));
+        assert!(
+            id.login_changes_synced_fields(Some("a@x.com"), Some("A"), true, Some(&other)),
+            "a claims-only change must be synced"
+        );
     }
 
     #[test]

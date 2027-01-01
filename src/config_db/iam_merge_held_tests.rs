@@ -897,6 +897,27 @@ fn held_rule_payload(group: &str) -> String {
     .to_string()
 }
 
+/// A kept-aside rule on a claim that no link stores is never restored.
+#[test]
+fn a_held_rule_on_a_claim_that_is_not_stored_is_never_restored() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open(&dir.path().join("s.db"));
+    db.create_group("eng", "", &[]).unwrap();
+    let payload = held_rule_payload(&uid(&db, "groups", "eng"))
+        .replace("\"email_domain\"", "\"claim_value\"")
+        .replace("\"match_field\":\"email\"", "\"match_field\":\"sid\"");
+    assert!(payload.contains("\"sid\""), "{payload}");
+    seed_held(
+        &db,
+        "group_mapping_rules:s",
+        "group_mapping_rules",
+        &payload,
+    );
+    let refused = db.restore_held_row("group_mapping_rules:s").unwrap_err();
+    assert!(matches!(refused, ConfigDbError::Refused(_)), "{refused}");
+    assert!(db.load_group_mapping_rules().unwrap().is_empty());
+}
+
 #[test]
 fn held_rows_in_declarative_mode_say_why_a_restore_is_off() {
     let dir = tempfile::tempdir().unwrap();

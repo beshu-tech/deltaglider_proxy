@@ -1308,6 +1308,7 @@ fn step_v32_to_v33(tx: &Connection) -> Result<(), ConfigDbError> {
         )?;
     }
     tx.execute_batch(LINK_ISSUER_SQL)?;
+    strip_stored_claims(tx)?;
     tx.execute_batch(
         "ALTER TABLE main.sync_state ADD COLUMN iam_mode TEXT \
          CHECK (iam_mode IN ('gui','declarative'));",
@@ -1317,6 +1318,36 @@ fn step_v32_to_v33(tx: &Connection) -> Result<(), ConfigDbError> {
         "INSERT INTO main.user_bindings (uid, id, token) \
          SELECT uid, id, randomblob(16) FROM main.users WHERE uid IS NOT NULL;",
     )?;
+    Ok(())
+}
+
+/// Every link's claims in their stored form (`auth_providers::stored_claims_json`),
+/// the same on every node: `sync_mtime` stays.
+fn strip_stored_claims(tx: &Connection) -> Result<(), ConfigDbError> {
+    let rows: Vec<(i64, String)> = tx
+        .prepare(
+            "SELECT id, raw_claims FROM main.external_identities WHERE raw_claims IS NOT NULL",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    for (id, text) in rows {
+        let Ok(claims) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        let stored = auth_providers::stored_claims_json(Some(&claims));
+        if stored.as_deref() == Some(text.as_str()) {
+            continue;
+        }
+        tx.execute(
+            "UPDATE main.external_identities SET raw_claims = ?1, sync_mtime = sync_mtime - 1 \
+             WHERE id = ?2",
+            params![stored, id],
+        )?;
+        tx.execute(
+            "UPDATE main.external_identities SET sync_mtime = sync_mtime + 1 WHERE id = ?1",
+            [id],
+        )?;
+    }
     Ok(())
 }
 
@@ -2086,6 +2117,53 @@ mod tests {
             .map(Result::unwrap)
             .collect();
         assert_eq!(origins, vec!["admin".to_string()]);
+    }
+
+    /// The v33 step stores the claims of a kept link in their stored form and keeps its mtime.
+    #[test]
+    fn the_v33_step_stores_the_claims_of_a_kept_link_in_their_stored_form() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.db");
+        let mtime = {
+            let old = ConfigDb::create_v29_for_test(&path, "pw");
+            let u = old
+                .create_user("dana", "AKDANA000001", "secret-dana-0123456789", true, &[])
+                .unwrap();
+            old.conn
+                .execute(
+                    "INSERT INTO auth_providers (name, provider_type, issuer_url) \
+                     VALUES ('corp', 'oidc', 'https://idp.example')",
+                    [],
+                )
+                .unwrap();
+            old.conn
+                .execute(
+                    "INSERT INTO external_identities (user_id, provider_id, external_sub, raw_claims) \
+                     VALUES (?1, 1, 'sub-1', '{\"iat\":1,\"nonce\":\"n\",\"groups\":[\"b\",\"a\"]}')",
+                    [u.id],
+                )
+                .unwrap();
+            step_v29_to_v30(&old.conn).unwrap();
+            step_v30_to_v31(&old.conn).unwrap();
+            step_v31_to_v32(&old.conn).unwrap();
+            old.conn.pragma_update(None, "user_version", 32).unwrap();
+            old.conn
+                .query_row("SELECT sync_mtime FROM external_identities", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .unwrap()
+        };
+        let db = ConfigDb::open_or_create(&path, "pw").unwrap();
+        let (claims, now): (String, i64) = db
+            .conn
+            .query_row(
+                "SELECT raw_claims, sync_mtime FROM external_identities",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(claims, r#"{"groups":["a","b"]}"#);
+        assert_eq!(now, mtime, "the step moved sync_mtime");
     }
 
     /// A v31 file whose row with one id has two names on two nodes: each copy

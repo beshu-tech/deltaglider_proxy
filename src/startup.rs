@@ -854,9 +854,7 @@ fn init_config_db_attempt(
             }
 
             if let Ok(rules) = db.load_group_mapping_rules() {
-                deltaglider_proxy::iam::external_auth::mapping::warn_email_regex_rules_that_changed(
-                    &rules,
-                );
+                deltaglider_proxy::iam::external_auth::mapping::warn_stored_rules(&rules);
             }
 
             // If DB has existing users, switch to IAM mode

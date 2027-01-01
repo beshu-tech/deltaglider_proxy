@@ -821,6 +821,12 @@ pub fn validate_declared(
         .map(|p| p.name.as_str())
         .collect();
     for r in &yaml.mapping_rules {
+        crate::iam::external_auth::mapping::check_rule(
+            &r.match_type,
+            &r.match_field,
+            &r.match_value,
+        )
+        .map_err(|e| format!("mapping rule with match_value='{}': {e}", r.match_value))?;
         if !yaml_group_names.contains(r.group.as_str()) {
             return Err(format!(
                 "mapping rule with match_value='{}': group '{}' not defined in iam_groups",
@@ -2340,6 +2346,25 @@ mod tests {
             match_value: value.into(),
             group: group.into(),
         }
+    }
+
+    /// A YAML rule on a claim that no link stores is refused before any write.
+    #[test]
+    fn a_yaml_rule_on_a_claim_that_is_not_stored_is_refused() {
+        let mut on_sid = yaml_rule(None, "eng", "s-1");
+        on_sid.match_type = "claim_value".into();
+        on_sid.match_field = "SID".into();
+        let yaml = DeclarativeIam {
+            groups: vec![DeclarativeGroup {
+                name: "eng".into(),
+                description: String::new(),
+                permissions: vec![],
+            }],
+            mapping_rules: vec![on_sid],
+            ..Default::default()
+        };
+        let err = diff_iam(&yaml, &empty_db()).unwrap_err();
+        assert!(err.contains("SID"), "{err}");
     }
 
     #[test]

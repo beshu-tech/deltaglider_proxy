@@ -542,10 +542,7 @@ fn upsert_external_identities(
             let Some(pid) = provider_name_to_id.get(&ident.provider) else {
                 continue;
             };
-            let claims_json: Option<String> = ident
-                .raw_claims
-                .as_ref()
-                .map(|v| serde_json::to_string(v).unwrap_or_default());
+            let claims_json = super::auth_providers::stored_claims_json(ident.raw_claims.as_ref());
             let verified = ident.email_verified.unwrap_or(false);
             // Facts are written only with a new link: a stored link on this
             // user keeps its facts (the plan refused one on another user).

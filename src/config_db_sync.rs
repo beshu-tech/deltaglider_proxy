@@ -2488,7 +2488,7 @@ fn rebuild_iam_index(
     let count = snapshot.users.len();
     let group_count = snapshot.groups.len();
     if let Ok(rules) = db.load_group_mapping_rules() {
-        crate::iam::external_auth::mapping::warn_email_regex_rules_that_changed(&rules);
+        crate::iam::external_auth::mapping::warn_stored_rules(&rules);
     }
     // An empty synced DB applies THIS node's empty-set outcome (its own
     // config: pair, `authentication: none`, or deny all).

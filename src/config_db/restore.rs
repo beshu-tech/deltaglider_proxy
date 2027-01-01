@@ -733,6 +733,18 @@ fn restore_on(
         .query_map([], |r| r.get(0))?
         .collect::<Result<_, _>>()?;
     for rule in &backup.mapping_rules {
+        if let Err(why) = crate::iam::external_auth::mapping::check_rule(
+            &rule.match_type,
+            &rule.match_field,
+            &rule.match_value,
+        ) {
+            tracing::warn!("Skipping mapping rule: {why}");
+            result.rules_skipped += 1;
+            result
+                .other_identities
+                .push(format!("a mapping rule in the backup is skipped: {why}"));
+            continue;
+        }
         let (Some(&gid), Some(&group)) = (
             group_id_map.get(&rule.group_id),
             group_names.get(&rule.group_id),
@@ -1167,6 +1179,31 @@ mod tests {
         db.restore_iam(&backup, IamRestoreMode::Merge, None, None)
             .unwrap();
         assert_eq!(db.load_group_mapping_rules().unwrap().len(), 2);
+    }
+
+    /// A backup rule on a claim that no link stores is skipped and listed.
+    #[test]
+    fn a_restore_skips_a_rule_on_a_claim_that_is_not_stored() {
+        let (_d, db) = open();
+        let mut on_sid = rule(None, "s-1", 3);
+        on_sid.match_type = "claim_value".into();
+        on_sid.match_field = "sid".into();
+        let backup = IamBackup {
+            provider_uids: Default::default(),
+            version: 2,
+            users: vec![backup_user(1, "dana", "AKDANA", vec![3])],
+            groups: vec![engineering()],
+            auth_providers: vec![],
+            mapping_rules: vec![on_sid, rule(None, "acme.example", 3)],
+            external_identities: vec![],
+        };
+        let r = db
+            .restore_iam(&backup, IamRestoreMode::Merge, None, None)
+            .unwrap();
+        let rules = db.load_group_mapping_rules().unwrap();
+        assert_eq!(rules.len(), 1, "the rule on `sid` was restored");
+        assert_eq!(rules[0].match_value, "acme.example");
+        assert_eq!(r.rules_skipped, 1);
     }
 
     /// NEW-05: a rule whose provider the backup does not hold is skipped.

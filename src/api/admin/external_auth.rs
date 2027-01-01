@@ -417,7 +417,7 @@ pub async fn oauth_callback(
 
     // Exchange code for identity
     let redirect_uri = build_callback_uri(&state, &req_headers).await;
-    let identity = match provider.exchange_code(code, &redirect_uri, &pending).await {
+    let mut identity = match provider.exchange_code(code, &redirect_uri, &pending).await {
         Ok(id) => id,
         Err(e) => {
             tracing::error!(
@@ -488,6 +488,8 @@ pub async fn oauth_callback(
     // grant via an `*@corp.com → administrators` rule. Non-email rules are
     // unaffected. Login still succeeds as a bare identity with no email-derived
     // groups; only the mapping is gated. See mapping::filter_rules_for_email_verification.
+    // Rules read the claims as a link stores them, as every index build does.
+    identity.raw_claims = mapping::stored_claims(&identity.raw_claims);
     let rules = db.load_group_mapping_rules().unwrap_or_default();
     let rules = mapping::filter_rules_for_email_verification(&rules, &identity);
     let rule_groups = mapping::evaluate_mappings(&rules, &identity, provider_config.id);
@@ -511,6 +513,7 @@ pub async fn oauth_callback(
                 identity.email.as_deref(),
                 identity.name.as_deref(),
                 identity.email_verified,
+                Some(&identity.raw_claims),
             );
             let _ = db.update_external_identity(
                 ext_id.id,
@@ -1307,7 +1310,8 @@ pub async fn create_mapping(
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
 
-    validate_mapping_rule(&body.match_type, &body.match_value).map_err(AdminError::invalid)?;
+    validate_mapping_rule(&body.match_type, &body.match_field, &body.match_value)
+        .map_err(AdminError::invalid)?;
 
     let rule = db
         .iam_write(&actor, |tx| tx.create_group_mapping_rule(&body))
@@ -1337,27 +1341,25 @@ pub async fn update_mapping(
     sent: RowPrecondition,
     VersionedJson(body): VersionedJson<UpdateMappingRuleRequest>,
 ) -> Result<impl IntoResponse, AdminError> {
-    // Validate match_type / match_value when either is being changed.
-    // On a partial update we may have a type without a value (or vice
-    // versa); only run the full validator when both are present, but
-    // still reject a bad match_type on its own.
-    match (body.match_type.as_deref(), body.match_value.as_deref()) {
-        (Some(mt), Some(mv)) => {
-            validate_mapping_rule(mt, mv).map_err(AdminError::invalid)?;
-        }
-        (Some(mt), None) => {
-            validate_match_type(mt).map_err(AdminError::invalid)?;
-        }
-        _ => {}
-    }
-
     let db = state
         .config_db
         .as_ref()
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
 
-    let row = check_if_match(&sent, &db.get_group_mapping_rule(id)?)?;
+    let current = db.get_group_mapping_rule(id)?;
+    // The rule as the update leaves it meets THE rule check.
+    if let Some(mt) = body.match_type.as_deref() {
+        validate_match_type(mt).map_err(AdminError::invalid)?;
+    }
+    validate_mapping_rule(
+        body.match_type.as_deref().unwrap_or(&current.match_type),
+        body.match_field.as_deref().unwrap_or(&current.match_field),
+        body.match_value.as_deref().unwrap_or(&current.match_value),
+    )
+    .map_err(AdminError::invalid)?;
+
+    let row = check_if_match(&sent, &current)?;
     let rule = db
         .iam_write(&actor, |tx| tx.update_group_mapping_rule(&row, &body))
         .inspect_err(|e| {
@@ -1561,37 +1563,22 @@ pub async fn sync_memberships(
 
 // ── Helpers ──
 
-/// The set of valid `match_type` discriminants for a group mapping rule.
-const VALID_MAPPING_MATCH_TYPES: &[&str] = &[
-    "email_exact",
-    "email_domain",
-    "email_glob",
-    "email_regex",
-    "claim_value",
-];
-
-/// Pure validator for a mapping-rule `match_type`. Returns `Err` with a
-/// human-readable reason if the type is not one of the known kinds.
+/// Pure validator for a mapping-rule `match_type` alone (a partial update).
 fn validate_match_type(match_type: &str) -> Result<(), String> {
-    if VALID_MAPPING_MATCH_TYPES.contains(&match_type) {
+    if mapping::VALID_MATCH_TYPES.contains(&match_type) {
         Ok(())
     } else {
         Err(format!("invalid match_type: {match_type}"))
     }
 }
 
-/// Pure validator for a complete group mapping rule `(match_type, match_value)`
-/// pair. Enforces the known `match_type` set and, for `email_regex`, that the
-/// value compiles as a regex. Shared by `create_mapping` and `update_mapping`
-/// so the two handlers can't drift.
-pub(crate) fn validate_mapping_rule(match_type: &str, match_value: &str) -> Result<(), String> {
-    validate_match_type(match_type)?;
-    if match_type == "email_regex"
-        && crate::iam::external_auth::mapping::compile_email_regex(match_value).is_err()
-    {
-        return Err(format!("invalid email_regex pattern: {match_value}"));
-    }
-    Ok(())
+/// THE rule check ([`mapping::check_rule`]), shared by every path that stores a rule.
+pub(crate) fn validate_mapping_rule(
+    match_type: &str,
+    match_field: &str,
+    match_value: &str,
+) -> Result<(), String> {
+    mapping::check_rule(match_type, match_field, match_value)
 }
 
 /// Pure: the boot warning for OAuth providers without
@@ -2579,25 +2566,25 @@ mod tests {
     #[test]
     fn validate_mapping_rule_non_regex_ignores_value() {
         // For non-regex types the value is opaque — anything goes.
-        assert!(validate_mapping_rule("email_exact", "a@b.com").is_ok());
-        assert!(validate_mapping_rule("email_domain", "(((").is_ok());
-        assert!(validate_mapping_rule("claim_value", "[not a regex").is_ok());
+        assert!(validate_mapping_rule("email_exact", "email", "a@b.com").is_ok());
+        assert!(validate_mapping_rule("email_domain", "email", "(((").is_ok());
+        assert!(validate_mapping_rule("claim_value", "email", "[not a regex").is_ok());
     }
 
     #[test]
     fn validate_mapping_rule_regex_must_compile() {
-        assert!(validate_mapping_rule("email_regex", r"^.+@example\.com$").is_ok());
-        assert!(validate_mapping_rule("email_regex", r".+@a\.com|.+@b\.com").is_ok());
+        assert!(validate_mapping_rule("email_regex", "email", r"^.+@example\.com$").is_ok());
+        assert!(validate_mapping_rule("email_regex", "email", r".+@a\.com|.+@b\.com").is_ok());
         // Unbalanced group → compile failure → Err.
-        assert!(validate_mapping_rule("email_regex", "(((").is_err());
-        assert!(validate_mapping_rule("email_regex", "[a-").is_err());
+        assert!(validate_mapping_rule("email_regex", "email", "(((").is_err());
+        assert!(validate_mapping_rule("email_regex", "email", "[a-").is_err());
         // Compiles only once wrapped: it would match every address.
-        assert!(validate_mapping_rule("email_regex", "a)|(.*").is_err());
+        assert!(validate_mapping_rule("email_regex", "email", "a)|(.*").is_err());
     }
 
     #[test]
     fn validate_mapping_rule_rejects_bad_type() {
-        assert!(validate_mapping_rule("nope", "x").is_err());
+        assert!(validate_mapping_rule("nope", "email", "x").is_err());
     }
 
     #[test]

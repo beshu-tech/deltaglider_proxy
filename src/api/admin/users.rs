@@ -303,7 +303,7 @@ fn rebuild_iam_index_inner(
     let count = snapshot.users.len();
     let group_count = snapshot.groups.len();
     if let Ok(rules) = db.load_group_mapping_rules() {
-        iam::external_auth::mapping::warn_email_regex_rules_that_changed(&rules);
+        iam::external_auth::mapping::warn_stored_rules(&rules);
     }
     let state = IamIndex::build_bound_state(snapshot, when_empty);
     iam_state.store(Arc::new(state));

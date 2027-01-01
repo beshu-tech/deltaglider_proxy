@@ -252,16 +252,19 @@ impl Payload {
         let row = v.get("row")?.as_object()?;
         Some(match kind {
             Kind::MappingRule => {
-                let (match_type, match_value) =
-                    (text_of(row, "match_type")?, text_of(row, "match_value")?);
-                // The admin API's rule: a known match_type, and an email_regex that compiles.
-                validate_mapping_rule(&match_type, &match_value).ok()?;
+                let (match_type, match_field, match_value) = (
+                    text_of(row, "match_type")?,
+                    text_of(row, "match_field")?,
+                    text_of(row, "match_value")?,
+                );
+                // The admin API's rule check.
+                validate_mapping_rule(&match_type, &match_field, &match_value).ok()?;
                 Self::Rule {
                     group: text_of(row, "group_id")?,
                     provider: nullable_text_of(row, "provider_id")?,
                     priority: row.get("priority")?.as_i64()?,
                     match_type,
-                    match_field: text_of(row, "match_field")?,
+                    match_field,
                     match_value,
                     kept: parent_names_of(&v),
                 }
