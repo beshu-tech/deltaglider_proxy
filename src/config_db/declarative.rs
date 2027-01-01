@@ -846,8 +846,8 @@ pub(crate) fn plan_external_import(
         };
         if let Some(why) = why {
             plan.refusals.push(format!(
-                "sign-in link {} of provider '{}' for user '{}' is not imported: {why}",
-                l.subject, l.provider, l.user
+                "a sign-in link of provider '{}' for user '{}' is not imported: {why}",
+                l.provider, l.user
             ));
             plan.refused_links.insert(i);
         }

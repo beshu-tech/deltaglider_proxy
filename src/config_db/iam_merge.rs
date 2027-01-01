@@ -1574,6 +1574,15 @@ fn settle_link_owners(
         .get("users")
         .map(|t| t.keys().cloned().collect())
         .unwrap_or_default();
+    // A link is named by its provider, never by its IdP subject.
+    let provider_names: HashMap<String, String> = merged
+        .get("auth_providers")
+        .map(|t| {
+            t.iter()
+                .map(|(uid, (e, _))| (uid.clone(), text(e.row.get("name"))))
+                .collect()
+        })
+        .unwrap_or_default();
     let Some(links) = merged.get_mut(LOGIN_TABLE) else {
         return Ok(());
     };
@@ -1590,19 +1599,22 @@ fn settle_link_owners(
             &text(e.row.get("issuer")),
             &text(e.row.get("external_sub")),
         );
-        let sub = text(e.row.get("external_sub"));
+        let provider_uid = text(e.row.get("provider_id"));
+        let provider = provider_names.get(&provider_uid).unwrap_or(&provider_uid);
         if !users.contains(&target) {
             return Err(ConfigDbError::MergeRefused {
                 row: format!(
-                    "{LINK_CONFLICT_REFUSED}{sub} is on user {l} on this node and on user {r} on a peer, \
-                     and no user {target} exists"
+                    "{LINK_CONFLICT_REFUSED}of provider '{provider}' is on user {l} on this node and \
+                     on user {r} on a peer, and no user {target} exists"
                 ),
             });
         }
         e.row.insert("user_id".into(), Value::Text(target.clone()));
         conflicts.push(MergeConflict {
             table: LOGIN_TABLE,
-            target: format!("sign-in link {sub} (on users {l} and {r}) is now on user {target}"),
+            target: format!(
+                "sign-in link of provider '{provider}' (on users {l} and {r}) is now on user {target}"
+            ),
             resolution: LINK_CONFLICT,
         });
     }

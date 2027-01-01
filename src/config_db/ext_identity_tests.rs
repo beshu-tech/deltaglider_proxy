@@ -305,6 +305,11 @@ fn a_link_on_two_uids_goes_to_the_user_of_the_link() {
         link_owner_uid(&l, "sub-jane"),
         super::ext_uid(PROVIDER_UID, ISSUER, "sub-jane")
     );
+    let texts: Vec<&str> = report.conflicts.iter().map(|c| c.target.as_str()).collect();
+    assert!(
+        texts.iter().all(|t| !t.contains("sub-jane")),
+        "a conflict names the subject: {texts:?}"
+    );
     assert!(
         report
             .conflicts
@@ -333,7 +338,11 @@ fn a_link_on_two_other_uids_refuses_the_merge() {
     drop(r);
     match l.merge_iam_from(&remote, Some(&base), PASS, 0) {
         Err(ConfigDbError::MergeRefused { row }) => {
-            assert!(row.starts_with(super::LINK_CONFLICT_REFUSED), "{row}")
+            assert!(row.starts_with(super::LINK_CONFLICT_REFUSED), "{row}");
+            assert!(
+                !row.contains("sub-jane"),
+                "the refusal names the subject: {row}"
+            );
         }
         other => panic!("expected MergeRefused, got {other:?}"),
     }
@@ -437,6 +446,8 @@ fn the_gui_import_derives_the_uid_and_lists_its_refusals() {
         link("cat", "sub-dup"),
         link("dan", "sub-held"),
         link("eve", "sub-eve"),
+        link(&held.name, "sub-twice"),
+        link(&held.name, "sub-twice"),
     ]);
     let actor = super::super::WriteActor::unattended(super::super::Unattended::Replace);
     let stats = db
@@ -471,6 +482,16 @@ fn the_gui_import_derives_the_uid_and_lists_its_refusals() {
         .query_row("SELECT uid FROM users WHERE name = 'ann'", [], |r| r.get(0))
         .unwrap();
     assert_eq!(ann_uid, super::ext_uid(PROVIDER_UID, ISSUER, "sub-a1"));
+    assert!(
+        stats.import_refused.iter().any(|r| r.contains("'corp'")),
+        "{:?}",
+        stats.import_refused
+    );
+    assert!(
+        stats.import_refused.iter().all(|r| !r.contains("sub-")),
+        "a refusal names a subject: {:?}",
+        stats.import_refused
+    );
     assert_eq!(link_owner_uid(&db, "sub-held"), {
         db.conn
             .query_row("SELECT uid FROM users WHERE id = ?1", [held.id], |r| {
