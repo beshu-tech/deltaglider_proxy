@@ -2027,7 +2027,7 @@ fn session_actor_label(method: &AuthMethod, iam: &IamState) -> String {
         } => index
             .and_then(|i| i.resolve_user(user))
             .map(|u| u.name.clone())
-            .unwrap_or_else(|| format!("{provider_name}:{}", user.id())),
+            .unwrap_or_else(|| crate::config_db::iam_merge::ext_name(provider_name, user.uid())),
         AuthMethod::IamBrowserLift { user } => format!("iam:{}", user.access_key_id()),
         AuthMethod::OpenLift => "anonymous".to_string(),
     }
@@ -2421,6 +2421,25 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert(header::COOKIE, "dgp_session=ok".parse().unwrap());
         assert_eq!(extract_session_token(&plain, &headers).unwrap(), "ok");
+    }
+
+    /// A sign-in session whose user the index no longer holds is labelled by
+    /// the tagged name of its uid, never by the provider and a database id.
+    #[test]
+    fn an_unresolved_sign_in_session_is_labelled_by_its_tagged_name() {
+        let uid = "e-0123456789abcdef0123456789abcdef";
+        let method = AuthMethod::External {
+            provider_name: "corp".into(),
+            user: crate::iam::user_ref::UserRef::for_tests(
+                uid,
+                7,
+                crate::config_db::bindings::BindingToken::for_tests(1),
+            ),
+        };
+        assert_eq!(
+            session_actor_label(&method, &IamState::deny_all()),
+            crate::config_db::iam_merge::ext_name("corp", uid)
+        );
     }
 
     fn bound(users: Vec<IamUser>, groups: Vec<Group>) -> IamIndex {
