@@ -35,7 +35,7 @@ import {
 } from '@ant-design/icons';
 import { useAdminConfig, useEnvOverride } from '../queries/config';
 import { useSyncStatus } from '../queries/syncStatus';
-import { syncProblem } from '../syncStatus';
+import { syncProblem, syncProblemTitle } from '../syncStatus';
 import { Alert } from './Alert';
 import { useColors } from '../ThemeContext';
 import { SPACE, TYPE, useCardStyles } from './shared-styles';
@@ -853,7 +853,7 @@ export function ConfigDbSyncPanel({ onSessionExpired }: PanelProps) {
             failing={problem !== null}
           />
         </div>
-        {problem && <Alert type="error" showIcon style={{ marginBottom: 16 }} title="The sync does not work" description={problem} />}
+        {problem && <Alert type="error" showIcon style={{ marginBottom: 16 }} title={syncProblemTitle(health.data)} description={problem} />}
 
         <FormField
           label={

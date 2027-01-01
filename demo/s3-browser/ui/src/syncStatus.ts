@@ -25,3 +25,9 @@ export function syncProblem(s: SyncStatus | null | undefined): string | null {
   if (s.iam_mode_conflict) return s.iam_mode_conflict;
   return 'A change waits for the next upload to the sync bucket';
 }
+
+/** The title over `syncProblem`: a mode alarm is no failure (the sync runs and merges), so it does not say that the sync does not work. */
+export function syncProblemTitle(s: SyncStatus | null | undefined): string {
+  const failed = Boolean(s?.push_error || s?.pull_error);
+  return s?.iam_mode_conflict && !failed ? 'The instances use different IAM modes' : 'The sync does not work';
+}

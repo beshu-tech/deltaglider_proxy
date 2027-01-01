@@ -57,3 +57,25 @@ test('a healthy sync shows Active', async () => {
   renderWithQuery(<ConfigDbSyncPanel />);
   expect(await screen.findByText('Active · dgp-iam-state')).toBeInTheDocument();
 });
+
+// R61-5: a mode alarm is no failure: the sync runs and merges.
+test('a mode alarm does not claim that the sync does not work', async () => {
+  const conflict = 'The sync bucket is also used by instances in GUI mode. This instance is declarative.';
+  mockFetch()
+    .on('GET', '/_/api/admin/config/section/advanced', json({ config_sync_bucket: 'dgp-iam-state' }))
+    .on('GET', '/_/api/admin/config', json({ env_overrides: [], config_sync_bucket: 'dgp-iam-state' }))
+    .on('GET', '/_/api/admin/config/sync', json({ ...SYNC_STATUS_SERVER.healthy, healthy: false, iam_mode_conflict: conflict }));
+  renderWithQuery(<ConfigDbSyncPanel />);
+  expect(await screen.findByText(conflict)).toBeInTheDocument();
+  expect(screen.queryByText('The sync does not work')).toBeNull();
+  expect(screen.getByText('The instances use different IAM modes')).toBeInTheDocument();
+});
+
+test('an upload error keeps the title that says the sync does not work', async () => {
+  mockFetch()
+    .on('GET', '/_/api/admin/config/section/advanced', json({ config_sync_bucket: 'dgp-iam-state' }))
+    .on('GET', '/_/api/admin/config', json({ env_overrides: [], config_sync_bucket: 'dgp-iam-state' }))
+    .on('GET', '/_/api/admin/config/sync', json(SYNC_STATUS_SERVER.failing));
+  renderWithQuery(<ConfigDbSyncPanel />);
+  expect(await screen.findByText('The sync does not work')).toBeInTheDocument();
+});
