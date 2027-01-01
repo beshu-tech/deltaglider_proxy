@@ -470,7 +470,7 @@ mod tests {
             ),
             (
                 "src/api/admin/auth.rs",
-                "require_bulk_session",
+                "session_standing",
                 "credential_view",
             ),
             (

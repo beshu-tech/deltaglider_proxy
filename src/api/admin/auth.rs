@@ -967,8 +967,7 @@ pub async fn check_session(
     let token = extract_session_token(&state.sessions, &headers);
     let valid = token
         .as_ref()
-        .map(|t| state.sessions.validate(t, client_ip) && session_can_act(&state, t, client_ip))
-        .unwrap_or(false);
+        .is_some_and(|t| session_standing(&state, t, client_ip).may_act());
     let admin_gui = token
         .as_ref()
         .filter(|_| valid)
@@ -978,21 +977,44 @@ pub async fn check_session(
     Json(SessionResponse { valid, admin_gui })
 }
 
-/// Whether a live session can still act: an admin session of an enabled admin, or a session that the bulk
-/// actions accept (`non_admin_bulk_session`). While the IAM database is unconfirmed nothing is known, so the store decides.
-fn session_can_act(state: &AdminState, token: &str, client_ip: Option<IpAddr>) -> bool {
-    if admin_gui_session_ok(state, token, client_ip) {
-        return true;
+/// What a session may do now: THE rule of `require_bulk_session`, `bucket_view_session` and `GET /session`.
+enum SessionStanding {
+    /// A live admin session of an enabled admin (`admin_bulk_session`).
+    Admin(BulkSession, AuthMethod),
+    /// A live session that the bulk actions accept (`non_admin_bulk_session`), with its audit actor.
+    Acting(BulkSession, String),
+    /// A live non-admin session while the IAM database is unconfirmed: its user's rights are unknown.
+    Unconfirmed,
+    /// An unknown, lapsed or revoked session, or one whose principal may no longer act.
+    Refused,
+}
+
+impl SessionStanding {
+    /// `GET /session` answer; `Unconfirmed` counts as live, so a sync delay signs nobody out (actions still refuse).
+    fn may_act(&self) -> bool {
+        !matches!(self, SessionStanding::Refused)
+    }
+}
+
+/// The [`SessionStanding`] of `token`, judged against the live IAM index through the gate.
+fn session_standing(state: &AdminState, token: &str, client_ip: Option<IpAddr>) -> SessionStanding {
+    if !state.sessions.validate(token, client_ip) {
+        return SessionStanding::Refused;
+    }
+    if let Some((session, method)) = admin_bulk_session(state, token, client_ip) {
+        return SessionStanding::Admin(session, method);
     }
     let iam = state.iam_state.load();
-    match state.credential_view(&iam) {
-        Ok(view) => non_admin_bulk_session(
-            state.sessions.auth_method(token, client_ip),
-            view,
-            client_ip,
-        )
-        .is_some(),
-        Err(_) => true,
+    let Ok(view) = state.credential_view(&iam) else {
+        return SessionStanding::Unconfirmed;
+    };
+    match non_admin_bulk_session(
+        state.sessions.auth_method(token, client_ip),
+        view,
+        client_ip,
+    ) {
+        Some((session, actor)) => SessionStanding::Acting(session, actor),
+        None => SessionStanding::Refused,
     }
 }
 
@@ -1816,23 +1838,17 @@ pub async fn require_bulk_session(
     }
     let iam = state.iam_state.load();
     let mut admin_method = None;
-    let (session, actor) =
-        if let Some((session, method)) = admin_bulk_session(&state, &token, client_ip) {
+    let (session, actor) = match session_standing(&state, &token, client_ip) {
+        SessionStanding::Admin(session, method) => {
             let actor = session_actor_label(&method, &iam);
             admin_method = Some(method);
             (session, actor)
-        } else {
-            match state.credential_view(&iam).ok().and_then(|view| {
-                non_admin_bulk_session(
-                    state.sessions.auth_method(&token, client_ip),
-                    view,
-                    client_ip,
-                )
-            }) {
-                Some(pair) => pair,
-                None => return Err(admin_route_refusal(&state, &token, client_ip)),
-            }
-        };
+        }
+        SessionStanding::Acting(session, actor) => (session, actor),
+        SessionStanding::Unconfirmed | SessionStanding::Refused => {
+            return Err(admin_route_refusal(&state, &token, client_ip))
+        }
+    };
     // Its reads of large objects count against its own share, like the S3
     // API's (the same principal name for the same user).
     let principal = bulk_principal(&session, admin_method.as_ref(), &iam);
@@ -1918,12 +1934,12 @@ fn non_admin_bulk_session(
     };
     match method? {
         AuthMethod::IamBrowserLift { user } => {
-            // A moved, re-keyed or gone user names nobody.
-            let row = index?.resolve_keyed(&user)?;
+            // A moved, re-keyed, disabled or gone user names nobody.
+            let row = index?.resolve_keyed(&user).filter(|u| u.enabled)?;
             iam_user(user.user_ref(), row)
         }
         AuthMethod::External { user, .. } => {
-            let row = index?.resolve_user(&user)?;
+            let row = index?.resolve_user(&user).filter(|u| u.enabled)?;
             iam_user(&user, row)
         }
         AuthMethod::OpenLift if matches!(iam, IamState::Disabled) => {
@@ -1973,13 +1989,13 @@ pub(crate) fn bucket_view_session(
     client_ip: Option<IpAddr>,
     bucket: &str,
 ) -> Option<BulkSession> {
-    if let Some((session, _)) = admin_bulk_session(state, token, client_ip) {
-        return Some(session);
-    }
+    let session = match session_standing(state, token, client_ip) {
+        SessionStanding::Admin(session, _) => return Some(session),
+        SessionStanding::Acting(session, _) => session,
+        SessionStanding::Unconfirmed | SessionStanding::Refused => return None,
+    };
     let iam = state.iam_state.load();
     let iam = state.credential_view(&iam).ok()?;
-    let (session, _) =
-        non_admin_bulk_session(state.sessions.auth_method(token, client_ip), iam, client_ip)?;
     let may = match &session {
         BulkSession::Open | BulkSession::AdminGui { .. } => true,
         BulkSession::IamUser { access_key_id, .. } => match iam {
@@ -2577,6 +2593,25 @@ mod tests {
         assert!(non_admin_bulk_session(Some(AuthMethod::OpenLift), &iam, ip).is_none());
         assert!(non_admin_bulk_session(Some(AuthMethod::Bootstrap), &iam, ip).is_none());
         assert!(non_admin_bulk_session(None, &iam, ip).is_none());
+    }
+
+    /// A disabled user's session acts for nobody, whether it signed in with keys or OAuth.
+    #[test]
+    fn non_admin_bulk_session_needs_an_enabled_user() {
+        let iam = IamState::Iam(bound(
+            vec![admin_test_user(4, "AKOFF", false, false, vec![])],
+            vec![],
+        ));
+        let ip = Some("198.51.100.1".parse().unwrap());
+        let external = AuthMethod::External {
+            provider_name: "corp".into(),
+            user: uref(&iam, 4),
+        };
+        let lift = AuthMethod::IamBrowserLift {
+            user: keyed(&iam, "AKOFF"),
+        };
+        assert!(non_admin_bulk_session(Some(external), &iam, ip).is_none());
+        assert!(non_admin_bulk_session(Some(lift), &iam, ip).is_none());
     }
 
     /// Truth table: a session reaches the admin surface only while its
