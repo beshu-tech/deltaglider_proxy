@@ -282,6 +282,7 @@ impl IamState {
                 groups: index.groups.clone(),
                 bindings: index.bindings.clone(),
                 when_empty: outcome,
+                rows: index.rows,
             }),
             _ => Self::from_outcome(outcome),
         })
@@ -359,6 +360,8 @@ pub struct IamIndex {
     bindings: crate::config_db::bindings::UserBindings,
     /// What S3 does once the users are gone; set from the live config.
     when_empty: EmptyIamOutcome,
+    /// Every user row, stand-in keys included: "users exist" counts these.
+    rows: usize,
 }
 
 impl IamIndex {
@@ -394,6 +397,7 @@ impl IamIndex {
 
         let group_names: HashMap<i64, &str> =
             groups.iter().map(|g| (g.id, g.name.as_str())).collect();
+        let rows = users.len();
         let mut map = HashMap::with_capacity(users.len());
         for mut user in users {
             // A merge gave this user a stand-in key: it has no credential until its next key.
@@ -468,6 +472,7 @@ impl IamIndex {
             groups,
             bindings: Default::default(),
             when_empty: EmptyIamOutcome::DenyAll,
+            rows,
         }
     }
 
@@ -527,8 +532,10 @@ impl IamIndex {
         self.users.len()
     }
 
+    /// No user row at all. A user with a stand-in key is a row the index
+    /// does not serve, yet it counts: such a DB is never "no users".
     pub fn is_empty(&self) -> bool {
-        self.users.is_empty()
+        self.rows == 0
     }
 
     /// Get the groups stored in the index.
@@ -1097,6 +1104,22 @@ mod tests {
         assert!(hardened.has_iam_users(), "users stay");
         let empty = IamIndex::build_iam_state(vec![], vec![], hardened.when_empty());
         assert!(matches!(&empty, IamState::Iam(i) if i.is_empty()));
+    }
+
+    /// Users whose keys are all stand-ins still count as users: a new
+    /// empty-set outcome never opens access while their rows exist.
+    #[test]
+    fn stand_in_users_count_as_users() {
+        let mut users = one_user();
+        users[0].access_key_id = format!("{}0123456789abcdef", keygen::STAND_IN_KEY_PREFIX);
+        let iam = IamIndex::build_iam_state(users, vec![], DenyAll);
+        assert!(iam.has_iam_users());
+        let next = iam.with_when_empty(Disabled).expect("the outcome changed");
+        assert!(
+            matches!(&next, IamState::Iam(_)),
+            "stand-in users opened access"
+        );
+        assert!(next.has_iam_users());
     }
 
     /// In deny-all, `authentication: none` applies at once; a
