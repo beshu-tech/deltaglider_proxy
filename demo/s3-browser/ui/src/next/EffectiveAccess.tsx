@@ -22,7 +22,7 @@ export function EffectiveAccess({ user, groups, onSessionExpired }: { user: IamU
   const shownBucket = bucket || buckets[0] || '';
   const request = useDebounced(JSON.stringify(accessRequest(user.id, { action, bucket: shownBucket, key, ip })), 300);
   // The user's rules are part of the key: an edit asks the proxy again.
-  const stamp = JSON.stringify([user.enabled, user.permissions, groups.filter((g) => (user.group_ids ?? []).includes(g.id)).map((g) => g.permissions)]);
+  const stamp = JSON.stringify([user.enabled, user.permissions, groups.filter((g) => [...(user.group_ids ?? []), ...(user.mapped_group_ids ?? [])].includes(g.id)).map((g) => g.permissions)]);
   const answer = useQuery({
     queryKey: qk.effectiveAccess(request, stamp),
     queryFn: () => traceAdmission<TraceAnswer>(JSON.parse(request)),

@@ -9,7 +9,7 @@ import { deleteRuleText } from '../next/externalAuthView';
 import { renderWithQuery } from '../test/render';
 
 /** The facts of the dialogs; their cites are checked in externalAuthView.test.ts (the unit project reads src/). */
-const SAYS = 'a person with a linked identity signs in with no rule check, and rules only add groups, so a deleted rule removes no one and no group';
+const SAYS = 'a person with a linked identity signs in with no rule check, and a deleted rule removes its group and no one';
 
 const RULE = { id: 1, provider_id: null, priority: 0, match_type: 'email_domain', match_field: 'email', match_value: 'x.io', group_id: 2, created_at: '', version: 'v1' } as unknown as MappingRule;
 const GROUPS = [{ id: 2, name: 'Engineering' } as IamGroup];
@@ -24,7 +24,7 @@ test(`the classic dialog says what the new one says (${SAYS})`, async () => {
   const dialog = await screen.findByRole('dialog');
   const text = dialog.textContent ?? '';
   expect(text).toContain(sentenceText(deleteRuleText(RULE, GROUPS, PROVIDERS)));
-  expect(text).toContain('People who signed in before keep signing in and keep the group Engineering');
-  expect(text).not.toContain('can no longer sign in or get this group');
+  expect(text).toContain('Each person that this rule matched loses the group Engineering now');
+  expect(text).not.toContain('keep the group');
   within(dialog).getByRole('button', { name: 'Delete rule' });
 });

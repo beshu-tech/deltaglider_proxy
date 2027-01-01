@@ -4,7 +4,6 @@ import { useQueryClient } from '@tanstack/react-query';
 import {
   createAuthProvider,
   previewMapping,
-  syncMemberships,
   testAuthProvider,
   type AuthProvider,
   type MappingRule,
@@ -48,7 +47,6 @@ import {
   providerTestForm,
   ruleRequest,
   ruleRow,
-  syncText,
   testResultText,
   PROVIDER_MERGE,
 } from './externalAuthView';
@@ -101,7 +99,6 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
   const [email, setEmail] = useState('');
   const [preview, setPreview] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
-  const [syncing, setSyncing] = useState(false);
   const ruleNote = useId();
 
   const failed = (e: unknown, fallback: string) => {
@@ -224,18 +221,6 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
       setChecking(false);
     }
   };
-  const sync = async () => {
-    setSyncing(true);
-    try {
-      toast({ title: syncText(await syncMemberships()) });
-      await Promise.all([refetch(), qc.invalidateQueries({ queryKey: qk.users.list() }), qc.invalidateQueries({ queryKey: qk.groups.list() })]);
-    } catch (e) {
-      failed(e, 'The proxy did not sync the groups');
-    } finally {
-      setSyncing(false);
-    }
-  };
-
   const providerMenu = (p: AuthProvider): MenuEntry[][] =>
     readOnly
       ? [[{ id: 'test', label: 'Test Connection', onAction: () => void testSaved(p) }]]
@@ -338,8 +323,6 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
               const inactive = inactiveLinkTag(i, all.find((p) => p.id === i.provider_id));
               return <PropertyRow key={i.id} label={row.title} below={inactive ? `${row.subtitle} · ${inactive}` : row.subtitle} />;
             })}
-            {/* Sync writes memberships, which declarative mode refuses. */}
-            {!readOnly && <ActionRow label={syncing ? 'Syncing Groups…' : 'Sync Groups'} onPress={() => void (syncing ? undefined : sync())} />}
           </BoxedGroup>
         </>
       )}

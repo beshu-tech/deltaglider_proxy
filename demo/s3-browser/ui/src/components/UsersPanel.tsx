@@ -296,7 +296,7 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
       ) : undefined}
       renderRowBody={user => {
         const isExternal = user.auth_source === 'external';
-        const inherited = (groupsQuery.data ?? []).filter(g => (user.group_ids ?? []).includes(g.id) || g.member_ids.includes(user.id)).flatMap(g => g.permissions);
+        const inherited = (groupsQuery.data ?? []).filter(g => (user.group_ids ?? []).includes(g.id) || (user.mapped_group_ids ?? []).includes(g.id) || g.member_ids.includes(user.id)).flatMap(g => g.permissions);
         const summary = userPermissionSummary(user, inherited, presetNameOf(user.permissions, presets));
         return (
           <>

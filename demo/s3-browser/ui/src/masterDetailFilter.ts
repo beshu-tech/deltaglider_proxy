@@ -18,6 +18,7 @@ type PermissionRule = AccessRule;
 interface UserSummaryInput {
   permissions: PermissionRule[];
   group_ids?: number[];
+  mapped_group_ids?: number[];
   auth_source?: string;
 }
 
@@ -38,7 +39,7 @@ export const DENIED_LABEL = 'Everything denied';
  * the inheritance instead of "No access". `presetName` (from `presetNameOf`) replaces "N rules".
  */
 export function userPermissionSummary(user: UserSummaryInput, inherited: PermissionRule[] = [], presetName: string | null = null): string | null {
-  const groupCount = user.group_ids?.length ?? 0;
+  const groupCount = new Set([...(user.group_ids ?? []), ...(user.mapped_group_ids ?? [])]).size;
   if (accessState([...user.permissions, ...inherited]) === 'denied') return DENIED_LABEL;
   if (user.permissions.length === 0) {
     if (user.auth_source === 'external') return null;

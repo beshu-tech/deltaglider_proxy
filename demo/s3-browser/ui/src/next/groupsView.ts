@@ -51,6 +51,11 @@ export function membersOf(group: IamGroup, users: IamUser[]): IamUser[] {
   return users.filter((u) => isMember(group, u)).sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** The users that mapping rules put in the group and that no admin added, by name (read-only). */
+export function mappedMembersOf(group: IamGroup, users: IamUser[]): IamUser[] {
+  return users.filter((u) => !isMember(group, u) && (u.mapped_group_ids ?? []).includes(group.id)).sort((a, b) => a.name.localeCompare(b.name));
+}
+
 /** The users that Add Members offers, by name. */
 export function nonMembersOf(group: IamGroup, users: IamUser[]): IamUser[] {
   return users.filter((u) => !isMember(group, u)).sort((a, b) => a.name.localeCompare(b.name));

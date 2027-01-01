@@ -20,14 +20,13 @@ import {
   ruleRow,
   ruleSubject,
   secretWillClear,
-  syncText,
   testResultText,
   updateProviderPatch,
 } from '../next/externalAuthView';
 
 /** What the Delete Rule dialogs of both interfaces claim about sign-in (R32-3); the server code is the proof. */
 const SIGN_IN_FACTS = {
-  returning: fact('a person with a linked identity signs in with no rule check, and rules only add groups, so a deleted rule removes no person and no group', ['api/admin/external_auth.rs', 'Ok(Some(ext_id)) => {'], ['api/admin/external_auth.rs', 'fn merge_group_memberships('], ['config_db/auth_providers.rs', '"DELETE FROM group_mapping_rules WHERE id = ?1"']),
+  returning: fact('a person with a linked identity signs in with no rule check, and the groups of rules come from the rules at each load, so a deleted rule removes its group and no person', ['api/admin/external_auth.rs', 'Ok(Some(ext_id)) => {'], ['config_db/mapped.rs', 'fn mapped_groups_for('], ['config_db/auth_providers.rs', '"DELETE FROM group_mapping_rules WHERE id = ?1"']),
   first: fact('a first sign-in creates a user only when a rule matches or the provider sets provision_unmapped', ['api/admin/external_auth.rs', 'fn first_login_allowed(']),
 };
 
@@ -134,10 +133,10 @@ describe('mapping rules', () => {
     expect(ruleSubject(rule({ match_type: 'email_regex', match_value: '.*@x\\.io' }))).toBe('email matches the expression .*@x\\.io');
     expect(ruleSubject(rule({ match_type: 'claim_value', match_field: 'hd', match_value: 'x.io' }))).toBe('claim hd is x.io');
   });
-  test('delete: the rule gates only a first sign-in, so people who signed in before keep access and the group', () => {
+  test('delete: the rule gates only a first sign-in, so people who signed in before keep signing in and lose the group', () => {
     const text = deleteRuleText(rule(), [ENG], [GOOGLE, OKTA]);
     expect(text).toMatch(/^New people who match only this rule cannot sign in for the first time/);
-    expect(text).toMatch(/People who signed in before keep signing in and keep the group engineering\. To end their access, remove them from the group on the Groups page or disable their user on the Users page/);
+    expect(text).toMatch(/People who signed in before keep signing in\. Each person that this rule matched loses the group engineering now, unless another rule gives it or an admin added them to it\. To end a sign-in, disable the user on the Users page/);
     expect(text).not.toMatch(/can no longer sign in/);
   });
   test('delete: a provider that lets unmatched people in is named, because its new people still sign in', () => {
@@ -159,10 +158,9 @@ describe('mapping rules', () => {
   });
 });
 
-test('preview, sync and sign-in rows in words', () => {
+test('preview and sign-in rows in words', () => {
   expect(previewText([])).toBe('No rule matches this address');
   expect(previewText(['a', 'b'])).toBe('This address gets the groups a, b');
-  expect(syncText({ users_updated: 1, memberships_changed: 2 })).toBe('Groups synced: 1 user updated, 2 memberships changed');
   expect(identityRow(ident({ email: 'a@co.com' }), [GOOGLE]).subtitle).toBe('With Google');
   expect(identityRow(ident({ provider_id: 5 }), [GOOGLE])).toEqual({ title: 'sub-1', subtitle: 'With a deleted provider' });
 });

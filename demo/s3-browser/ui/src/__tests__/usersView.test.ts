@@ -15,6 +15,7 @@ import {
   createUserRequest,
   fieldSentence,
   groupsOf,
+  mappedGroupsOf,
   keysEnvText,
   keysFile,
   newUserErrors,
@@ -171,6 +172,13 @@ describe('the list', () => {
     expect(accessSummary(user('a', { permissions: [{ id: 1, actions: ['*'], resources: ['*'] }, { id: 2, effect: 'Deny', actions: ['*'], resources: ['*'] }] }))).toBe('Everything denied');
     expect(groupsOf(user('ci-uploader'), [engineering]).map((g) => g.name)).toEqual([]);
     expect(groupsOf(user('ana'), [engineering]).map((g) => g.name)).toEqual(['Engineering']);
+  });
+
+  test('a group from a mapping rule is listed apart, and only when no admin gave it', () => {
+    const ops: IamGroup = { ...engineering, id: 2, name: 'Ops', member_ids: [] };
+    expect(accessSummary(user('a', { mapped_group_ids: [2] }))).toBe('Group rules only');
+    expect(mappedGroupsOf(user('a', { mapped_group_ids: [2] }), [engineering, ops]).map((g) => g.name)).toEqual(['Ops']);
+    expect(mappedGroupsOf(user('a', { group_ids: [2], mapped_group_ids: [2] }), [engineering, ops])).toEqual([]);
   });
 
   // R34-6: a user made with a preset is listed by the preset name, as "Full access (admin)" is.

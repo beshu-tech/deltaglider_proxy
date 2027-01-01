@@ -8,7 +8,6 @@ import { fieldSentence } from './usersView';
 import { sentenceText } from './errorText';
 import { formatDate } from '../dateTime';
 import { PROVIDER_LABELS } from '../fieldLabels';
-import { quantity as plural } from '../utils';
 
 
 /** The name a person sees: the display name, else the provider name. */
@@ -221,7 +220,7 @@ export function deleteRuleText(r: MappingRule, groups: IamGroup[], providers: Au
       : open.length > 0
         ? `New people who match only this rule cannot sign in for the first time, except with ${listNames(open)}, which ${lets} in people that no rule matches. They do not get the group ${g}`
         : `New people who match only this rule cannot sign in for the first time. No new sign-in gets the group ${g}`;
-  return `${first}. People who signed in before keep signing in and keep the group ${g}. To end their access, remove them from the group on the Groups page or disable their user on the Users page`;
+  return `${first}. People who signed in before keep signing in. Each person that this rule matched loses the group ${g} now, unless another rule gives it or an admin added them to it. To end a sign-in, disable the user on the Users page`;
 }
 
 export interface RuleForm {
@@ -272,10 +271,6 @@ export function ruleRowOf(f: RuleForm, from: MappingRule, groups: IamGroup[]): M
 
 export function previewText(groups: string[]): string {
   return groups.length === 0 ? 'No rule matches this address' : `This address gets ${groups.length === 1 ? 'the group' : 'the groups'} ${groups.join(', ')}`;
-}
-
-export function syncText(r: { users_updated: number; memberships_changed: number }): string {
-  return `Groups synced: ${plural(r.users_updated, 'user')} updated, ${plural(r.memberships_changed, 'membership')} changed`;
 }
 
 /** A sign-in as a row: who, then the provider and the last sign-in day. */

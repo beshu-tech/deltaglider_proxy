@@ -269,7 +269,7 @@ export const saveMappingRule = (qc: QueryClient, held: Laned<RowRef>, patch: Pat
 /** Fields that only describe the row or that the proxy works out: never part of a write. */
 const META: readonly string[] = ['version', 'id', 'created_at', 'updated_at', 'extra_config_refused', 'sign_in_blocked'];
 /** The fields that the version of a row leaves out (`NOT_VERSIONED` in `row_version.rs`): a change of one is no reason for a refusal, so no line names it. */
-export const UNVERSIONED_FIELDS: Readonly<Record<string, readonly string[]>> = { user: ['group_ids'] };
+export const UNVERSIONED_FIELDS: Readonly<Record<string, readonly string[]>> = { user: ['group_ids', 'mapped_group_ids'] };
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 const NO_VERSION = 'The proxy sent this row with no version, so nothing was saved. Close the dialog and open it again';

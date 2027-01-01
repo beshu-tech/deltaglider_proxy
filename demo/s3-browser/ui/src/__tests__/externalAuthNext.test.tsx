@@ -63,7 +63,6 @@ test('declarative mode: read-only banner, no add or edit; Test Connection stays'
   expect(await screen.findByText('Read-only: the YAML configuration owns the providers and mapping rules.')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Add Provider…' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Add Rule…' })).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Sync Groups' })).toBeNull();
   expect(screen.queryByRole('button', { name: /Email pattern .* Menu/ })).toBeNull();
   const items = within(await menu('Google')).getAllByRole('menuitem').map((i) => i.textContent);
   expect(items).toEqual(['Test Connection']);
@@ -215,14 +214,6 @@ test('Preview shows the groups; a failed preview is a failure, not "no rule matc
   await waitFor(() => expect(http.callsTo('POST', `${API}/mappings/preview`)).toHaveLength(2));
   expect(screen.queryByText('No rule matches this address')).toBeNull();
   expect(screen.queryByText(/This address gets/)).toBeNull();
-});
-
-test('Sync Groups reports the counts', async () => {
-  http.on('POST', `${API}/sync-memberships`, json({ users_updated: 2, memberships_changed: 3 }));
-  const user = userEvent.setup();
-  view();
-  await user.click(await screen.findByRole('button', { name: 'Sync Groups' }));
-  expect(await screen.findByText('Groups synced: 2 users updated, 3 memberships changed')).toBeInTheDocument();
 });
 
 test('a provider and a rule: Save and Delete send the version of the row, and a stale one keeps the draft and says to save again', async () => {

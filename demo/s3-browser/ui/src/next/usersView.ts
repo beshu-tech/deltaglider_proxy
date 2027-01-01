@@ -38,9 +38,9 @@ export function grantsFullAdmin(perms: IamPermission[]): boolean {
 }
 
 /** The Access column: the user's own rules in a few words (group rules are in the Groups column). */
-export function accessSummary(user: Pick<IamUser, 'permissions' | 'group_ids' | 'auth_source'>, presets: CannedPolicy[] = []): string {
+export function accessSummary(user: Pick<IamUser, 'permissions' | 'group_ids' | 'mapped_group_ids' | 'auth_source'>, presets: CannedPolicy[] = []): string {
   if (user.permissions.length === 0) {
-    if ((user.group_ids?.length ?? 0) > 0) return 'Group rules only';
+    if ((user.group_ids?.length ?? 0) + (user.mapped_group_ids?.length ?? 0) > 0) return 'Group rules only';
     return user.auth_source === 'external' ? 'Set at sign-in' : 'No access';
   }
   if (accessState(user.permissions) === 'denied') return DENIED_LABEL;
@@ -53,7 +53,14 @@ export function presetNameOf(permissions: IamPermission[], presets: CannedPolicy
   return presets.find((p) => sameRules(permissions, normalizeRules(p.permissions)))?.name ?? null;
 }
 
-/** The groups the user is a member of, by name. */
+/** The groups that mapping rules give the user and that no admin gave, by name (read-only). */
+export function mappedGroupsOf(user: Pick<IamUser, 'id' | 'group_ids' | 'mapped_group_ids'>, groups: IamGroup[]): IamGroup[] {
+  const stored = new Set(groupsOf(user, groups).map((g) => g.id));
+  const ids = new Set(user.mapped_group_ids ?? []);
+  return groups.filter((g) => ids.has(g.id) && !stored.has(g.id)).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The groups that an admin gave the user, by name. */
 export function groupsOf(user: Pick<IamUser, 'id' | 'group_ids'>, groups: IamGroup[]): IamGroup[] {
   const ids = new Set(user.group_ids ?? []);
   return groups.filter((g) => ids.has(g.id) || g.member_ids.includes(user.id)).sort((a, b) => a.name.localeCompare(b.name));

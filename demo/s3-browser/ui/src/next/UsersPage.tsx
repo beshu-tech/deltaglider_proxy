@@ -66,6 +66,7 @@ import {
   bulkGroupToast,
   groupsOf,
   groupSubtitle,
+  mappedGroupsOf,
   normalizeRules,
   parseUsersQuery,
   ruleActionsText,
@@ -625,6 +626,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   const groupList = groups.data ?? [];
   const member = groupsOf(user, groupList).filter((g) => !hiddenGroups.has(g.id));
   const others = groupList.filter((g) => !member.some((m) => m.id === g.id));
+  const mapped = mappedGroupsOf(user, groupList);
 
   // `held` is the user whose rules `perms` was made from.
   const saveRules = async (perms: IamPermission[], held: Laned<IamUser>) => {
@@ -814,7 +816,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
           )
         }
       >
-        {member.length === 0 && <EmptyRow>Not in a group</EmptyRow>}
+        {member.length === 0 && mapped.length === 0 && <EmptyRow>Not in a group</EmptyRow>}
         {member.map((g) => (
           <PropertyRow
             key={g.id}
@@ -822,6 +824,9 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
             below={groupSubtitle(g)}
             action={readOnly ? undefined : <IconButton label={`Remove From ${g.name}`} icon="dash" onPress={() => void removeFromGroup(g)} />}
           />
+        ))}
+        {mapped.map((g) => (
+          <PropertyRow key={`rule-${g.id}`} label={g.name} below={`${groupSubtitle(g)} · From a mapping rule`} />
         ))}
         {!readOnly && (
           <ActionRow icon="add" label="Add to Group…" onPress={() => setAdding(true)} isDisabled={others.length === 0} describedBy={others.length === 0 ? groupNote : undefined} />

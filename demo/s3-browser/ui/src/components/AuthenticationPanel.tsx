@@ -3,9 +3,9 @@ import { Button, Checkbox, Typography, Input, Divider } from 'antd';
 import { Alert } from './Alert';
 import { testFailureReason } from '../next/externalAuthView';
 import { message } from '../toast';
-import { PlusOutlined, SearchOutlined, CopyOutlined, SafetyOutlined, CheckCircleOutlined, CloseCircleOutlined, SyncOutlined, UserOutlined } from '@ant-design/icons';
+import { PlusOutlined, SearchOutlined, CopyOutlined, SafetyOutlined, CheckCircleOutlined, CloseCircleOutlined, UserOutlined } from '@ant-design/icons';
 import {
-  testAuthProvider, previewMapping, syncMemberships,
+  testAuthProvider, previewMapping,
   type AuthProvider, type ProviderTestForm, type ProviderTestResult,
 } from '../adminApi';
 import { useAdminConfig, useIamMode } from '../queries/config';
@@ -88,15 +88,13 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
   // would fire a setState during render.
   useSessionExpiredOn(rawError, onSessionExpired);
 
-  const qc = useQueryClient();
 
   // IAM mode for the source-of-truth banner (cached react-query read).
   const { iamMode, readOnly, loadError: iamLoadError } = useIamMode(onSessionExpired);
   // Declarative IAM: providers + mapping rules are declared in YAML and the
   // admin API 403s every mutation. Render the config surfaces read-only (no
   // New provider / Add rule / Save rules / provider Save+Delete). Non-mutating
-  // diagnostics stay live: Test connection, mapping Preview, and Sync groups
-  // (re-derives memberships from the declared rules — it doesn't edit them).
+  // diagnostics stay live: Test connection and mapping Preview.
   // An unknown mode (config still loading, or failed) is read-only too.
 
   // Provider master-detail selection (form state lives in ProviderForm, keyed).
@@ -128,8 +126,6 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
   const [previewEmail, setPreviewEmail] = useState('');
   const [previewGroups, setPreviewGroups] = useState<string[]>([]);
 
-  // Sync
-  const [syncing, setSyncing] = useState(false);
 
   const handleTest = async (
     id: number | null,
@@ -159,22 +155,6 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
       // group list) — surface it so the operator can tell the two apart.
       setPreviewGroups([]);
       message.error(plainError(e, 'The proxy could not run the preview.').text);
-    }
-  };
-
-  const handleSync = async () => {
-    setSyncing(true);
-    try {
-      const result = await syncMemberships();
-      message.success(`Synced: ${result.users_updated} users updated, ${result.memberships_changed} memberships changed`);
-      // Re-derived memberships affect identities, users, and groups.
-      qc.invalidateQueries({ queryKey: qk.externalIdentities.list() });
-      qc.invalidateQueries({ queryKey: qk.users.list() });
-      qc.invalidateQueries({ queryKey: qk.groups.list() });
-    } catch (e) {
-      message.error(plainError(e, 'The proxy could not sync the groups.').text);
-    } finally {
-      setSyncing(false);
     }
   };
 
@@ -292,7 +272,7 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
   );
 
   // Nothing configured yet: ONE empty state with ONE next step. The rule
-  // editor, the preview, and "Sync groups" all need a provider first, so
+  // editor and the preview need a provider first, so
   // showing them here only added controls that could not do anything.
   const nothingConfigured =
     providers.length === 0 && !creating && rules.length === 0 && identities.length === 0;
@@ -536,13 +516,6 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
       {/* Login activity */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: SPACE.sm }}>
         <SectionHeader icon={<SafetyOutlined />} title={`Login activity (${identities.length})`} />
-        {/* Sync writes group memberships to the DB, which declarative mode
-            refuses (403); the YAML owns IAM there. */}
-        {!readOnly && (
-          <Button size="small" icon={<SyncOutlined spin={syncing} />} onClick={handleSync} loading={syncing}>
-            Sync groups
-          </Button>
-        )}
       </div>
 
       {identities.length === 0 ? (

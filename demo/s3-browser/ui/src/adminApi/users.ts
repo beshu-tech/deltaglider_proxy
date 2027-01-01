@@ -24,6 +24,8 @@ export interface IamUser {
    *  no direct policies but inherited permissions from a truly-no-access
    *  user (UX-5). */
   group_ids?: number[];
+  /** Groups that mapping rules give (read-only): they follow the rules, not an admin edit. */
+  mapped_group_ids?: number[];
   auth_source?: string; // "local" or "external"
   /** Moves with every change of the row; a write sends it back (see RowRef). */
   version: string;

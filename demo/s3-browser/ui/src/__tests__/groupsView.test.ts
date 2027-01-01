@@ -5,6 +5,7 @@ import {
   createGroupRequest,
   deleteGroupText,
   groupSortValue,
+  mappedMembersOf,
   membersOf,
   newGroupErrors,
   nonMembersOf,
@@ -52,6 +53,12 @@ describe('members', () => {
     expect(membersOf(ENG, users).map((u) => u.name)).toEqual(['ci', 'dana']);
     expect(membersOf(OPS, users).map((u) => u.name)).toEqual(['dana', 'eve']);
     expect(nonMembersOf(ENG, users).map((u) => u.name)).toEqual(['eve']);
+  });
+
+  test('a rule member is listed apart, read-only, and only when no admin added it', () => {
+    const more = [...users, user(6, 'fay', { mapped_group_ids: [1] }), user(7, 'gus', { group_ids: [1], mapped_group_ids: [1] })];
+    expect(mappedMembersOf(ENG, more).map((u) => u.name)).toEqual(['fay']);
+    expect(membersOf(ENG, more).map((u) => u.name)).toEqual(['ci', 'dana', 'gus']);
   });
 });
 

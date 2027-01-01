@@ -36,6 +36,7 @@ import { AddMembersDialog, NewGroupDialog, RenameGroupDialog } from './GroupDial
 import {
   deleteGroupText,
   groupSortValue,
+  mappedMembersOf,
   membersOf,
   nonMembersOf,
   parseGroupsQuery,
@@ -430,6 +431,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   const members = membersOf(group, userList).filter((u) => !hidden.has(u.id));
   const shownMembers = filterItems(members, memberQ.trim(), (u) => [u.name]);
   const others = nonMembersOf(group, userList);
+  const mapped = filterItems(mappedMembersOf(group, userList), memberQ.trim(), (u) => [u.name]);
   const subject = `Members of ${group.name}`;
   const done = () => refetchIam(qc);
   const target = permissionsTarget(qc, 'group', group.id);
@@ -587,6 +589,9 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
             value={u.enabled ? undefined : 'Disabled'}
             action={readOnly ? undefined : <IconButton label={`Remove ${u.name}`} icon="dash" onPress={() => void removeMember(u.id, u.name)} />}
           />
+        ))}
+        {mapped.map((u) => (
+          <PropertyRow key={`rule-${u.id}`} label={u.name} mono value="From a mapping rule" />
         ))}
         {!readOnly && (
           <ActionRow icon="add" label="Add Members…" onPress={() => setAdding(true)} isDisabled={others.length === 0} describedBy={others.length === 0 ? memberNote : undefined} />

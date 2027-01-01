@@ -18,15 +18,3 @@ export interface ExternalIdentity {
 export async function getExternalIdentities(): Promise<ExternalIdentity[]> {
   return adminJson('/api/admin/ext-auth/identities', { context: 'Load external identities' });
 }
-
-interface SyncResult {
-  users_updated: number;
-  memberships_changed: number;
-}
-
-export async function syncMemberships(): Promise<SyncResult> {
-  return adminJson('/api/admin/ext-auth/sync-memberships', {
-    method: 'POST',
-    context: 'Sync group memberships',
-  });
-}
