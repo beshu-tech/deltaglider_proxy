@@ -1,8 +1,8 @@
 import { useEffect, useId, useState } from 'react';
-import { headOpened, objectExists, type ObjectHead } from '../objectExists';
+import { objectExists } from '../objectExists';
+import { useOpenedHead } from '../useOpenedHead';
 import { formatBytes, getFileName } from '../utils';
 import { RelativeTime } from '../components/RelativeTime';
-import { failureText } from './errorText';
 import { storageChip, storageSentence } from '../deltaSummary';
 import type { AdminConfig } from '../adminApi';
 import { passthroughSentence, storedWholeReason } from '../passthroughReason';
@@ -48,36 +48,20 @@ export default function DetailsPane({ bucket, object, mode, onClose, canRead, ca
   /** Starts the delete with Undo (the row menu's flow). */
   onDelete: () => void;
 }) {
-  const [head, setHead] = useState<ObjectHead | null>(null);
-  const [headError, setHeadError] = useState<string | null>(null);
-  const [missing, setMissing] = useState(false);
+  const [gone, setGone] = useState(false);
   const copy = useCopy();
   const download = useDownload();
   const deleteWhy = useId();
   const key = object.key;
+  const { head, error: headError, missing: headMissing } = useOpenedHead(object, bucket, canList, canRead);
+  const missing = gone || headMissing;
 
+  // An account that cannot read the object gets only a 403 from a HEAD (a red line in the console): ask nothing.
   useEffect(() => {
+    setGone(false);
+    if (canRead || object.lastModified || !canList) return;
     const ctl = new AbortController();
-    setHead(null);
-    setHeadError(null);
-    setMissing(false);
-    // An account that cannot read the object gets only a 403 from a HEAD (a red line in the console): ask nothing.
-    if (!canRead) {
-      if (!object.lastModified && canList) {
-        objectExists(key, bucket, true).then((there) => !ctl.signal.aborted && !there && setMissing(true), () => undefined);
-      }
-      return () => ctl.abort();
-    }
-    headOpened(object, bucket, canList, ctl.signal)
-      .then((h) => {
-        if (ctl.signal.aborted) return;
-        if (h) setHead(h);
-        else setMissing(true);
-      })
-      .catch((e: unknown) => {
-        if (ctl.signal.aborted) return;
-        setHeadError(failureText(e, 'The details cannot be read.'));
-      });
+    objectExists(key, bucket, true).then((there) => !ctl.signal.aborted && !there && setGone(true), () => undefined);
     return () => ctl.abort();
     // One look per opened object: the pane is keyed by the object, so a new row of the same key is no new look.
     // eslint-disable-next-line react-hooks/exhaustive-deps

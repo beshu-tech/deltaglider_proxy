@@ -4,7 +4,7 @@ import { Modal } from './Modal';
 import { message } from '../toast';
 import { DownloadOutlined, DeleteOutlined, LinkOutlined, FileOutlined, CloseOutlined, CheckCircleFilled, CopyOutlined, LoadingOutlined, EyeOutlined } from '@ant-design/icons';
 import { deleteObject, getDownloadUrl, getPresignedUrl } from '../s3client';
-import { headOpened } from '../objectExists';
+import { useOpenedHead } from '../useOpenedHead';
 import { GlobalOutlined } from '@ant-design/icons';
 import { formatBytes, formatDuration, getFileName, downloadFromUrl } from '../utils';
 import { plainError } from '../plainError';
@@ -145,11 +145,6 @@ export default function InspectorPanel({
   // row (or the main region) instead of <body>.
   useRestoreFocus(!!object);
 
-  const [headData, setHeadData] = useState<{ headers: Record<string, string>; storageType?: string; storedSize?: number } | null>(null);
-  const [headLoading, setHeadLoading] = useState(false);
-  const [headReadable, setHeadReadable] = useState(false);
-  const [missing, setMissing] = useState(false);
-
   // Modal state for download / share operations (must be declared before early return)
   const [modalState, setModalState] = useState<
     | { mode: 'share'; phase: 'choose' | 'loading' | 'ready' | 'error'; url?: string; error?: string; expiresAt?: number }
@@ -164,9 +159,6 @@ export default function InspectorPanel({
   // hands over a new row object for the same key.
   const listedFacts = useRef<{ storageType?: string; storedSize?: number }>({});
   listedFacts.current = { storageType: object?.storageType, storedSize: object?.storedSize };
-  // A deep link has no listing row (no modified time); the HEAD effect reads this through a ref too.
-  const opened = useRef({ lastModified: '', canList: false });
-  opened.current = { lastModified: object?.lastModified ?? '', canList: canList === true };
   const accountKnown = canList !== null;
   // Bumps when the listing shows a new ETag for the open key (an overwrite):
   // the HEAD runs again, or the stored size and storage type stay the old
@@ -220,42 +212,17 @@ export default function InspectorPanel({
   const bucketPolicyLoading =
     hasAdminSession && !!currentBucket && !adminConfig && adminConfigLoading;
 
-  useEffect(() => {
-    if (!objectKey) { setHeadData(null); setHeadReadable(false); setMissing(false); return; }
-    // How to look (a listing or a HEAD) depends on the account: wait until it is known.
-    if (!accountKnown) return;
-    // Cancellation guard: rapid object switching previously let an older
-    // headObject() resolve into the newer object's drawer, showing stale
-    // metadata for the wrong file. Capture a flag, only commit when alive.
-    let cancelled = false;
-    setHeadReadable(false);
-    setMissing(false);
-    // Seed from the listing's facts so Storage stats renders at once; one
-    // HEAD per opened object fills in the full header view.
-    const seed = listedFacts.current;
-    setHeadData(seed.storageType ? { headers: {}, ...seed } : null);
-    setHeadLoading(true);
-    headOpened({ key: objectKey, lastModified: opened.current.lastModified }, currentBucket, opened.current.canList)
-      .then((data) => {
-        if (cancelled) return;
-        if (data) {
-          setHeadData(data);
-          setHeadReadable(true);
-        } else {
-          setMissing(true);
-          setHeadReadable(false);
-          setHeadData((prev) => prev ?? { headers: {} });
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setHeadReadable(false);
-          setHeadData((prev) => prev ?? { headers: {} });
-        }
-      })
-      .finally(() => { if (!cancelled) setHeadLoading(false); });
-    return () => { cancelled = true; };
-  }, [objectKey, overwriteRev, currentBucket, accountKnown]);
+  // THE HEAD of both UIs; how to look depends on the account, so wait until it is known. The listing's facts seed it.
+  const seed = listedFacts.current;
+  const { head: headData, error: headError, missing, loading: headLoading } = useOpenedHead(
+    object ?? null,
+    currentBucket,
+    canList === true,
+    accountKnown,
+    seed.storageType ? { headers: {}, ...seed } : null,
+    overwriteRev,
+  );
+  const headReadable = headData !== null && !headLoading && headError === null;
 
   const shareChoice = useShareChoice(object ? getFileName(object.key) : '');
   const resetShareChoice = shareChoice.reset;
@@ -289,6 +256,7 @@ export default function InspectorPanel({
   };
 
   const fileName = getFileName(object.key);
+  const headFailed = headError !== null;
   const headers = headData?.headers ?? {};
   const storageType = headData?.storageType;
   const storedSize = headData?.storedSize;
@@ -536,8 +504,13 @@ export default function InspectorPanel({
               </div>
             )}
 
+            {/* A failed HEAD says why and shows no storage fact */}
+            {headFailed && (
+              <p role="status" style={{ fontSize: 13, color: TEXT_MUTED, fontFamily: 'var(--font-ui)', margin: `0 0 ${SPACE.md}px` }}>{headError}</p>
+            )}
+
             {/* STORAGE STATS */}
-            {bucketPolicyLoading ? (
+            {headFailed ? null : bucketPolicyLoading ? (
               <InspectorSection title="Storage">
                 <div style={{
                   background: BG_SIDEBAR, borderRadius: CARD_RADIUS, padding: '24px 16px',
@@ -681,11 +654,12 @@ export default function InspectorPanel({
               ) : (
                 <InfoRow
                   label="Content-Type"
-                  value={headers['content-type'] || 'binary/octet-stream'}
+                  value={headers['content-type'] || (headFailed ? '—' : 'binary/octet-stream')}
                 />
               )}
             </InspectorSection>
 
+            {!headFailed && (<>
             {/* CUSTOM METADATA (DG + User) */}
             <InspectorSection title="Custom metadata">
               {headLoading ? (
@@ -718,6 +692,7 @@ export default function InspectorPanel({
                 </>
               )}
             </InspectorSection>
+            </>)}
 
             {/* TAGS */}
             <InspectorSection title="Tags">
