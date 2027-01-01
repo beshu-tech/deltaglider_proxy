@@ -412,7 +412,7 @@ Legacy JSON-only import path is still supported for pre-v0.8.4 scripts.
 | `GET` / `PUT` / `DELETE` | `/_/api/admin/session/s3-credentials` | Per-session S3 credential store for the browse panel |
 | `GET` | `/_/api/admin/sessions` | Live sessions on this instance, redacted: `{sessions}`. The caller's own session has `current: true` |
 | `DELETE` | `/_/api/admin/sessions/:id` | End one session by its short id. `400` for the caller's own session (use logout), `404` for an unknown id |
-| `POST` | `/_/api/admin/sessions/revoke-user` | `{identity}` (an IAM access key id, or `provider:user_id` for an external login): end every session of that identity on this instance, and on the other instances through the config sync |
+| `POST` | `/_/api/admin/sessions/revoke-user` | `{identity}` (an IAM access key id, or `ext:<user uid>` for a user who signs in with an external provider): end every session of that identity on this instance, and on the other instances through the config sync |
 
 ## Object operations (browse panel)
 

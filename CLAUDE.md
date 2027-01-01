@@ -343,11 +343,11 @@ single-instance planes below are addressed.
   Uids: `n_uid(table, name)` (v32 backfill, declarative rows: rule (b) `bind_uids_to_names`), random for a GUI create,
   `split_uid` when two users pending at the upgrade share an `n-` uid with two keys (`split_same_uid_users` moves the
   LOCAL unpublished row; a taken target → `MergeRefused`). After the merge, `resolve_unique` (pure) keeps names and
-  access keys unique: name-bound row first, then `created_at`, then uid; a loser is renamed `<name>-<t8>` or disabled
-  (`duplicate_key_stand_in`). Ids: remote id if the remote has the row,
+  access keys unique: name-bound row first, then `created_at`, then uid; a loser is renamed `<name>-<t8>` or gets a stand-in key
+  (`duplicate_key_stand_in`; the merge never writes `enabled`, the IAM index leaves stand-in keys out). Ids: remote id if the remote has the row,
   else local if free, else fresh; FKs resolve through uids (external
-  identities follow), and local user ids that change owner, are renamed by `resolve_unique`, are disabled, or are
-  linked to a renamed provider end their live external sessions. An OIDC flow is bound to the provider uid
+  identities follow), and local user ids that change owner, are renamed by `resolve_unique`, get a stand-in key, or are
+  linked to a renamed provider end their live external sessions. A sign-in-created user has `uid = ext_uid(link key)` (`e-` + 32 hex) and the name `ext_name`; no path moves it (rule (b) and the split skip external rows); a link on two uids goes to `ext_uid(k)`, else `MergeRefused` (audit `iam_external_link_conflict`). Session revocations name `ext:<uid>`. An OIDC flow is bound to the provider uid
   (`PendingAuth::provider_uid`). A live DB below the base's generation (a file put back from a copy, or a new file
   next to a kept base; `live_is_older`) is REBASED, never a local side: `rebase_snapshots` merges with local = base, each version only the
   old file holds is held, audit `iam_sync_rebased`; `open_live_db` runs it at once (`rebase_if_older_than_base`) before
