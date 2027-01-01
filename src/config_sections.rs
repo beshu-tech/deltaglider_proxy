@@ -1995,8 +1995,44 @@ impl SectionedConfig {
                 self.access.external_identities.len()
             ));
         }
+        if let Some(why) = external_user_entry_refusal(&self.access.iam_users) {
+            return Err(why);
+        }
         Ok(self.into_flat_unchecked())
     }
+}
+
+/// Pure: the refusal of `auth_source: external` entries in the main config,
+/// with the conversion step of each entry. Only a sign-in creates such a user.
+fn external_user_entry_refusal(users: &[crate::iam::DeclarativeUser]) -> Option<String> {
+    let steps: Vec<String> = users
+        .iter()
+        .filter(|u| u.auth_source.as_deref() == Some("external"))
+        .map(|u| {
+            if u.secret_access_key.is_empty() {
+                format!(
+                    "user '{}': the secret exists only in the DB, and the upgrade deletes it. Before the \
+                     upgrade, on the old release, copy it from a full-IAM export with secrets (or an env \
+                     reference) and delete the `auth_source` line. Otherwise delete the entry; its key \
+                     stops working",
+                    u.name
+                )
+            } else {
+                format!(
+                    "user '{}': delete the `auth_source` line; the entry becomes a local user with the \
+                     same key",
+                    u.name
+                )
+            }
+        })
+        .collect();
+    (!steps.is_empty()).then(|| {
+        format!(
+            "The main config file cannot declare a user with `auth_source: external`: only a sign-in \
+             creates one. {}",
+            steps.join(". ")
+        )
+    })
 }
 
 /// Helper: return `Some(value)` unless it equals the default, in which
@@ -3966,6 +4002,34 @@ mod tests {
         });
         assert_eq!(w.len(), 1, "{w:?}");
         assert!(w[0].contains("must be lower"), "{w:?}");
+    }
+
+    /// The main config refuses a user entry with `auth_source: external`, in
+    /// either IAM mode, and names the step: with a secret, delete the line; with
+    /// an empty secret, copy the secret before the upgrade or delete the entry.
+    #[test]
+    fn the_main_config_refuses_an_external_user_entry() {
+        let doc = |secret: &str| {
+            format!(
+                "access:\n  iam_users:\n  - name: dana\n    access_key_id: AKDANA0000000001\n    \
+                 secret_access_key: \"{secret}\"\n    auth_source: external\n"
+            )
+        };
+        let with_secret = Config::from_yaml_str(&doc("DanaSecret00000000000")).unwrap_err();
+        let text = with_secret.to_string();
+        assert!(text.contains("auth_source: external"), "{text}");
+        assert!(text.contains("delete the `auth_source` line"), "{text}");
+        let redacted = Config::from_yaml_str(&doc("")).unwrap_err().to_string();
+        assert!(
+            redacted.contains("full-IAM export with secrets"),
+            "{redacted}"
+        );
+        assert!(redacted.contains("delete the entry"), "{redacted}");
+        // A local entry (no auth_source) still loads.
+        let local =
+            "access:\n  iam_users:\n  - name: dana\n    access_key_id: AKDANA0000000001\n    \
+                     secret_access_key: DanaSecret00000000000\n";
+        assert!(Config::from_yaml_str(local).is_ok());
     }
 
     /// `advanced.jobs` parses from the sectioned YAML, reaches the flat

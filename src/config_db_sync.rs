@@ -2300,6 +2300,8 @@ fn log_merge_report(report: &crate::config_db::iam_merge::MergeReport, context: 
         );
         let action = if c.resolution == "held" {
             "iam_sync_held"
+        } else if c.resolution == crate::config_db::iam_merge::LINK_CONFLICT {
+            "iam_external_link_conflict"
         } else {
             "iam_sync_conflict"
         };
@@ -2377,8 +2379,14 @@ pub async fn reopen_and_rebuild_iam(
                 context, e
             );
             if let crate::config_db::ConfigDbError::MergeRefused { row } = &e {
+                let action = if row.starts_with(crate::config_db::iam_merge::LINK_CONFLICT_REFUSED)
+                {
+                    "iam_external_link_conflict"
+                } else {
+                    "iam_sync_merge_refused"
+                };
                 crate::audit::audit_log(
-                    "iam_sync_merge_refused",
+                    action,
                     "config-sync",
                     row,
                     &axum::http::HeaderMap::new(),

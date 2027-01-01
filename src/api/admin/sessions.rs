@@ -60,7 +60,7 @@ pub async fn revoke_session(
 
 #[derive(Deserialize)]
 pub struct RevokeUserRequest {
-    /// Revocation identity: an IAM access_key_id or `provider:user_id` for
+    /// Revocation identity: an IAM access_key_id or `ext:<user uid>` for
     /// external logins (what the sessions list shows in its Identity column).
     pub identity: Option<String>,
     /// Legacy alias for `identity` (older UI builds post this field).
@@ -145,7 +145,7 @@ where
 }
 
 /// POST /api/admin/sessions/revoke-user — force-logout EVERY session of an
-/// identity (IAM access key or external `provider:user_id`), on THIS instance
+/// identity (IAM access key or external `ext:<user uid>`), on THIS instance
 /// AND — via the synced revocation epoch — every other. The escape hatch when
 /// a key or cookie is compromised.
 pub async fn revoke_user_sessions(
@@ -158,6 +158,21 @@ pub async fn revoke_user_sessions(
             "identity (or access_key_id) is required",
         ));
     };
+    let stored = match &state.config_db {
+        Some(db) => db
+            .lock()
+            .await
+            .get_user_by_access_key(&identity)
+            .ok()
+            .flatten()
+            .is_some(),
+        None => false,
+    };
+    if !revocation_target_is_valid(&identity, stored) {
+        return Err(AdminError::invalid(
+            "identity must be `ext:` and a user uid, or an access key id",
+        ));
+    }
 
     let outcome = revoke_identities_everywhere(&state, std::slice::from_ref(&identity)).await;
     audit_log("session_revoke_user", "admin", &identity, &headers);
@@ -182,10 +197,32 @@ pub async fn revoke_user_sessions(
     })))
 }
 
+/// Pure: a revoke-user target: `ext:` and a valid user uid, a stored access key
+/// id (`stored`; an old key may hold `:`), or an access key id without `:`.
+fn revocation_target_is_valid(identity: &str, stored: bool) -> bool {
+    if let Some(uid) = identity.strip_prefix("ext:") {
+        return crate::config_db::iam_merge::uid_is_valid(uid);
+    }
+    stored || (!identity.contains(':') && crate::iam::keygen::access_key_id_is_valid(identity))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::api::admin::SyncPush;
+
+    #[test]
+    fn a_revoke_target_is_a_user_uid_or_an_access_key() {
+        assert!(revocation_target_is_valid(
+            "ext:e-0123456789abcdef0123456789abcdef",
+            false
+        ));
+        assert!(revocation_target_is_valid("AKIAREVOKED", false));
+        assert!(revocation_target_is_valid("old:key", true));
+        for bad in ["ext:nope", "corp:7", "old:key", "", "a b"] {
+            assert!(!revocation_target_is_valid(bad, false), "{bad:?}");
+        }
+    }
     use crate::config_db::ConfigDb;
     use crate::session::{AuthMethod, SessionKind, SessionStore};
     use std::sync::atomic::{AtomicBool, Ordering};

@@ -102,6 +102,7 @@ iam_mutators! {
     #[allow(clippy::too_many_arguments)]
     fn provision_external_user(&self, name: &str, access_key_id: &str, secret_access_key: &str, subject: &SignInSubject, email: Option<&str>, display_name: Option<&str>, raw_claims: Option<&serde_json::Value>, email_verified: bool) -> Result<(IamUser, ExternalIdentity), ConfigDbError>;
     fn add_sign_in_memberships(&self, user_id: i64, group_ids: &[i64]) -> Result<(), ConfigDbError>;
+    fn replace_stand_in_key(&self, user_id: i64, access_key_id: &str, secret_access_key: &str) -> Result<bool, ConfigDbError>;
     fn apply_iam_reconcile(&self, diff: &IamDiff, current: &CurrentIam, bind: Option<&super::declarative::DeclaredNames>) -> Result<ReconcileStats, ConfigDbError>;
     fn restore_iam(&self, backup: &IamBackup, mode: IamRestoreMode, bootstrap: Option<&BootstrapPair<'_>>, keep_credential: Option<super::restore::KeepCredential<'_>>) -> Result<ImportResult, ConfigDbError>;
     fn restore_held_row(&self, key: &str) -> Result<Option<String>, ConfigDbError>;

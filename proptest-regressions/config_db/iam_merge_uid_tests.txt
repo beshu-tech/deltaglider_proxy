@@ -6,3 +6,5 @@
 # everyone who runs the test benefits from these saved cases.
 cc 15dfe0afc37c331ba4645ae0b359c7809dd26ef957a8675ba3aa4923f6f98f96 # shrinks to ops = [Rollout(0, 1)]
 cc 900ceccc2becacbc6f7a6b5d8cfce4d4a86726e2f2ad55860c872b2a8f3f09a2 # shrinks to ops = [Rollout(0, 1), Wipe(1), Rollout(0, 0)]
+cc 4cba70ec86e66b1611e6f36145f3d719bc16a2c4d62faa7a876b89a3df2aee2e # shrinks to ops = [SignIn(2, 0), SignIn(0, 0)]
+cc 819a02fa678c3c5647d0b01da3e857002305af81ab01fd63e4775df506951215 # shrinks to ops = [SignIn(0, 0), SignIn(1, 0)]

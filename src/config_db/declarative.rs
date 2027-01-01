@@ -65,7 +65,8 @@ impl ConfigDb {
         delete_rows(&tx, diff, &mut stats)?;
         let group_name_to_id = upsert_groups(&tx, diff, current, &mut stats)?;
         let provider_name_to_id = upsert_providers(&tx, diff, current, &mut stats)?;
-        upsert_users(&tx, diff, &group_name_to_id, &mut stats)?;
+        let plan = plan_external_import(&tx, diff, current)?;
+        upsert_users(&tx, diff, &group_name_to_id, &plan, &mut stats)?;
         replace_mapping_rules(
             &tx,
             diff,
@@ -74,7 +75,8 @@ impl ConfigDb {
             &group_name_to_id,
             &mut stats,
         )?;
-        upsert_external_identities(&tx, diff, current, &provider_name_to_id, &mut stats)?;
+        upsert_external_identities(&tx, diff, current, &provider_name_to_id, &plan, &mut stats)?;
+        stats.import_refused = plan.refusals;
         if let Some(names) = bind {
             bind_uids_to_names(&tx, names)?;
         }
@@ -112,8 +114,14 @@ pub(super) fn bind_uids_to_names(
         ("groups", &names.groups),
         ("auth_providers", &names.providers),
     ] {
+        // A sign-in-created user keeps the uid of its link: it never moves.
+        let only = if table == "users" {
+            " WHERE auth_source <> 'external'"
+        } else {
+            ""
+        };
         let rows: Vec<(i64, String, String)> = tx
-            .prepare(&format!("SELECT id, name, uid FROM {table}"))?
+            .prepare(&format!("SELECT id, name, uid FROM {table}{only}"))?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<Result<_, _>>()?;
         let moves: Vec<(i64, String, String)> = rows
@@ -355,6 +363,7 @@ fn upsert_users(
     tx: &rusqlite::Connection,
     diff: &IamDiff,
     group_name_to_id: &HashMap<String, i64>,
+    plan: &ExternalImportPlan,
     stats: &mut ReconcileStats,
 ) -> Result<(), ConfigDbError> {
     // ── 7. Create + update users. Resolve `groups` names via the
@@ -362,17 +371,22 @@ fn upsert_users(
     //      row verbatim (default 'local' when the YAML was silent) so
     //      a full-IAM round-trip restores OAuth rows as external (#71).
     for u in &diff.users_to_create {
+        if plan.refused_users.contains(&u.name) {
+            continue;
+        }
         // The diff refused it already; a create never stores a secret that may not sign.
         crate::iam::UsableSecret::new(u.secret_access_key.as_str())?;
+        // NULL uid = the insert trigger's random uid (a local user).
         tx.execute(
-            "INSERT INTO users (name, access_key_id, secret_access_key, enabled, auth_source) \
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO users (name, access_key_id, secret_access_key, enabled, auth_source, uid) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 u.name,
                 u.access_key_id,
                 u.secret_access_key,
                 u.enabled as i32,
                 u.auth_source.clone().unwrap_or_else(|| "local".into()),
+                plan.uids.get(&u.name),
             ],
         )?;
         let uid = tx.last_insert_rowid();
@@ -482,6 +496,7 @@ fn upsert_external_identities(
     diff: &IamDiff,
     current: &CurrentIam,
     provider_name_to_id: &HashMap<String, i64>,
+    plan: &ExternalImportPlan,
     stats: &mut ReconcileStats,
 ) -> Result<(), ConfigDbError> {
     // ── 9. Upsert OAuth login bindings (#71). Keyed by
@@ -514,7 +529,10 @@ fn upsert_external_identities(
                 user_name_to_id.insert(u.name.clone(), uid);
             }
         }
-        for ident in &diff.external_identities {
+        for (i, ident) in diff.external_identities.iter().enumerate() {
+            if plan.refused_links.contains(&i) {
+                continue;
+            }
             let Some(uid) = user_name_to_id.get(&ident.user) else {
                 // Validation rejects unknown refs; defensive skip keeps
                 // a restore applying even if a binding names a user the
@@ -529,34 +547,17 @@ fn upsert_external_identities(
                 .as_ref()
                 .map(|v| serde_json::to_string(v).unwrap_or_default());
             let verified = ident.email_verified.unwrap_or(false);
-            // Idempotency: only count (and write) a binding whose stored
-            // row differs. Re-applying an unchanged lossless export must
-            // stay a no-op — the docstring promises it.
+            // Facts are written only with a new link: a stored link on this
+            // user keeps its facts (the plan refused one on another user).
             let issuer = IssuerId::parse(&ident.issuer);
-            if external_identity_matches(
-                tx,
-                *pid,
-                &issuer,
-                &ident.subject,
-                *uid,
-                ident.email.as_deref(),
-                ident.display_name.as_deref(),
-                claims_json.as_deref(),
-                verified,
-            )? {
+            if link_exists(tx, *pid, &issuer, &ident.subject)? {
                 continue;
             }
             tx.execute(
                 "INSERT INTO external_identities \
                  (user_id, provider_id, external_sub, email, display_name, raw_claims, \
                  email_verified, issuer) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
-                 ON CONFLICT(provider_id, issuer, external_sub) DO UPDATE SET \
-                   user_id = excluded.user_id, \
-                   email = excluded.email, \
-                   display_name = excluded.display_name, \
-                   raw_claims = excluded.raw_claims, \
-                   email_verified = excluded.email_verified",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![
                     uid,
                     pid,
@@ -683,48 +684,175 @@ fn query_user_id_by_access_key(
     .map_err(ConfigDbError::from)
 }
 
-/// True when the stored external identity for `(provider_id, subject)` already
-/// equals the incoming fields — the reconcile then skips the write so a
-/// re-apply of an unchanged full-IAM export stays a true no-op.
-#[allow(clippy::too_many_arguments)]
-fn external_identity_matches(
+/// True when a link with this key exists, on any user.
+fn link_exists(
     tx: &rusqlite::Connection,
     provider_id: i64,
     issuer: &IssuerId,
     subject: &str,
-    user_id: i64,
-    email: Option<&str>,
-    display_name: Option<&str>,
-    raw_claims: Option<&str>,
-    email_verified: bool,
 ) -> Result<bool, ConfigDbError> {
-    let existing = tx
-        .query_row(
-            "SELECT user_id, email, display_name, raw_claims, email_verified \
-             FROM external_identities \
-             WHERE provider_id = ?1 AND issuer = ?2 AND external_sub = ?3",
-            params![provider_id, issuer.as_str(), subject],
-            |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, Option<String>>(1)?,
-                    r.get::<_, Option<String>>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                    r.get::<_, i64>(4)? != 0,
-                ))
-            },
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM external_identities \
+         WHERE provider_id = ?1 AND issuer = ?2 AND external_sub = ?3)",
+        params![provider_id, issuer.as_str(), subject],
+        |r| r.get(0),
+    )?)
+}
+
+impl ConfigDb {
+    /// `plan_external_import` on the live DB: its refusal lines.
+    pub fn external_import_refusals(
+        &self,
+        diff: &IamDiff,
+        current: &CurrentIam,
+    ) -> Result<Vec<String>, ConfigDbError> {
+        Ok(plan_external_import(&self.conn, diff, current)?.refusals)
+    }
+}
+
+/// What the GUI full-IAM import does with its external users and links.
+#[derive(Debug, Default)]
+pub(crate) struct ExternalImportPlan {
+    /// External users the import does not create (by name).
+    pub refused_users: HashSet<String>,
+    /// Links the import does not write (index in `IamDiff::external_identities`).
+    pub refused_links: HashSet<usize>,
+    /// The uid of each external user the import creates: `ext_uid` of its smallest link key.
+    pub uids: HashMap<String, String>,
+    /// One line per refusal, for the summary.
+    pub refusals: Vec<String>,
+}
+
+/// THE rule of the GUI full-IAM import for external rows: a new external user
+/// takes `ext_uid(kmin)` of its links in the file. A new external user with no
+/// link, a link key listed twice, a link that another user holds, or a uid
+/// that another row holds is refused and listed; the import goes on. A
+/// provider the import creates has no uid yet: its links have no holder.
+pub(crate) fn plan_external_import(
+    conn: &rusqlite::Connection,
+    diff: &IamDiff,
+    current: &CurrentIam,
+) -> Result<ExternalImportPlan, ConfigDbError> {
+    let mut plan = ExternalImportPlan::default();
+    let provider_uid = |name: &str| -> Result<Option<(i64, String)>, ConfigDbError> {
+        Ok(conn
+            .query_row(
+                "SELECT id, uid FROM auth_providers WHERE name = ?1",
+                [name],
+                |r| Ok((r.get(0)?, r.get::<_, Option<String>>(1)?)),
+            )
+            .optional()?
+            .and_then(|(id, uid)| uid.map(|u| (id, u))))
+    };
+    let links = &diff.external_identities;
+    let key_of = |i: usize| {
+        let l = &links[i];
+        (
+            l.provider.clone(),
+            IssuerId::parse(&l.issuer).as_str().to_string(),
+            l.subject.clone(),
         )
-        .optional()?;
-    Ok(match existing {
-        Some((u, e, d, c, v)) => {
-            u == user_id
-                && e == email.map(str::to_string)
-                && d == display_name.map(str::to_string)
-                && c == raw_claims.map(str::to_string)
-                && v == email_verified
+    };
+    let mut seen: HashMap<(String, String, String), usize> = HashMap::new();
+    for i in 0..links.len() {
+        *seen.entry(key_of(i)).or_default() += 1;
+    }
+    // The user that holds each link now (by id), if its provider exists.
+    let mut holder: Vec<Option<i64>> = Vec::with_capacity(links.len());
+    let mut full_key: Vec<Option<(String, String, String)>> = Vec::with_capacity(links.len());
+    for i in 0..links.len() {
+        let (provider, issuer, sub) = key_of(i);
+        match provider_uid(&provider)? {
+            Some((pid, puid)) => {
+                holder.push(
+                    conn.query_row(
+                        "SELECT user_id FROM external_identities \
+                         WHERE provider_id = ?1 AND issuer = ?2 AND external_sub = ?3",
+                        params![pid, issuer, sub],
+                        |r| r.get(0),
+                    )
+                    .optional()?,
+                );
+                full_key.push(Some((puid, issuer, sub)));
+            }
+            None => {
+                holder.push(None);
+                full_key.push(None);
+            }
         }
-        None => false,
-    })
+    }
+    let mut user_ids: HashMap<&str, i64> = current
+        .users
+        .iter()
+        .filter(|u| !diff.users_to_delete.iter().any(|(id, _)| *id == u.id))
+        .map(|u| (u.name.as_str(), u.id))
+        .collect();
+    for (id, u) in &diff.users_to_update {
+        user_ids.insert(u.name.as_str(), *id);
+    }
+    for u in diff
+        .users_to_create
+        .iter()
+        .filter(|u| u.auth_source.as_deref() == Some("external"))
+    {
+        let mine: Vec<usize> = (0..links.len())
+            .filter(|i| links[*i].user == u.name)
+            .collect();
+        let why = if mine.is_empty() {
+            Some("it has no sign-in link in the file".to_string())
+        } else if mine.iter().any(|i| seen[&key_of(*i)] > 1) {
+            Some("one of its sign-in links is listed twice".to_string())
+        } else if mine.iter().any(|i| holder[*i].is_some()) {
+            Some("another user holds one of its sign-in links".to_string())
+        } else {
+            let kmin = mine.iter().filter_map(|i| full_key[*i].clone()).min();
+            match kmin {
+                Some((puid, issuer, sub)) => {
+                    let uid = super::iam_merge::ext_uid(&puid, &issuer, &sub);
+                    let taken: bool = conn.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM users WHERE uid = ?1)",
+                        [&uid],
+                        |r| r.get(0),
+                    )?;
+                    if taken {
+                        Some(format!("another user holds its identity {uid}"))
+                    } else {
+                        plan.uids.insert(u.name.clone(), uid);
+                        None
+                    }
+                }
+                // Every link is on a provider this import creates: the uid comes at the apply.
+                None => None,
+            }
+        };
+        if let Some(why) = why {
+            plan.refusals
+                .push(format!("user '{}' is not imported: {why}", u.name));
+            plan.refused_users.insert(u.name.clone());
+        }
+    }
+    for i in 0..links.len() {
+        let l = &links[i];
+        if plan.refused_users.contains(&l.user) {
+            plan.refused_links.insert(i);
+            continue;
+        }
+        let why = if seen[&key_of(i)] > 1 {
+            Some("it is listed twice")
+        } else if holder[i].is_some_and(|h| user_ids.get(l.user.as_str()) != Some(&h)) {
+            Some("another user holds it")
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            plan.refusals.push(format!(
+                "sign-in link {} of provider '{}' for user '{}' is not imported: {why}",
+                l.subject, l.provider, l.user
+            ));
+            plan.refused_links.insert(i);
+        }
+    }
+    Ok(plan)
 }
 
 #[cfg(test)]

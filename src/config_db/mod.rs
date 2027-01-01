@@ -777,7 +777,7 @@ impl ConfigDb {
         })
     }
 
-    /// Revoke every session of `identity` (access_key_id or `provider:user_id`)
+    /// Revoke every session of `identity` (access_key_id or `ext:<user uid>`)
     /// created at or before `now`. Monotonic MAX-upsert so a later revocation
     /// never moves the epoch backward. Synced cross-instance via `merge_iam_from`.
     pub fn revoke_identity_sessions(&self, identity: &str, now: i64) -> Result<(), ConfigDbError> {
@@ -1171,10 +1171,11 @@ fn step_v30_to_v31(tx: &Connection) -> Result<(), ConfigDbError> {
 }
 
 /// The rule of a stored `uid` (users, groups, providers): 32 lowercase hex
-/// (a random uid), or `n-` + 32 lowercase hex (a uid derived from a name).
+/// (a random uid), `n-` + 32 lowercase hex (a uid derived from a name), or
+/// `e-` + 32 lowercase hex (a user that a sign-in created, `iam_merge::ext_uid`).
 pub(crate) const UID_CHECK: &str = "uid IS NULL \
     OR (length(uid) = 32 AND uid NOT GLOB '*[^0-9a-f]*') \
-    OR (length(uid) = 34 AND substr(uid, 1, 2) = 'n-' AND substr(uid, 3) NOT GLOB '*[^0-9a-f]*')";
+    OR (length(uid) = 34 AND substr(uid, 1, 2) IN ('n-', 'e-') AND substr(uid, 3) NOT GLOB '*[^0-9a-f]*')";
 
 /// v31 -> v32: users, groups and providers get a `uid`, the identity the sync
 /// merge matches on. Every existing row takes the uid of its name
@@ -1274,6 +1275,38 @@ CREATE TRIGGER trg_external_identities_mtime_upd AFTER UPDATE ON external_identi
 /// ([`LINK_ISSUER_SQL`]), and the IAM mode of the node that writes the file
 /// (`sync_state.iam_mode`, NULL until a node records it).
 fn step_v32_to_v33(tx: &Connection) -> Result<(), ConfigDbError> {
+    // Sign-in users get their uid from the link from v33 on; older rows are
+    // deleted on every file, so no merge sees two uids for one person.
+    tx.execute_batch(
+        "DELETE FROM main.external_identities WHERE user_id IN \
+           (SELECT id FROM main.users WHERE auth_source = 'external');
+         DELETE FROM main.permissions WHERE user_id IN \
+           (SELECT id FROM main.users WHERE auth_source = 'external');
+         DELETE FROM main.group_members WHERE user_id IN \
+           (SELECT id FROM main.users WHERE auth_source = 'external');
+         DELETE FROM main.users WHERE auth_source = 'external';
+         DELETE FROM main.iam_held_rows WHERE source_table IN \
+           ('users', 'group_members', 'permissions', 'external_identities');
+         DELETE FROM main.session_revocations;",
+    )?;
+    let reserved: Vec<(i64, String, String)> = {
+        let mut stmt = tx.prepare(
+            "SELECT id, name, access_key_id FROM main.users WHERE substr(access_key_id, 1, 4) = 'ext:'",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        rows.collect::<Result<_, _>>()?
+    };
+    for (id, name, key) in reserved {
+        // Same result on every node: keep sync_mtime (the update trigger skips a changed value).
+        tx.execute(
+            "UPDATE main.users SET access_key_id = ?1, sync_mtime = sync_mtime - 1 WHERE id = ?2",
+            rusqlite::params![iam_merge::duplicate_key_stand_in(&name, &key), id],
+        )?;
+        tx.execute(
+            "UPDATE main.users SET sync_mtime = sync_mtime + 1 WHERE id = ?1",
+            [id],
+        )?;
+    }
     tx.execute_batch(LINK_ISSUER_SQL)?;
     tx.execute_batch(
         "ALTER TABLE main.sync_state ADD COLUMN iam_mode TEXT \
@@ -1382,6 +1415,9 @@ impl std::fmt::Display for ConfigDbError {
             Self::InvalidSecret(why) => write!(f, "{why}"),
             Self::RollbackRefused { detail } => {
                 write!(f, "{detail}: refusing it as a rollback")
+            }
+            Self::MergeRefused { row } if row.starts_with(iam_merge::LINK_CONFLICT_REFUSED) => {
+                write!(f, "the IAM merge is refused: {row}; the copy is not merged")
             }
             Self::MergeRefused { row } => write!(
                 f,
@@ -2004,7 +2040,8 @@ mod tests {
         assert_eq!(users.len(), 1);
         assert_eq!(users[0].name, "dana");
         assert_eq!(users[0].group_ids.len(), 1);
-        assert_eq!(db.session_revoked_since("AKDANA000001").unwrap(), Some(7));
+        // The v33 step clears every revocation (their identities changed form).
+        assert_eq!(db.session_revoked_since("AKDANA000001").unwrap(), None);
         let uid = |t: &str| -> String {
             db.conn
                 .query_row(&format!("SELECT uid FROM {t}"), [], |r| r.get(0))

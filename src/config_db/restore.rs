@@ -77,6 +77,26 @@ fn local_auth_source() -> String {
     "local".to_string()
 }
 
+/// Pure: why a backup user is not restored. A user that a sign-in created
+/// needs its `e-` uid (older backups have none: the person signs in again); a
+/// local user cannot hold one; a key in the revocation namespace is refused. A
+/// stand-in key is restored as it is (it authenticates nothing).
+fn restore_user_refusal(auth_source: &str, uid: Option<&str>, key: &str) -> Option<&'static str> {
+    let signed_in = uid.is_some_and(|u| u.starts_with("e-"));
+    if auth_source == "external" && !signed_in {
+        return Some(
+            "a user that a sign-in created needs its sign-in uid; the person signs in again",
+        );
+    }
+    if auth_source != "external" && signed_in {
+        return Some("a local user cannot hold a sign-in uid");
+    }
+    if key.starts_with("ext:") {
+        return Some("an access key id cannot start with `ext:`");
+    }
+    None
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct BackupGroup {
@@ -520,6 +540,16 @@ fn restore_on(
             result.users_skipped += 1;
             continue;
         }
+        if let Some(why) =
+            restore_user_refusal(&bu.auth_source, bu.uid.as_deref(), &bu.access_key_id)
+        {
+            tracing::warn!("Skipping user '{}': {why}", bu.name);
+            result.users_skipped += 1;
+            result
+                .other_identities
+                .push(format!("user {} in the backup is skipped: {why}", bu.name));
+            continue;
+        }
         if bootstrap_key == Some(bu.access_key_id.as_str()) {
             tracing::warn!(
                 "Skipping user '{}': access key conflicts with bootstrap credentials",
@@ -849,6 +879,26 @@ fn link_issuer(ident: &ExternalIdentity, backup_provider_issuer: Option<&str>) -
 mod tests {
     use super::*;
     use crate::api::admin::row_version::CheckedRow;
+
+    /// A restore keeps the uid namespaces apart and refuses a key in the revocation namespace.
+    #[test]
+    fn a_restore_refuses_a_user_outside_its_uid_namespace() {
+        let e = "e-0123456789abcdef0123456789abcdef";
+        assert!(super::restore_user_refusal("external", Some(e), "AKEXT0000000001").is_none());
+        assert!(super::restore_user_refusal("external", None, "AKEXT0000000001").is_some());
+        assert!(super::restore_user_refusal(
+            "external",
+            Some("n-0123456789abcdef0123456789abcdef"),
+            "AK1"
+        )
+        .is_some());
+        assert!(super::restore_user_refusal("local", Some(e), "AKLOCAL00000001").is_some());
+        assert!(super::restore_user_refusal("local", None, "ext:e-0123").is_some());
+        assert!(
+            super::restore_user_refusal("local", None, "DISABLED-DUPLICATE-0123456789abcdef")
+                .is_none()
+        );
+    }
 
     fn perm() -> Permission {
         Permission {
@@ -1407,7 +1457,8 @@ mod tests {
             "version": 2,
             "users": [
                 { "id": 4, "name": "dana", "access_key_id": "AKDANA", "secret_access_key": "s",
-                  "enabled": true, "permissions": [], "group_ids": [], "auth_source": "external" },
+                  "enabled": true, "permissions": [], "group_ids": [], "auth_source": "external",
+                  "uid": "e-0123456789abcdef0123456789abcdef" },
                 { "id": 5, "name": "ci-uploader", "access_key_id": "AKCI", "secret_access_key": "s",
                   "enabled": true, "permissions": [], "group_ids": [] }
             ],

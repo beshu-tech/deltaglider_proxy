@@ -241,11 +241,33 @@ pub(crate) fn split_uid(name: &str, access_key_id: &str) -> String {
     uid_of(&["users-split", name, access_key_id])
 }
 
-/// Pure: a valid stored uid: 32 lowercase hex, or `n-` + 32 lowercase hex (the
-/// rule of the schema CHECK).
+/// Pure: the uid of the user that a sign-in creates: `e-` + 32 hex over its
+/// link key (provider uid, issuer, subject). Every node derives the same uid.
+pub(crate) fn ext_uid(provider_uid: &str, issuer: &str, sub: &str) -> String {
+    let n = uid_of(&["users-ext", provider_uid, issuer, sub]);
+    format!("e-{}", &n[2..])
+}
+
+/// Pure: the name of the user that a sign-in creates: the display name, cut to
+/// fit, then `-` + 12 hex of sha256(uid). A function of the identity.
+pub(crate) fn ext_name(head: &str, uid: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let suffix = format!("-{}", &hex::encode(Sha256::digest(uid.as_bytes()))[..12]);
+    let keep = crate::names::NAME_MAX_LEN.saturating_sub(suffix.chars().count());
+    let head: String = head.chars().take(keep).collect();
+    format!("{head}{suffix}")
+}
+
+fn is_hex32(t: &str) -> bool {
+    t.len() == 32 && t.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Pure: a valid stored uid: 32 lowercase hex, or `n-` or `e-` + 32 lowercase
+/// hex (the rule of the schema CHECK).
 pub(crate) fn uid_is_valid(uid: &str) -> bool {
-    let hex = |t: &str| t.len() == 32 && t.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-    hex(uid) || uid.strip_prefix("n-").is_some_and(hex)
+    is_hex32(uid)
+        || uid.strip_prefix("n-").is_some_and(is_hex32)
+        || uid.strip_prefix("e-").is_some_and(is_hex32)
 }
 
 /// The `sync_generation` of `schema` (`main` or an attached DB). `0` when
@@ -509,7 +531,7 @@ pub struct MergeConflict {
     pub table: &'static str,
     /// Human-readable row name for the audit line (never a secret or an IdP subject).
     pub target: String,
-    /// "local", "remote", "deleted", "renamed" (split), "name-taken", "disabled"
+    /// "local", "remote", "deleted", "renamed" (split), "name-taken", "stand-in-key"
     /// (lost its access key to another user) or "held".
     pub resolution: &'static str,
 }
@@ -1063,8 +1085,9 @@ impl MergeOutcome {
 
     /// THE local user ids whose sessions end. Rule 1 owns id moves: every on-disk id whose
     /// holder uid changes or goes. Rule 2: a person of this node's side (the disk file in
-    /// a rebase) renamed (split, `resolve_unique`), disabled, or linked to a provider whose
-    /// name or issuer changed.
+    /// a rebase) renamed (split, `resolve_unique`), disabled, with another access key (a
+    /// stand-in, or the peer's key of one person's first sign-in on two nodes; the
+    /// session holds the old key), or linked to a provider whose name or issuer changed.
     fn stale_user_ids(&self, new_ids: Option<&HashMap<String, i64>>) -> Vec<i64> {
         let (remote, merged) = (&self.remote, &self.merged);
         let holder: HashMap<i64, &String> = new_ids
@@ -1119,6 +1142,7 @@ impl MergeOutcome {
                     (col(m, "name") == col(e, "name") || Some(col(m, "name")) == peer_name)
                         && !(col(e, "enabled") == Some(Value::Integer(1))
                             && col(m, "enabled") != Some(Value::Integer(1)))
+                        && col(m, "access_key_id") == col(e, "access_key_id")
                 });
             if !kept || linked.contains(uid) {
                 out.push(old);
@@ -1224,7 +1248,11 @@ fn move_uid(snap: &mut Snapshot, parent: Parent, old: &str, new: &str) {
 pub(crate) fn duplicate_key_stand_in(name: &str, access_key_id: &str) -> String {
     use sha2::{Digest, Sha256};
     let h = Sha256::digest(format!("{name}\u{1f}{access_key_id}").as_bytes());
-    format!("DISABLED-DUPLICATE-{}", &hex::encode(h)[..16])
+    format!(
+        "{}{}",
+        crate::iam::keygen::STAND_IN_KEY_PREFIX,
+        &hex::encode(h)[..16]
+    )
 }
 
 /// Pure: the name a user takes when another user holds its name:
@@ -1250,6 +1278,7 @@ pub(crate) fn access_key_suffixed_name(
 /// lacks the uid), so no other node holds it, and the remote row keeps the
 /// uid that other nodes already hold. Without a base file, an equal
 /// `created_at` means one user whose key changed (a rotation), not two users.
+/// Rows that a sign-in created (`auth_source = 'external'`) are never split.
 /// A split uid that a row already holds on either side refuses the merge.
 fn split_same_uid_users(
     base: &Snapshot,
@@ -1265,7 +1294,10 @@ fn split_same_uid_users(
     let b = base.get("users").unwrap_or(&empty);
     for (uid, le) in &l {
         let Some(re) = r.get(uid) else { continue };
-        if b.contains_key(uid) {
+        // A sign-in-created row is one person on every node (its uid is the
+        // hash of its link key): two keys are one user's concurrent first sign-ins.
+        let external = |e: &Entity| text(e.row.get("auth_source")) == "external";
+        if b.contains_key(uid) || (external(le) && external(re)) {
             continue;
         }
         let (lak, rak) = (
@@ -1413,11 +1445,12 @@ fn resolve_unique(merged: &mut Merged, conflicts: &mut Vec<MergeConflict>) {
                 "access_key_id".into(),
                 Value::Text(duplicate_key_stand_in(&loser, &ak)),
             );
-            e.row.insert("enabled".into(), Value::Integer(0));
             conflicts.push(MergeConflict {
                 table: "users",
-                target: format!("{loser} (disabled; its access key stays with {winner})"),
-                resolution: "disabled",
+                target: format!(
+                    "{loser} (its access key stays with {winner}; {loser} has no key until it gets a new one)"
+                ),
+                resolution: "stand-in-key",
             });
         }
     }
@@ -1473,6 +1506,7 @@ fn merge_with(
         );
         merged.insert(spec.table, t);
     }
+    settle_link_owners(&base, &local, &remote, &mut merged, &mut conflicts)?;
 
     // Drop rows whose referenced row is gone (what ON DELETE CASCADE would do).
     let present: HashMap<Parent, HashSet<String>> =
@@ -1513,6 +1547,66 @@ fn merge_with(
     );
     out.moved = moved;
     Ok(out)
+}
+
+/// The [`MergeConflict::resolution`] of a sign-in link that two sides put on two users.
+pub(crate) const LINK_CONFLICT: &str = "link-conflict";
+/// The start of the [`ConfigDbError::MergeRefused`] row of such a link with no owner.
+pub(crate) const LINK_CONFLICT_REFUSED: &str = "sign-in link ";
+
+/// A link that both sides set on two different users (created on both sides,
+/// or moved on both sides against the base) goes to the user `ext_uid(k)`;
+/// with no such user the merge is refused. A link moved on one side only
+/// merges column by column.
+fn settle_link_owners(
+    base: &Snapshot,
+    local: &Snapshot,
+    remote: &Snapshot,
+    merged: &mut Merged,
+    conflicts: &mut Vec<MergeConflict>,
+) -> Result<(), ConfigDbError> {
+    let owner = |snap: &Snapshot, key: &str| {
+        snap.get(LOGIN_TABLE)
+            .and_then(|t| t.get(key))
+            .map(|e| text(e.row.get("user_id")))
+    };
+    let users: HashSet<String> = merged
+        .get("users")
+        .map(|t| t.keys().cloned().collect())
+        .unwrap_or_default();
+    let Some(links) = merged.get_mut(LOGIN_TABLE) else {
+        return Ok(());
+    };
+    for (key, (e, _)) in links.iter_mut() {
+        let (Some(l), Some(r)) = (owner(local, key), owner(remote, key)) else {
+            continue;
+        };
+        let b = owner(base, key);
+        if l == r || b.as_ref().is_some_and(|b| *b == l || *b == r) {
+            continue;
+        }
+        let target = ext_uid(
+            &text(e.row.get("provider_id")),
+            &text(e.row.get("issuer")),
+            &text(e.row.get("external_sub")),
+        );
+        let sub = text(e.row.get("external_sub"));
+        if !users.contains(&target) {
+            return Err(ConfigDbError::MergeRefused {
+                row: format!(
+                    "{LINK_CONFLICT_REFUSED}{sub} is on user {l} on this node and on user {r} on a peer, \
+                     and no user {target} exists"
+                ),
+            });
+        }
+        e.row.insert("user_id".into(), Value::Text(target.clone()));
+        conflicts.push(MergeConflict {
+            table: LOGIN_TABLE,
+            target: format!("sign-in link {sub} (on users {l} and {r}) is now on user {target}"),
+            resolution: LINK_CONFLICT,
+        });
+    }
+    Ok(())
 }
 
 /// Pure: the id each merged row gets. Remote id when the remote has the row;
@@ -2876,58 +2970,6 @@ mod merge_identity_tests {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 
-    /// Two IdP people whose first login lands on two nodes inside one poll
-    /// window both get the user name "Alex", pending at the v32 upgrade, so the
-    /// backfill gives both rows one uid. The merge splits them: two users.
-    #[test]
-    fn two_idp_people_with_one_display_name_stay_two_users() {
-        let backfilled = |db: &ConfigDb| {
-            db.conn
-                .execute(
-                    "UPDATE users SET uid = ?1 WHERE name = 'Alex'",
-                    [n_uid("users", "Alex")],
-                )
-                .unwrap();
-        };
-        let t = trio(seed_okta);
-        let local = open(&t.local);
-        let p = local.get_auth_provider_by_name("okta").unwrap().unwrap().id;
-        let x = local
-            .create_external_user("Alex", "AKALEXX000001", "sx")
-            .unwrap();
-        local
-            .create_external_identity(x.id, p, "sub-x", None, None, None, true)
-            .unwrap();
-        backfilled(&local);
-        {
-            let remote = open(&t.remote);
-            let y = remote
-                .create_external_user("Alex", "AKALEXY000001", "sy")
-                .unwrap();
-            remote
-                .create_external_identity(y.id, p, "sub-y", None, None, None, true)
-                .unwrap();
-            backfilled(&remote);
-        }
-        local
-            .merge_iam_from(&t.remote, Some(&t.base), PASS, 0)
-            .unwrap();
-        let ix = local.find_link_for_tests(p, "sub-x").unwrap().unwrap();
-        let iy = local.find_link_for_tests(p, "sub-y").unwrap().unwrap();
-        assert_ne!(
-            ix.user_id, iy.user_id,
-            "two IdP subjects are bound to one IAM user after the merge"
-        );
-        let key = |id: i64| local.get_user_by_id(id).unwrap().access_key_id;
-        assert_eq!(key(ix.user_id), "AKALEXX000001");
-        assert_eq!(key(iy.user_id), "AKALEXY000001");
-        // One row keeps the name; the other takes a suffixed name.
-        let n = names(&local);
-        assert_eq!(n.len(), 2);
-        assert_eq!(n[0], "Alex");
-        assert!(n[1].starts_with("Alex-"), "{n:?}");
-    }
-
     /// A key rotation (the old key leaked) on node A and a later permission
     /// edit of the same user on node B: row-level last-writer-wins keeps B's
     /// whole row, so the LEAKED key and secret come back and work again.
@@ -3026,9 +3068,10 @@ mod merge_identity_tests {
 
     /// Two nodes give one access key to two users (two rotations to one
     /// imported key): the key is unique, so one row must give it up. The newer
-    /// row is disabled, never deleted: its name, permissions and memberships stay.
+    /// row gets a stand-in key and stays enabled, never deleted: its name,
+    /// permissions and memberships stay.
     #[test]
-    fn a_duplicate_access_key_disables_the_newer_user_and_keeps_it() {
+    fn a_duplicate_access_key_gives_the_newer_user_a_stand_in_key() {
         let t = trio(|db| {
             db.create_user("u1", "AKU1000000001", "s1", true, &[])
                 .unwrap();
@@ -3068,8 +3111,8 @@ mod merge_identity_tests {
         let u1 = users.iter().find(|u| u.name == "u1").unwrap();
         let u2 = users.iter().find(|u| u.name == "u2").unwrap();
         assert!(u1.enabled && u1.access_key_id == "AKSHARED00001");
-        assert!(!u2.enabled, "the newer holder of the key must be disabled");
-        assert_ne!(u2.access_key_id, "AKSHARED00001");
+        assert!(u2.enabled, "the merge never writes enabled");
+        assert!(crate::iam::keygen::is_stand_in_key(&u2.access_key_id));
         assert_eq!(u2.permissions[0].resources, vec!["a/*"]);
         assert!(
             report
@@ -3279,3 +3322,7 @@ mod login_unit_tests;
 #[cfg(test)]
 #[path = "iam_merge_uid_tests.rs"]
 mod uid_tests;
+
+#[cfg(test)]
+#[path = "ext_identity_tests.rs"]
+mod ext_identity_tests;

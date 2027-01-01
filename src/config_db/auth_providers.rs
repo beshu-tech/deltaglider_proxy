@@ -976,13 +976,15 @@ impl ConfigDb {
         Ok(tx.last_insert_rowid())
     }
 
-    /// First OAuth login: create the external user AND its identity link as
-    /// one unit. A failed identity insert leaves no user behind (an orphan
-    /// user has no identity, so the next login would create another one).
+    /// First sign-in of a link key: the user and its link as one unit. The user
+    /// takes `ext_uid` of the key and `ext_name(display, uid)`, so every node makes
+    /// the same row. A row that already holds the uid is the person's row: an
+    /// external row with no link is linked again (re-attach); any other holder,
+    /// and a name that another row holds, refuses (`Refused`).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn provision_external_user(
         &self,
-        name: &str,
+        display: &str,
         access_key_id: &str,
         secret_access_key: &str,
         subject: &SignInSubject,
@@ -991,9 +993,43 @@ impl ConfigDb {
         raw_claims: Option<&serde_json::Value>,
         email_verified: bool,
     ) -> Result<(crate::iam::IamUser, ExternalIdentity), ConfigDbError> {
-        // A dropped `tx` (any `?` below) rolls both inserts back.
+        // A dropped `tx` (any `?` below) rolls every write back.
         let tx = self.savepoint()?;
-        let user_id = Self::insert_external_user(&tx, name, access_key_id, secret_access_key)?;
+        let provider_uid: Option<String> = tx.query_row(
+            "SELECT uid FROM auth_providers WHERE id = ?1",
+            params![subject.provider_id],
+            |r| r.get(0),
+        )?;
+        let provider_uid = provider_uid.ok_or_else(|| {
+            ConfigDbError::Refused("the sign-in provider has no sync identity".into())
+        })?;
+        let uid = super::iam_merge::ext_uid(&provider_uid, subject.issuer.as_str(), &subject.sub);
+        let holder: Option<(i64, String, String)> = tx
+            .query_row(
+                "SELECT id, auth_source, access_key_id FROM users WHERE uid = ?1",
+                params![uid],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let user_id = match holder {
+            None => {
+                Self::insert_signed_in_user(&tx, &uid, display, access_key_id, secret_access_key)?
+            }
+            // A stand-in key is replaced by the caller, after its disabled check.
+            Some((id, source, _)) => {
+                let links: i64 = tx.query_row(
+                    "SELECT count(*) FROM external_identities WHERE user_id = ?1",
+                    params![id],
+                    |r| r.get(0),
+                )?;
+                if source != "external" || links > 0 {
+                    return Err(ConfigDbError::Refused(format!(
+                        "user id {id} holds the identity of this sign-in"
+                    )));
+                }
+                id
+            }
+        };
         let ident_id = Self::insert_external_identity(
             &tx,
             user_id,
@@ -1011,6 +1047,67 @@ impl ConfigDb {
             self.get_user_by_id(user_id)?,
             self.get_external_identity(ident_id)?,
         ))
+    }
+
+    /// The INSERT of a user that a sign-in creates, with its uid and tagged name.
+    fn insert_signed_in_user(
+        tx: &rusqlite::Connection,
+        uid: &str,
+        display: &str,
+        access_key_id: &str,
+        secret_access_key: &str,
+    ) -> Result<i64, ConfigDbError> {
+        crate::iam::UsableSecret::new(secret_access_key)?;
+        let name = super::iam_merge::ext_name(display, uid);
+        let taken: bool = tx.query_row(
+            "SELECT count(*) > 0 FROM users WHERE name = ?1",
+            params![name],
+            |r| r.get(0),
+        )?;
+        if taken {
+            return Err(ConfigDbError::Refused(format!(
+                "another user holds the name {name}"
+            )));
+        }
+        tx.execute(
+            "INSERT INTO users (uid, name, access_key_id, secret_access_key, enabled, auth_source) \
+             VALUES (?1, ?2, ?3, ?4, 1, 'external')",
+            params![uid, name, access_key_id, secret_access_key],
+        )?;
+        Ok(tx.last_insert_rowid())
+    }
+
+    /// A user's stand-in key (it authenticates nothing) gets the new pair.
+    fn replace_key_in(
+        tx: &rusqlite::Connection,
+        user_id: i64,
+        access_key_id: &str,
+        secret_access_key: &str,
+    ) -> Result<(), ConfigDbError> {
+        crate::iam::UsableSecret::new(secret_access_key)?;
+        tx.execute(
+            "UPDATE users SET access_key_id = ?1, secret_access_key = ?2 WHERE id = ?3",
+            params![access_key_id, secret_access_key, user_id],
+        )?;
+        Ok(())
+    }
+
+    /// A sign-in of a user whose key is a stand-in: the user gets the new pair,
+    /// and `enabled` stays as it is. `false` when the key is not a stand-in.
+    pub(super) fn replace_stand_in_key(
+        &self,
+        user_id: i64,
+        access_key_id: &str,
+        secret_access_key: &str,
+    ) -> Result<bool, ConfigDbError> {
+        let key = self.get_user_by_id(user_id)?.access_key_id;
+        if !crate::iam::keygen::is_stand_in_key(&key) {
+            return Ok(false);
+        }
+        let tx = self.savepoint()?;
+        Self::replace_key_in(&tx, user_id, access_key_id, secret_access_key)?;
+        tx.commit()?;
+        Ok(true)
     }
 
     /// Add the groups of a sign-in as `sign-in` memberships; a row that exists stays as it is.

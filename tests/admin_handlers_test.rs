@@ -5365,7 +5365,8 @@ async fn a_refused_user_body_says_the_field_and_the_rule() {
         ),
         (
             json!({ "name": "ok-name", "access_key_id": "AB" }),
-            "The access key ID must have at least 16 characters, use ASCII characters and have no spaces.",
+            "The access key ID must have at least 16 characters, use ASCII characters and have no spaces, \
+             and must not start with ext: or DISABLED-DUPLICATE-.",
         ),
         (json!({ "name": 123 }), "The field \"name\" must be text."),
         (

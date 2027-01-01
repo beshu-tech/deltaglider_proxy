@@ -173,20 +173,24 @@ impl AuthMethod {
     }
 
     /// The identity a cross-instance revocation targets: the IAM access_key_id,
-    /// or `provider:user_id` for external logins. Bootstrap/open have no
+    /// or `ext:<user uid>` for external logins (a uid names the same user on
+    /// every node; a local id does not). Bootstrap/open have no
     /// revocable identity (None) — those are cleared by restart / password reset.
     fn revocation_identity(&self) -> Option<String> {
         match self {
             AuthMethod::IamLoginAs { user } | AuthMethod::IamBrowserLift { user } => {
                 Some(user.access_key_id().to_string())
             }
-            AuthMethod::External {
-                provider_name,
-                user,
-            } => Some(format!("{provider_name}:{}", user.id())),
+            AuthMethod::External { user, .. } => Some(external_revocation_identity(user.uid())),
             AuthMethod::Bootstrap | AuthMethod::OpenLift => None,
         }
     }
+}
+
+/// THE revocation identity of a user's sign-in sessions: `ext:<user uid>`. A new
+/// access key id never starts with `ext:` (`keygen::check_chosen`).
+pub(crate) fn external_revocation_identity(uid: &str) -> String {
+    format!("ext:{uid}")
 }
 
 /// Redacted view of a live session for the admin revocation UI. Never carries
@@ -200,7 +204,7 @@ pub struct SessionSummary {
     pub admin_gui: bool,
     /// Auth kind: bootstrap / iam / iam_browser / open / external.
     pub auth: String,
-    /// Revocation identity: access_key_id (IAM) or `provider:user_id`
+    /// Revocation identity: access_key_id (IAM) or `ext:<user uid>`
     /// (external); None for bootstrap/open.
     pub identity: Option<String>,
     /// External logins only: the provider name and the IAM user id behind `identity`.
@@ -440,7 +444,7 @@ impl SessionStore {
 
     /// List live (non-expired, non-revoked) sessions for the admin revocation
     /// UI. Redacted: never returns the token or S3 secret — only a short id,
-    /// IP, age, kind, and the revocation identity (access key / provider:user_id).
+    /// IP, age, kind, and the revocation identity (access key / `ext:<user uid>`).
     pub fn list(&self) -> Vec<SessionSummary> {
         let sessions = self.sessions.read();
         sessions
@@ -539,7 +543,7 @@ impl SessionStore {
     }
 
     /// Force-logout EVERY session matching a revocation identity (IAM
-    /// access_key_id or `provider:user_id` for external logins). Used when a
+    /// access_key_id or `ext:<user uid>` for external logins). Used when a
     /// key is compromised — rotating the key alone does NOT invalidate
     /// already-minted session cookies. Returns the count revoked.
     pub fn revoke_by_identity(&self, identity: &str) -> usize {
@@ -637,6 +641,25 @@ mod tests {
         fn revoked_epoch(&self, identity: &str) -> Option<i64> {
             self.revocations.read().get(identity).copied()
         }
+    }
+
+    /// A sign-in session is revoked by its user's uid: user id 7 names alice on
+    /// one node and bob on another, and a revocation of one misses the other.
+    #[test]
+    fn a_peer_revocation_ends_the_same_person_only() {
+        use crate::config_db::bindings::BindingToken;
+        use crate::iam::user_ref::UserRef;
+        let on = |uid: &str| AuthMethod::External {
+            provider_name: "corp".into(),
+            user: UserRef::for_tests(uid, 7, BindingToken::for_tests(0)),
+        };
+        let alice = on("e-0123456789abcdef0123456789abcdef");
+        let bob = on("e-fedcba9876543210fedcba9876543210");
+        assert_ne!(alice.revocation_identity(), bob.revocation_identity());
+        assert_eq!(
+            alice.revocation_identity().as_deref(),
+            Some("ext:e-0123456789abcdef0123456789abcdef")
+        );
     }
 
     /// X-ray H20: a config-sync snapshot must MERGE monotonically, never
@@ -871,8 +894,9 @@ mod tests {
         let store = SessionStore::new();
         let external = |i: usize| AuthMethod::External {
             provider_name: "sso".into(),
+            // One principal per uid: `ext:<uid>`.
             user: crate::iam::user_ref::UserRef::for_tests(
-                "0123456789abcdef0123456789abcdef",
+                &format!("e-{:032x}", i / MAX_SESSIONS_PER_PRINCIPAL),
                 (i / MAX_SESSIONS_PER_PRINCIPAL) as i64,
                 crate::config_db::bindings::BindingToken::for_tests(1),
             ),
@@ -1086,8 +1110,12 @@ mod tests {
         assert!(store.validate(&boot_t, None));
         assert!(store.validate(&ext_t, None));
 
-        // External sessions are revocable via provider:user_id.
-        assert_eq!(store.revoke_by_identity("okta:7"), 1);
+        // External sessions are revocable via `ext:<user uid>`.
+        assert_eq!(store.revoke_by_identity("okta:7"), 0);
+        assert_eq!(
+            store.revoke_by_identity("ext:0123456789abcdef0123456789abcdef"),
+            1
+        );
         assert!(!store.validate(&ext_t, None));
 
         // Bootstrap has no revocation identity — nothing to match.
@@ -1118,10 +1146,12 @@ mod tests {
             SessionKind::AdminGui,
         );
 
-        // External rows expose the FULL provider:user_id revocation identity.
+        // External rows expose the `ext:<user uid>` revocation identity.
         let list = store.list();
         assert_eq!(list.len(), 2);
-        assert!(list.iter().any(|s| s.identity.as_deref() == Some("okta:7")));
+        assert!(list
+            .iter()
+            .any(|s| s.identity.as_deref() == Some("ext:0123456789abcdef0123456789abcdef")));
         let ext = list.iter().find(|s| s.auth == "external").unwrap();
         assert_eq!(
             (ext.provider.as_deref(), ext.user_id),

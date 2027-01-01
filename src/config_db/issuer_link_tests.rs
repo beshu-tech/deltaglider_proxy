@@ -248,7 +248,7 @@ fn a_merge_restore_onto_a_provider_of_another_issuer_attaches_no_active_link() {
     let backup = IamBackup {
         version: 2,
         users: vec![BackupUser {
-            uid: None,
+            uid: Some("e-0123456789abcdef0123456789abcdef".into()),
             id: 1,
             name: "dana".into(),
             access_key_id: "AKDANA0000000001".into(),

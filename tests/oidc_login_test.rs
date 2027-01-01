@@ -545,7 +545,8 @@ async fn oidc_login_against_a_private_idp_with_a_private_ca() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|u| u["name"] == "Alice" && u["auth_source"] == "external"),
+            .any(|u| u["name"].as_str().unwrap().starts_with("Alice-")
+                && u["auth_source"] == "external"),
         "{users}"
     );
 
@@ -926,14 +927,16 @@ async fn an_oidc_admin_cannot_disable_their_own_user() {
         .json()
         .await
         .unwrap();
-    let alice = users
+    let alice_row = users
         .as_array()
         .unwrap()
         .iter()
-        .find(|u| u["name"] == "Alice")
-        .unwrap_or_else(|| panic!("{users}"))["id"]
-        .as_i64()
-        .unwrap();
+        .find(|u| u["name"].as_str().unwrap().starts_with("Alice-"))
+        .unwrap_or_else(|| panic!("{users}"));
+    let (alice, alice_name) = (
+        alice_row["id"].as_i64().unwrap(),
+        alice_row["name"].as_str().unwrap().to_string(),
+    );
     // The group that the login gave is in the audit log as traffic; the group that
     // a re-sync gives after a new rule is a record.
     let r = admin
@@ -980,11 +983,11 @@ async fn an_oidc_admin_cannot_disable_their_own_user() {
         [
             (
                 "record".to_string(),
-                format!("user Alice (id {alice}) to group Late (id {late})")
+                format!("user {alice_name} (id {alice}) to group Late (id {late})")
             ),
             (
                 "traffic".to_string(),
-                format!("user Alice (id {alice}) to group Admins (id {gid})")
+                format!("user {alice_name} (id {alice}) to group Admins (id {gid})")
             ),
         ]
     );
@@ -1308,12 +1311,16 @@ async fn declarative_issuer_move(rename: bool) {
         .into_iter()
         .find(|u| u["auth_source"] == "external");
     let alice = alice.expect("the login made a user");
-    let (name, key) = (
-        alice["name"].as_str().unwrap(),
-        alice["access_key_id"].as_str().unwrap(),
+    let name = alice["name"].as_str().unwrap();
+    // A direct permission is state no login rebuilds, so the apply keeps the user.
+    write_config_db_row(
+        &server,
+        "INSERT INTO permissions (user_id, actions, resources) \
+         SELECT id, '[\"read\"]', ?1 FROM users WHERE auth_source = 'external'",
+        "[\"releases/*\"]",
     );
 
-    // The YAML keeps the user (an absent one is dropped) and moves the issuer.
+    // The YAML moves the issuer; it cannot name an SSO user.
     let yaml = std::fs::read_to_string(server.config_path()).unwrap();
     let moved = format!("{issuer}/moved");
     let mut edited = String::new();
@@ -1326,15 +1333,10 @@ async fn declarative_issuer_move(rename: bool) {
             edited.push_str(&format!("{indent}name: corp2\n"));
             continue;
         }
-        if let Some((indent, _)) = line.split_once("iam_mode:") {
-            edited.push_str(&format!(
-                "{indent}iam_users:\n{indent}- name: {name}\n{indent}  access_key_id: {key}\n"
-            ));
-        }
         edited.push_str(line);
         edited.push('\n');
     }
-    assert!(edited.contains(&moved) && edited.contains(key), "{yaml}");
+    assert!(edited.contains(&moved), "{yaml}");
     assert_eq!(edited.contains("name: corp2"), rename, "{yaml}");
     let r = admin
         .post(format!("{ep}/_/api/admin/config/apply"))
@@ -1353,4 +1355,92 @@ async fn declarative_issuer_move(rename: bool) {
     );
 
     assert_eq!(session_status().await, 401, "the old session still acts");
+}
+
+/// A sign-in of a user whose key a sync merge replaced with a stand-in gets a
+/// new key pair, also in its session; a disabled user stays disabled and keeps
+/// the stand-in (the merge never ends a ban).
+#[tokio::test]
+async fn a_sign_in_replaces_a_stand_in_key_after_the_disabled_check() {
+    let (issuer, ca_pem) = start_idp().await;
+    let dir = tempfile::tempdir().unwrap();
+    let ca_path = dir.path().join("idp-ca.pem");
+    std::fs::write(&ca_path, &ca_pem).unwrap();
+    let server = TestServer::builder().build().await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let r = admin
+        .post(format!("{ep}/_/api/admin/ext-auth/providers"))
+        .json(&json!({
+            "name": "corp", "provider_type": "oidc", "client_id": CLIENT_ID,
+            "client_secret": CLIENT_SECRET, "issuer_url": issuer,
+            "scopes": "openid email profile",
+            "extra_config": {
+                "allow_local": true, "ca_cert_path": ca_path.display().to_string(),
+                "provision_unmapped": true,
+            },
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let browser = || {
+        reqwest::Client::builder()
+            .cookie_store(true)
+            .redirect(reqwest::redirect::Policy::none())
+            .add_root_certificate(reqwest::Certificate::from_pem(ca_pem.as_bytes()).unwrap())
+            .build()
+            .unwrap()
+    };
+    let (status, _, body) = oauth_login(&browser(), &ep, &issuer).await;
+    assert!(status < 400, "first sign-in: {status} {body}");
+    const STAND_IN: &str = "DISABLED-DUPLICATE-0123456789abcdef";
+    let stored_key = || {
+        let dir = server.config_path().parent().unwrap().to_path_buf();
+        let key = std::fs::read_to_string(dir.join("deltaglider_config.db.key")).unwrap();
+        let c = rusqlite::Connection::open(dir.join("deltaglider_config.db")).unwrap();
+        c.pragma_update(None, "key", key.trim()).unwrap();
+        c.query_row(
+            "SELECT access_key_id FROM users WHERE auth_source = 'external'",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .unwrap()
+    };
+
+    // Disabled with a stand-in key: refused, and the stand-in stays.
+    write_config_db_row(
+        &server,
+        "UPDATE users SET access_key_id = ?1, enabled = 0 WHERE auth_source = 'external'",
+        STAND_IN,
+    );
+    let (_, cookies, _) = oauth_login(&browser(), &ep, &issuer).await;
+    assert!(
+        !cookies
+            .iter()
+            .any(|c| is_session_cookie(c) && !c.contains("session=;")),
+        "a disabled user signs in: {cookies:?}"
+    );
+    assert_eq!(stored_key(), STAND_IN);
+
+    // Enabled with a stand-in key: the sign-in gives a new pair, and the session holds it.
+    write_config_db_row(
+        &server,
+        "UPDATE users SET enabled = 1 WHERE access_key_id = ?1",
+        STAND_IN,
+    );
+    let b = browser();
+    let (status, _, body) = oauth_login(&b, &ep, &issuer).await;
+    assert!(status < 400, "sign-in: {status} {body}");
+    let fresh = stored_key();
+    assert!(!fresh.starts_with("DISABLED-DUPLICATE-"), "{fresh}");
+    let creds: Value = b
+        .get(format!("{ep}/_/api/admin/session/s3-credentials"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(creds["access_key_id"], fresh.as_str(), "{creds}");
 }

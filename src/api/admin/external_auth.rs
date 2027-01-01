@@ -504,7 +504,7 @@ pub async fn oauth_callback(
             &req_headers,
         );
     };
-    let (user, _is_new) = match db.find_external_identity(&subject) {
+    let (mut user, _is_new) = match db.find_external_identity(&subject) {
         Ok(Some(ext_id)) => {
             // Returning user — update their external identity
             synced_change |= ext_id.login_changes_synced_fields(
@@ -583,6 +583,19 @@ pub async fn oauth_callback(
                     );
                     (user, true)
                 }
+                Err(crate::config_db::ConfigDbError::Refused(why)) => {
+                    tracing::warn!(
+                        "OAuth sign-in via '{}' refused: {why}",
+                        pending.provider_name
+                    );
+                    audit_log_traffic(
+                        "sign_in_refused_identity_held",
+                        "",
+                        &pending.provider_name,
+                        &req_headers,
+                    );
+                    return failure_page(SignInFailure::IdentityHeld);
+                }
                 Err(e) => {
                     tracing::error!("Failed to create external user: {}", e);
                     return callback_failed(
@@ -610,6 +623,37 @@ pub async fn oauth_callback(
             Some(&pending.provider_name),
             &req_headers,
         );
+    }
+
+    // A key that a sync merge gave to another user authenticates nothing: the
+    // sign-in gives the user a new pair (`enabled` stays as it is).
+    if crate::iam::keygen::is_stand_in_key(&user.access_key_id) {
+        let (ak, sk) = (
+            keygen::generate_access_key_id(),
+            keygen::generate_secret_access_key(),
+        );
+        let sign_in = WriteActor::unattended(Unattended::SignIn);
+        match db.iam_write(&sign_in, |tx| tx.replace_stand_in_key(user.id, &ak, &sk)) {
+            Ok(true) => {
+                synced_change = true;
+                // The session's S3 credentials below are the new pair.
+                user.access_key_id = ak;
+                user.secret_access_key = sk;
+            }
+            Ok(false) => {}
+            Err(e) => {
+                tracing::error!(
+                    "Failed to replace the stand-in key of user {}: {}",
+                    user.id,
+                    e
+                );
+                return callback_failed(
+                    SignInFailure::ServerError,
+                    Some(&pending.provider_name),
+                    &req_headers,
+                );
+            }
+        }
     }
 
     // MERGE the rule groups with existing memberships.
@@ -1751,6 +1795,8 @@ enum SignInFailure {
     SessionsFull,
     /// An IAM change (a merge, split or restore) moved the user between the read and the session.
     IamChanged,
+    /// Another user holds the identity or the name that this sign-in creates.
+    IdentityHeld,
 }
 
 impl SignInFailure {
@@ -1778,6 +1824,7 @@ impl SignInFailure {
     fn status(self) -> StatusCode {
         match self {
             Self::AccountDisabled | Self::NoAccess => StatusCode::FORBIDDEN,
+            Self::IdentityHeld => StatusCode::CONFLICT,
             Self::ProviderUnreachable => StatusCode::BAD_GATEWAY,
             Self::ProviderNotReady | Self::CredentialStoreNotReady | Self::SessionsFull => {
                 StatusCode::SERVICE_UNAVAILABLE
@@ -1806,6 +1853,7 @@ impl SignInFailure {
             Self::CredentialStoreNotReady => ("Sign-In Not Ready", "The proxy is not ready to sign you in yet. Try again in a few seconds."),
             Self::SessionsFull => ("Sign-In Not Available", "The proxy has the largest number of open sessions that it keeps. Try again when other users sign out."),
             Self::IamChanged => ("Sign-In Failed", "The users of the proxy changed while you signed in. Sign in again."),
+            Self::IdentityHeld => ("Sign-In Failed", "Another user of the proxy holds the name or the identity of this account. Ask your administrator."),
         }
     }
 

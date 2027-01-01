@@ -90,8 +90,13 @@ fn yaml(enabled: Option<bool>) -> DeclarativeIam {
     }
 }
 
+/// A sign-in names its user `<display name>-<tag>`.
 fn kept(db: &ConfigDb, name: &str) -> bool {
-    db.load_users().unwrap().into_iter().any(|u| u.name == name)
+    let tagged = format!("{name}-");
+    db.load_users()
+        .unwrap()
+        .into_iter()
+        .any(|u| u.name == name || u.name.starts_with(&tagged))
 }
 
 /// An apply that disables or removes the provider keeps its users.

@@ -165,7 +165,8 @@ const ACCESS_KEY_ID_RULE: &str =
 
 /// The rule of [`iam::keygen::access_key_id_is_valid_new`], as the 400 says it.
 const NEW_ACCESS_KEY_ID_RULE: &str =
-    "The access key ID must have at least 16 characters, use ASCII characters and have no spaces.";
+    "The access key ID must have at least 16 characters, use ASCII characters and have no spaces, \
+     and must not start with ext: or DISABLED-DUPLICATE-.";
 
 /// 400 unless `access_key_id` has a usable format
 /// ([`iam::keygen::access_key_id_is_valid`]). Create, clone and rotate run
@@ -1024,7 +1025,7 @@ async fn delete_user_inner(
     }
 
     // Capture every revocation identity BEFORE the rows disappear: the access
-    // key plus each external login (`provider:user_id`, see AuthMethod).
+    // key and the user's sign-in sessions (`ext:<uid>`, see AuthMethod).
     let identities = revocation_identities_for_user(&db, user_id);
     let target = super::named_target(
         db.load_users()
@@ -1070,26 +1071,23 @@ async fn delete_user_inner(
 }
 
 /// All identities `revoke_identities_everywhere` should target when `user_id`
-/// is deleted: their access_key_id + one `provider:user_id` per external login.
-/// KNOWN LIMIT: external identities use the provider's CURRENT name; a session
-/// minted before a provider RENAME carries the old name and is missed here —
-/// revoke it via the sessions panel (per-session revoke) if that ever bites.
+/// is deleted: its access_key_id and `ext:<uid>` (its sign-in sessions).
 fn revocation_identities_for_user(db: &crate::config_db::ConfigDb, user_id: i64) -> Vec<String> {
     let mut identities = Vec::new();
-    if let Ok(user) = db.get_user_by_id(user_id) {
-        identities.push(user.access_key_id);
-    }
-    if let (Ok(ext_ids), Ok(providers)) = (
-        db.get_external_identities_for_user(user_id),
-        db.load_auth_providers(),
-    ) {
-        for ext in ext_ids {
-            if let Some(provider) = providers.iter().find(|p| p.id == ext.provider_id) {
-                identities.push(format!("{}:{}", provider.name, user_id));
-            }
+    let Ok(row) = db.get_user_by_id(user_id) else {
+        return identities;
+    };
+    let signs_in = row.auth_source == "external";
+    identities.push(row.access_key_id);
+    if signs_in {
+        if let Some(uid) = db
+            .uids_by_id("users")
+            .ok()
+            .and_then(|m| m.get(&user_id).cloned())
+        {
+            identities.push(crate::session::external_revocation_identity(&uid));
         }
     }
-    identities.dedup();
     identities
 }
 

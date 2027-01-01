@@ -585,8 +585,8 @@ fn named_external_identities(
 }
 
 /// Pure: the YAML binding `y` is already stored as `stored` (same
-/// provider, issuer and subject, same user and facts). An absent
-/// `email_verified` reads as `false`, as the reconcile writes it.
+/// provider, issuer and subject, same user). Facts are not compared: the
+/// import writes them only with a new link.
 fn binding_is_stored(
     y: &DeclarativeExternalIdentity,
     stored: &DeclarativeExternalIdentity,
@@ -595,10 +595,6 @@ fn binding_is_stored(
         && IssuerId::parse(&y.issuer) == IssuerId::parse(&stored.issuer)
         && y.subject == stored.subject
         && y.user == stored.user
-        && y.email == stored.email
-        && y.display_name == stored.display_name
-        && y.email_verified.unwrap_or(false) == stored.email_verified.unwrap_or(false)
-        && y.raw_claims == stored.raw_claims
 }
 
 /// Pure preview: would-be reconcile diff against the current DB
@@ -618,6 +614,14 @@ pub fn preview_declarative_iam(db: &ConfigDb, yaml: &DeclarativeIam) -> Result<I
     let diff = diff_iam(yaml, &current)?;
     check_provider_changes(&diff)?;
     Ok(diff)
+}
+
+/// The external users and links that the GUI full-IAM import of `diff`
+/// would not write, one line each (the dry run of the apply's plan).
+pub fn preview_import_refusals(db: &ConfigDb, diff: &IamDiff) -> Result<Vec<String>, String> {
+    let current = load_current_iam(db)?;
+    db.external_import_refusals(diff, &current)
+        .map_err(|e| format!("plan the import: {e}"))
 }
 
 /// [`preview_declarative_iam`] without [`check_provider_changes`]: the
@@ -783,6 +787,15 @@ pub fn validate_declared(
         if crate::iam::types::is_reserved_principal_name(&u.name) {
             return Err(format!(
                 "user '{}': names starting with `$` are reserved",
+                u.name
+            ));
+        }
+        // `ext:` is the revocation namespace; a stand-in key round-trips through an export.
+        if u.access_key_id
+            .starts_with(crate::iam::keygen::REVOCATION_KEY_PREFIX)
+        {
+            return Err(format!(
+                "user '{}': an access key id cannot start with `ext:`; rotate the key",
                 u.name
             ));
         }
@@ -1020,16 +1033,18 @@ fn diff_iam_unchecked(yaml: &DeclarativeIam, db: &CurrentIam) -> Result<IamDiff,
         yaml.users.iter().map(|u| (u.name.as_str(), u)).collect();
     for yu in &yaml.users {
         match db.users.iter().find(|du| du.name == yu.name) {
-            // An OAuth login named this DB row from the identity provider's
-            // name claim, which the user can often edit. A YAML entry that
-            // keeps the row's access key manages that row (for example a
-            // secret rotation, or the export round trip, which marks it
-            // `auth_source: external`). One that brings a DIFFERENT access
-            // key declares another person, whatever its `auth_source`:
-            // binding it by name would hand those credentials and groups to
-            // whoever holds the row's IdP account. Refuse; the operator
-            // renames one of the two. (An explicit `local` is refused by
-            // validation as a downgrade.)
+            // Only a sign-in owns a sign-in-created row: a local entry with
+            // its name, at any key, is refused. The full-IAM import (external
+            // entries) manages the row only with the row's own access key.
+            Some(du)
+                if du.auth_source == "external"
+                    && yu.auth_source.as_deref() != Some("external") =>
+            {
+                return Err(format!(
+                    "user '{}': a sign-in created the user with that name; rename the entry",
+                    yu.name
+                ));
+            }
             Some(du) if du.auth_source == "external" && yu.access_key_id != du.access_key_id => {
                 return Err(format!(
                     "user '{}' is declared with another access key than the user that an \
@@ -1166,18 +1181,6 @@ fn diff_iam_unchecked(yaml: &DeclarativeIam, db: &CurrentIam) -> Result<IamDiff,
                     return Err(format!(
                         "user '{}': YAML marks an existing local user as external — \
                          provenance is DB-owned; remove auth_source or recreate the user",
-                        yu.name
-                    ));
-                }
-            }
-        }
-        // Symmetric: an explicit `local` must not downgrade an external row.
-        if yu.auth_source.as_deref() == Some("local") {
-            if let Some(du) = db.users.iter().find(|du| du.name == yu.name) {
-                if du.auth_source == "external" {
-                    return Err(format!(
-                        "user '{}': YAML sets auth_source: local on an existing external \
-                         row — provenance is DB-owned; remove auth_source or recreate the user",
                         yu.name
                     ));
                 }
@@ -1458,6 +1461,8 @@ pub struct ReconcileStats {
     /// count, not a name list — subjects are IdP identifiers, not
     /// display names, and don't belong in audit lines.
     pub external_identities_applied: usize,
+    /// External users and links the GUI full-IAM import did not write, one line each.
+    pub import_refused: Vec<String>,
 }
 
 impl ReconcileStats {
@@ -1840,9 +1845,9 @@ mod tests {
         );
     }
 
-    /// A hand-authored (local) YAML user must not bind by name to a row an
-    /// OAuth login created: that would hand the declared credentials to the
-    /// IdP account that picked the name.
+    /// Only a sign-in owns a sign-in-created row: a local YAML entry with its
+    /// name is refused at any key; the full-IAM import shape (external, the
+    /// row's own key) still manages it.
     #[test]
     fn diff_refuses_local_yaml_user_over_an_oauth_row_of_the_same_name() {
         let mut external = db_user(7, "carol", "AKEXT");
@@ -1851,23 +1856,21 @@ mod tests {
             users: vec![external],
             ..empty_db()
         };
-        let yaml = DeclarativeIam {
-            users: vec![yu("carol", "AKCAROL")],
-            ..Default::default()
-        };
-        let err = diff_iam(&yaml, &current).unwrap_err();
-        assert!(err.contains("OAuth login"), "{err}");
-        // The round-trip shape (the export marks the row external) and an
-        // entry that keeps the row's access key still manage the row.
-        let mut round_trip = yu("carol", "AKEXT");
-        round_trip.auth_source = Some("external".into());
-        for user in [round_trip, yu("carol", "AKEXT")] {
+        for user in [yu("carol", "AKEXT"), yu("carol", "AKCAROL")] {
             let yaml = DeclarativeIam {
                 users: vec![user],
                 ..Default::default()
             };
-            assert!(diff_iam(&yaml, &current).is_ok());
+            let err = diff_iam(&yaml, &current).unwrap_err();
+            assert!(err.contains("a sign-in created the user"), "{err}");
         }
+        let mut round_trip = yu("carol", "AKEXT");
+        round_trip.auth_source = Some("external".into());
+        let yaml = DeclarativeIam {
+            users: vec![round_trip],
+            ..Default::default()
+        };
+        assert!(diff_iam(&yaml, &current).is_ok());
     }
 
     /// B078: `auth_source: external` does not license another access key
@@ -3237,7 +3240,7 @@ mod tests {
         };
         let err = diff_iam(&yaml, &current).unwrap_err();
         assert!(
-            err.contains("local on an existing external row"),
+            err.contains("a sign-in created the user"),
             "downgrade must be rejected before any write: {err}"
         );
     }
@@ -3264,8 +3267,9 @@ mod tests {
         );
     }
 
-    /// The preview of the instance's own export counts no binding: an
-    /// unchanged binding is not a change, a changed one is.
+    /// The preview of the instance's own export counts no binding: a binding
+    /// on the same user is not a change, whatever its facts (the import writes
+    /// facts only with a new link); one on another user is.
     #[test]
     fn only_changed_bindings_enter_the_diff() {
         let stored = DeclarativeExternalIdentity {
@@ -3301,12 +3305,17 @@ mod tests {
         };
         let diff = diff_iam(&yaml(same), &current).unwrap();
         assert!(diff.external_identities.is_empty(), "{diff:?}");
-        let changed = DeclarativeExternalIdentity {
+        let facts = DeclarativeExternalIdentity {
             email: Some("dana@corp.example.com".into()),
+            ..stored.clone()
+        };
+        let diff = diff_iam(&yaml(facts), &current).unwrap();
+        assert!(diff.external_identities.is_empty(), "{diff:?}");
+        let moved = DeclarativeExternalIdentity {
+            user: "other".into(),
             ..stored
         };
-        let diff = diff_iam(&yaml(changed.clone()), &current).unwrap();
-        assert_eq!(diff.external_identities, vec![changed]);
+        assert!(!binding_is_stored(&moved, &current.external_identities[0]));
     }
 
     #[test]
@@ -3326,6 +3335,7 @@ mod tests {
         let yaml = DeclarativeIam {
             users: vec![DeclarativeUser {
                 secret_access_key: "rotated".into(),
+                auth_source: Some("external".into()),
                 ..yu("oauth-bob", "K_OB")
             }],
             ..Default::default()

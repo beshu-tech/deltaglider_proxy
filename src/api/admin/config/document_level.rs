@@ -873,6 +873,9 @@ pub struct IamImportSummary {
     pub mapping_rules_replaced: usize,
     /// OAuth login bindings upserted (#71).
     pub external_identities_applied: usize,
+    /// External users and links the import does not write, one line each.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub refused: Vec<String>,
     /// True when applying this YAML would change nothing.
     pub no_changes: bool,
     /// The version of the IAM set that the dry run read: the apply sends it
@@ -914,8 +917,10 @@ pub async fn validate_declarative_iam(
         .map_err(|e| AdminError::invalid(format!("validation failed: {e}")))?;
     import_lockout_check(&state, &db, &diff, &headers)?;
     let version = super::super::row_version::iam_set_version(&db)?;
+    let refused = crate::iam::preview_import_refusals(&db, &diff).map_err(AdminError::invalid)?;
     Ok(Json(IamImportSummary {
         version: Some(version),
+        refused,
         ..summarise_diff(&diff)
     }))
 }
@@ -1047,6 +1052,7 @@ fn summarise_diff(diff: &crate::iam::IamDiff) -> IamImportSummary {
             crate::iam::MappingRulesAction::Keep => 0,
         },
         external_identities_applied: diff.external_identities.len(),
+        refused: Vec::new(),
         no_changes: false,
         version: None,
     };
@@ -1082,6 +1088,7 @@ fn summarise_stats(stats: &crate::iam::ReconcileStats) -> IamImportSummary {
         providers_deleted: stats.providers_deleted.len(),
         mapping_rules_replaced: stats.mapping_rules_replaced,
         external_identities_applied: stats.external_identities_applied,
+        refused: stats.import_refused.clone(),
         no_changes: stats.is_noop(),
         version: None,
     }

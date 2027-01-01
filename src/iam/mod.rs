@@ -35,11 +35,11 @@ use tracing::warn;
 // Re-export everything at crate::iam level for backward compatibility
 pub use declarative::{
     diff_iam, duplicate_user_name, export_as_declarative, export_as_declarative_inner,
-    preview_declarative_iam, preview_declarative_iam_at_boot, reconcile_declarative_iam,
-    reconcile_declarative_iam_at_boot, refused_provider_changes, snapshot_from_access,
-    validate_declarative_iam, CurrentIam, DeclarativeAuthProvider, DeclarativeExternalIdentity,
-    DeclarativeGroup, DeclarativeIam, DeclarativeMappingRule, DeclarativeUser, IamDiff,
-    MappingRulesAction, ReconcileStats,
+    preview_declarative_iam, preview_declarative_iam_at_boot, preview_import_refusals,
+    reconcile_declarative_iam, reconcile_declarative_iam_at_boot, refused_provider_changes,
+    snapshot_from_access, validate_declarative_iam, CurrentIam, DeclarativeAuthProvider,
+    DeclarativeExternalIdentity, DeclarativeGroup, DeclarativeIam, DeclarativeMappingRule,
+    DeclarativeUser, IamDiff, MappingRulesAction, ReconcileStats,
 };
 pub use keygen::{generate_access_key_id, generate_secret_access_key};
 pub use middleware::authorization_middleware;
@@ -396,6 +396,10 @@ impl IamIndex {
             groups.iter().map(|g| (g.id, g.name.as_str())).collect();
         let mut map = HashMap::with_capacity(users.len());
         for mut user in users {
+            // A merge gave this user a stand-in key: it has no credential until its next key.
+            if keygen::is_stand_in_key(&user.access_key_id) {
+                continue;
+            }
             let mut sources = vec![RuleSource::Own; user.permissions.len()];
             for gid in &user.group_ids {
                 if let Some(perms) = group_perms.get(gid) {

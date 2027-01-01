@@ -2845,7 +2845,7 @@ advanced:\n  event_delivery:\n    enabled: true\n    destinations:\n    - name: 
         use crate::config_db::restore::IamRestoreMode;
         const GUI_ALICE: &str = "0123456789abcdef0123456789abcdef";
         const GUI_OPS: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-        const ALEX: &str = "fedcba9876543210fedcba9876543210";
+        const ALEX: &str = "e-fedcba9876543210fedcba9876543210";
         for mode in [IamRestoreMode::Replace, IamRestoreMode::Merge] {
             let dir = tempfile::tempdir().unwrap();
             let mut state = std::sync::Arc::into_inner(

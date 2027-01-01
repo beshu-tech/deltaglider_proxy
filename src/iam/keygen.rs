@@ -40,6 +40,18 @@ pub fn access_key_id_is_valid(access_key_id: &str) -> bool {
         && !access_key_id.contains(char::is_whitespace)
 }
 
+/// The prefix of the key that a user gets when a sync merge gave its key to
+/// another user (`iam_merge::duplicate_key_stand_in`): it authenticates nothing.
+pub const STAND_IN_KEY_PREFIX: &str = "DISABLED-DUPLICATE-";
+
+/// The prefix of a session revocation of a sign-in-created user (`ext:<uid>`).
+pub const REVOCATION_KEY_PREFIX: &str = "ext:";
+
+/// Pure: `access_key_id` is a stand-in key, never a usable credential.
+pub fn is_stand_in_key(access_key_id: &str) -> bool {
+    access_key_id.starts_with(STAND_IN_KEY_PREFIX)
+}
+
 /// The fewest characters of an access key id that a caller chooses (AWS: 16;
 /// a generated one has 20).
 pub const MIN_NEW_ACCESS_KEY_ID_CHARS: usize = 16;
@@ -49,7 +61,15 @@ pub const MIN_NEW_ACCESS_KEY_ID_CHARS: usize = 16;
 /// [`MIN_NEW_ACCESS_KEY_ID_CHARS`] characters. A stored key id is not checked
 /// again, so an older short one still signs.
 pub fn access_key_id_is_valid_new(access_key_id: &str) -> bool {
-    access_key_id_is_valid(access_key_id) && access_key_id.len() >= MIN_NEW_ACCESS_KEY_ID_CHARS
+    access_key_id_is_valid(access_key_id)
+        && access_key_id.len() >= MIN_NEW_ACCESS_KEY_ID_CHARS
+        && !is_reserved_key(access_key_id)
+}
+
+/// Pure: an access key id that no caller may choose: `ext:` (the revocation
+/// identity of sign-in sessions) or a stand-in key.
+pub fn is_reserved_key(access_key_id: &str) -> bool {
+    access_key_id.starts_with(REVOCATION_KEY_PREFIX) || is_stand_in_key(access_key_id)
 }
 
 #[cfg(test)]
@@ -74,6 +94,14 @@ mod tests {
         assert!(access_key_id_is_valid_new("AKIA567890123456"));
         assert!(!access_key_id_is_valid_new("AKIA 67890123456"));
         assert!(access_key_id_is_valid_new(&generate_access_key_id()));
+        assert!(!access_key_id_is_valid_new("ext:e-0123456789abcdef"));
+        assert!(!access_key_id_is_valid_new(
+            "DISABLED-DUPLICATE-0123456789abcdef"
+        ));
+        assert!(
+            access_key_id_is_valid_new("AKIA:5678901234567"),
+            "another `:` stays valid"
+        );
         assert!(
             access_key_id_is_valid("AB"),
             "an old short key id still signs"

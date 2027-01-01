@@ -420,15 +420,18 @@ fn a_retried_create_keeps_the_original_user_enabled_under_its_name() {
     merge(&t);
     let l = open(&t.local);
     let users = l.load_users().unwrap();
-    let enabled: Vec<_> = users.iter().filter(|u| u.enabled).collect();
-    assert_eq!(enabled.len(), 1, "{users:?}");
-    assert_eq!(enabled[0].name, "alice");
+    let keyed: Vec<_> = users
+        .iter()
+        .filter(|u| u.enabled && !crate::iam::keygen::is_stand_in_key(&u.access_key_id))
+        .collect();
+    assert_eq!(keyed.len(), 1, "{users:?}");
+    assert_eq!(keyed[0].name, "alice");
     assert_eq!(
         group_grants(&l, "AKALICE000000001"),
         one("read/*"),
-        "the older create keeps the name and the key; the copy is disabled"
+        "the older create keeps the name and the key; the copy gets a stand-in key"
     );
-    assert_eq!(users.len(), 2, "the copy stays, disabled: {users:?}");
+    assert_eq!(users.len(), 2, "the copy stays: {users:?}");
 }
 
 fn import_yaml(groups: &[(&str, &str)], user: (&str, &str, &str)) -> DeclarativeIam {
@@ -482,9 +485,10 @@ fn two_gui_imports_of_one_group_name_stay_two_groups() {
     assert_eq!(group_grants(&l, "AKBOB00000000001"), one("admin/*"));
 }
 
-/// A user pending at the v32 upgrade: the backfill gave it the name-bound uid.
+/// A local user pending at the v32 upgrade: the backfill gave it the
+/// name-bound uid. (Sign-in-created users never split: v33 deletes old ones.)
 fn pending_alex(db: &ConfigDb, key: &str) {
-    db.create_external_user("Alex", key, "s").unwrap();
+    db.create_user("Alex", key, "s", true, &[]).unwrap();
     db.conn
         .execute(
             "UPDATE users SET uid = ?1 WHERE name = 'Alex'",
@@ -806,9 +810,9 @@ fn a_renamed_provider_ends_the_sessions_of_its_linked_users() {
     assert!(report.stale_user_ids.contains(&ext), "{report:?}");
 }
 
-/// Sessions: a user that the access-key rule disables loses its sessions.
+/// Sessions: a user that the access-key rule gives a stand-in key loses its sessions.
 #[test]
-fn a_user_disabled_for_a_duplicate_key_loses_its_sessions() {
+fn a_user_with_a_stand_in_key_loses_its_sessions() {
     let t = trio(|db| {
         db.create_user("u1", "AKU1000000000001", "s1", true, &[])
             .unwrap();
@@ -833,7 +837,8 @@ fn a_user_disabled_for_a_duplicate_key_loses_its_sessions() {
     let report = merge(&t);
     assert!(report.stale_user_ids.contains(&u2), "{report:?}");
     let l = open(&t.local);
-    assert!(!l.get_user_by_id(u2).unwrap().enabled);
+    let u = l.get_user_by_id(u2).unwrap();
+    assert!(u.enabled && crate::iam::keygen::is_stand_in_key(&u.access_key_id));
 }
 
 /// uid → name of every merged group.
@@ -1345,17 +1350,28 @@ mod model {
                     let k = self.token("AKS");
                     let sub = format!("sub-{s}");
                     let db = &self.nodes[i].db;
-                    let Some(pid) = db.get_auth_provider_by_name("okta").unwrap().map(|p| p.id)
-                    else {
+                    let Some(p) = db.get_auth_provider_by_name("okta").unwrap() else {
                         return Ok(());
                     };
-                    let linked = db.find_link_for_tests(pid, &sub).unwrap().is_some();
-                    let taken = db.load_users().unwrap().iter().any(|u| u.name == "Alex");
-                    if !linked && !taken {
-                        let u = db.create_external_user("Alex", &k, "s").unwrap();
-                        db.create_external_identity(u.id, pid, &sub, None, None, None, true)
+                    let subject =
+                        super::super::super::auth_providers::SignInSubject::validated_by(&p, &sub)
                             .unwrap();
-                        self.grant(i, ('l', sub, k));
+                    if db.find_external_identity(&subject).unwrap().is_some() {
+                        return Ok(());
+                    }
+                    // The real path: the uid and the name come from the link; a re-attach keeps the row's key.
+                    let made = db.test_iam().provision_external_user(
+                        "Alex",
+                        &k,
+                        "s",
+                        &subject,
+                        None,
+                        Some("Alex"),
+                        None,
+                        true,
+                    );
+                    if let Ok((u, _)) = made {
+                        self.grant(i, ('l', sub, u.access_key_id));
                     }
                 }
                 Op::FreshJoin(i) => {
@@ -1625,37 +1641,27 @@ fn two_idp_people_on_v30_nodes(mirror: bool) {
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
         assert_eq!(version, super::super::SCHEMA_VERSION);
-        if p != &base {
-            assert_eq!(uid_in(&db, "users", "Alex"), n_uid("users", "Alex"));
-        }
+        assert!(
+            names(&db, "users").is_empty(),
+            "the upgrade deletes sign-in users"
+        );
     }
     let l = open(local);
     l.merge_iam_from(remote, Some(&base), PASS, 0).unwrap();
-    let want: BTreeMap<String, String> = [
-        ("sub-x".to_string(), "AKALEXX000001".to_string()),
-        ("sub-y".to_string(), "AKALEXY000001".to_string()),
-    ]
-    .into();
-    assert_eq!(links_to_keys(&l), want, "each person keeps their own user");
-    let n = names(&l, "users");
-    assert_eq!(n.len(), 2, "{n:?}");
-    assert_eq!(n[0], "Alex");
-    assert!(n[1].starts_with("Alex-"), "{n:?}");
-    assert!(
-        l.load_users().unwrap().iter().all(|u| u.enabled),
-        "two keys, so no user is disabled"
-    );
+    assert!(links_to_keys(&l).is_empty());
+    assert!(names(&l, "users").is_empty(), "{:?}", names(&l, "users"));
 }
 
-/// Test 10: two IdP people sign in as Alex on two v30 nodes before a sync. After
-/// the v32 upgrade the merge keeps two users, each with their own link and key.
+/// Two IdP people sign in as Alex on two v30 nodes before a sync. The upgrade
+/// deletes both rows on the live files, the copy and the base, so the merge
+/// brings neither back; each person signs in again and gets their own user.
 #[test]
-fn two_idp_people_on_v30_nodes_stay_two_users_after_the_upgrade() {
+fn two_idp_people_on_v30_nodes_are_deleted_by_the_upgrade() {
     two_idp_people_on_v30_nodes(false);
 }
 
 #[test]
-fn two_idp_people_on_v30_nodes_stay_two_users_after_the_upgrade_mirror() {
+fn two_idp_people_on_v30_nodes_are_deleted_by_the_upgrade_mirror() {
     two_idp_people_on_v30_nodes(true);
 }
 
@@ -2408,21 +2414,27 @@ mod declarative_model {
                     }
                     self.next += 1;
                     let db = open(&self.pods.dbs[i]);
-                    let Some(pid) = db.get_auth_provider_by_name("okta").unwrap().map(|p| p.id)
-                    else {
+                    let Some(p) = db.get_auth_provider_by_name("okta").unwrap() else {
                         return Ok(());
                     };
                     let sub = format!("sub-{s}");
-                    if db.find_link_for_tests(pid, &sub).unwrap().is_none() {
-                        let u = db
-                            .create_external_user(
-                                &format!("ext{}", self.next),
-                                &format!("AKEXT{:011}", self.next),
-                                "s",
-                            )
+                    let subject =
+                        super::super::super::auth_providers::SignInSubject::validated_by(&p, &sub)
                             .unwrap();
-                        db.create_external_identity(u.id, pid, &sub, None, None, None, true)
-                            .unwrap();
+                    if db.find_external_identity(&subject).unwrap().is_none() {
+                        // The real path: the uid comes from the link, so pods agree on it.
+                        let Ok((u, _)) = db.test_iam().provision_external_user(
+                            "ext",
+                            &format!("AKEXT{:011}", self.next),
+                            "s",
+                            &subject,
+                            None,
+                            Some("ext"),
+                            None,
+                            true,
+                        ) else {
+                            return Ok(());
+                        };
                         // More than a sign-in rebuilds, so a boot keeps the user.
                         db.update_user(
                             &CheckedRow::for_tests(u.id),

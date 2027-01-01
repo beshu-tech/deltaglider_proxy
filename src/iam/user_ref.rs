@@ -62,6 +62,11 @@ impl UserRef {
         self.id
     }
 
+    /// The user's sync identity (the same on every node).
+    pub fn uid(&self) -> &str {
+        &self.uid
+    }
+
     /// A reference with chosen parts, for unit tests with no DB.
     #[cfg(test)]
     pub(crate) fn for_tests(uid: &str, id: i64, token: BindingToken) -> Self {
