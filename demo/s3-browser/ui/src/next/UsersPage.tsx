@@ -27,6 +27,8 @@ import { useCloneUser, useCreateUser, useInvalidateIamLists, useUsers } from '..
 import { HeldDialog } from './HeldDialog';
 import type { Laned, RowRead } from './heldRow';
 import { useHeldRow } from './useHeldRow';
+import { useExternalIdentities } from '../queries/externalIdentities';
+import { linklessUserIds, NO_LINK_TITLE } from '../signInLinks';
 import { getCredentials, setCredentials } from '../s3client';
 import { useIsNarrow } from '../useIsNarrow';
 import { userPresets } from '../userPresets';
@@ -569,6 +571,9 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   const failedText = useDialogFailure(onSessionExpired);
   const users = useUsers();
   const groups = useGroups();
+  const links = useExternalIdentities({
+    enabled: (users.data ?? []).some((u) => u.name === name && u.auth_source === 'external'),
+  });
   const { iamMode, readOnly, loadError } = useIamMode(onSessionExpired);
   useSessionExpiredOn(users.error, onSessionExpired);
   const invalidate = useInvalidateIamLists();
@@ -753,6 +758,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
         <p className="next-caption">
           <>Created <RelativeTime at={created} /></>
           {user.auth_source === 'external' ? ' · Signs in with an external provider' : ''}
+          {links.data && linklessUserIds([user], links.data).size > 0 && <span title={NO_LINK_TITLE}> · No sign-in link</span>}
         </p>
       </header>
 

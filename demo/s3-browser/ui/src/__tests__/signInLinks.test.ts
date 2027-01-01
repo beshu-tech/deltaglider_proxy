@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { AuthProvider, ExternalIdentity } from '../adminApi';
-import { activeLinkCount, inactiveLinkTag, issuerChangeNote, issuerChangeStopsLinks, issuerId } from '../signInLinks';
+import { activeLinkCount, inactiveLinkTag, issuerChangeNote, issuerChangeStopsLinks, issuerId, linklessUserIds } from '../signInLinks';
 
 const okta = { id: 1, name: 'okta', issuer_url: 'https://idp-b.example.com/' } as AuthProvider;
 const link = (id: number, issuer: string, provider_id = 1): ExternalIdentity => ({ id, user_id: id, provider_id, issuer, external_sub: `s${id}`, created_at: '' });
@@ -28,5 +28,14 @@ describe('sign-in links', () => {
     expect(issuerChangeStopsLinks(okta, 'https://idp-c.example.com', 3)).toBe(true);
     expect(issuerChangeNote(1)).toMatch(/^1 person signed in/);
     expect(issuerChangeNote(3)).toMatch(/^3 people signed in/);
+  });
+
+  test('an SSO user with no sign-in link is marked; a local user never is', () => {
+    const users = [
+      { id: 1, auth_source: 'external' },
+      { id: 2, auth_source: 'external' },
+      { id: 3, auth_source: 'local' },
+    ];
+    expect([...linklessUserIds(users, [link(1, 'https://idp-b.example.com')])]).toEqual([2]);
   });
 });

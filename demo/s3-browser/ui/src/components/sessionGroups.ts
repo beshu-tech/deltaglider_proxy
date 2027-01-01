@@ -8,7 +8,7 @@ import type { SessionSummary } from '../adminApi';
 
 export interface SessionGroup {
   key: string;
-  /** What the admin reads: the access key, provider:user, or a role name. */
+  /** What the admin reads: the access key, ext:<user uid>, or a role name. */
   label: string;
   /** How the principal signs in, in words: "IAM user", "External provider"… */
   method: string;

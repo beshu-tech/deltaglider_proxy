@@ -38,3 +38,11 @@ export const KEEP_LINKS_LABEL = 'Keep the links: both issuers are the same ident
 export function issuerChangeStopsLinks(saved: AuthProvider, typed: string, links: number): boolean {
   return links > 0 && issuerId(saved.issuer_url) !== issuerId(typed);
 }
+
+/** SSO users with no sign-in link: another user holds the person's link, or its provider is gone. */
+export function linklessUserIds(users: { id: number; auth_source?: string }[], links: ExternalIdentity[]): Set<number> {
+  const linked = new Set(links.map((l) => l.user_id));
+  return new Set(users.filter((u) => u.auth_source === 'external' && !linked.has(u.id)).map((u) => u.id));
+}
+
+export const NO_LINK_TITLE = 'This SSO user has no sign-in link, so nobody signs in as it. Another user can hold the same person\'s link (after a sync conflict), or its provider was removed. Delete this user if the person has another one.';

@@ -206,7 +206,7 @@ export default function SessionsPanel({ onSessionExpired }: { onSessionExpired?:
           <Input
             id="sessions-revoke-identity"
             aria-describedby="sessions-revoke-identity-help"
-            placeholder="Access key or provider:user"
+            placeholder="Access key or ext:user-uid"
             value={revokeKey}
             onChange={(e) => setRevokeKey(e.target.value)}
             onPressEnter={() => void revokeUser()}
@@ -216,7 +216,7 @@ export default function SessionsPanel({ onSessionExpired }: { onSessionExpired?:
           </Button>
         </div>
         <Text id="sessions-revoke-identity-help" type="secondary" style={{ fontSize: 13 }}>
-          An IAM user&apos;s access key ID, or provider:user-id for a user who signs in with an external provider.
+          An IAM user&apos;s access key ID, or ext: and the user uid for a user who signs in with an external provider.
           {multiInstance ? ' This also ends the sessions on the other instances.' : ''}
         </Text>
       </div>

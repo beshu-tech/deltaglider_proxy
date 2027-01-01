@@ -169,7 +169,7 @@ export function SessionsList({ search, navigate, onSessionExpired }: PageProps) 
           level={2}
           title="Sign Out an Identity"
           captionId={identityNote}
-          caption={`${key ? '' : 'Type an identity first. '}The access key ID of an IAM user, or provider:user for a user of an external provider${multiInstance ? '. This also ends its sessions on the other instances' : ''}`}
+          caption={`${key ? '' : 'Type an identity first. '}The access key ID of an IAM user, or ext: and the user uid for a user of an external provider${multiInstance ? '. This also ends its sessions on the other instances' : ''}`}
         >
           <EntryRow
             label="Identity"

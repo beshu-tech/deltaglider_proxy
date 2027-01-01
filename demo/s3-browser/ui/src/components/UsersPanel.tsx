@@ -34,6 +34,8 @@ import { tint } from '../themeVars';
 import IconButton from './IconButton';
 import { message } from '../toast';
 import { useHeldRow } from '../next/useHeldRow';
+import { useExternalIdentities } from '../queries/externalIdentities';
+import { linklessUserIds, NO_LINK_TITLE } from '../signInLinks';
 
 const { Text } = Typography;
 
@@ -78,8 +80,19 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
   // so we never have to manually call a refresh callback.
   const usersQuery = useUsers();
   const groupsQuery = useGroups();
+  const linksQuery = useExternalIdentities({
+    enabled: (usersQuery.data ?? []).some((u) => u.auth_source === 'external'),
+  });
   const presets = userPresets(useCannedPolicies().data);
   const users = usersQuery.data ?? [];
+  // Only once the links loaded: before that every SSO user would look link-less.
+  const linkless = useMemo(
+    () =>
+      usersQuery.data && linksQuery.data
+        ? linklessUserIds(usersQuery.data, linksQuery.data)
+        : new Set<number>(),
+    [usersQuery.data, linksQuery.data],
+  );
   const loading = usersQuery.isLoading;
   const rawError = usersQuery.error;
   // An expired session goes to sign-in; it is not an error state here.
@@ -320,6 +333,14 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
                   padding: '0 4px', borderRadius: 4, fontFamily: 'var(--font-ui)',
                   flexShrink: 0,
                 }}>SSO</span>
+              )}
+              {linkless.has(user.id) && (
+                <span title={NO_LINK_TITLE} style={{
+                  fontSize: 11, fontWeight: 600,
+                  color: colors.ACCENT_AMBER, background: tint(colors.ACCENT_AMBER, 9),
+                  padding: '0 4px', borderRadius: 4, fontFamily: 'var(--font-ui)',
+                  flexShrink: 0,
+                }}>No sign-in link</span>
               )}
             </div>
             {/* Row 2: permission summary (hidden for SSO users with group-only access) */}
