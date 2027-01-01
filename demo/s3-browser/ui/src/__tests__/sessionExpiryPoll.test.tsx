@@ -41,6 +41,7 @@ beforeEach(() => {
   Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -97,6 +98,8 @@ test('a session that expires over unsaved input signs in again over the page and
 });
 
 test('an admin signed in with keys and then demoted goes to the sign-in screen once, with the reason', async () => {
+  // Fake timers that still advance: the 2 s guard and the 5-min poll run only when the test says so.
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   const live = { mode: 'iam', version: '2.3.3' };
   http.on('GET', '/_/api/whoami', json({ ...live, user: { name: 'dana', access_key_id: 'AKDANA', is_admin: true, enabled: true, permissions: [] } }));
   renderWithQuery(<ThemeProvider><Root /></ThemeProvider>);
@@ -118,4 +121,15 @@ test('an admin signed in with keys and then demoted goes to the sign-in screen o
   expect(await screen.findByRole('region', { name: 'DeltaGlider sign in' }, SLOW)).toBeInTheDocument();
   await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/logout')).toHaveLength(1), SLOW);
   expect(warning).toHaveBeenCalledTimes(1);
+
+  // Past the guard window and a whole poll period: nothing asks again, nothing repeats the reason.
+  const checks = http.callsTo('GET', '/_/api/admin/session').length;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(3000);
+    for (let i = 0; i < 3; i++) document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+  });
+  expect(http.callsTo('GET', '/_/api/admin/session')).toHaveLength(checks);
+  expect(warning).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole('region', { name: 'DeltaGlider sign in' })).toBeInTheDocument();
 });

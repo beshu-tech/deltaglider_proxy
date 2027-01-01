@@ -475,6 +475,16 @@ mod tests {
             ),
             (
                 "src/api/admin/auth.rs",
+                "require_bulk_session",
+                "session_standing",
+            ),
+            (
+                "src/api/admin/auth.rs",
+                "bucket_view_session",
+                "session_standing",
+            ),
+            (
+                "src/api/admin/auth.rs",
                 "bucket_view_session",
                 "credential_view",
             ),

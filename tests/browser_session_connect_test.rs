@@ -180,6 +180,76 @@ async fn a_browser_session_of_a_removed_user_is_not_valid() {
     assert_eq!(s["admin_gui"], false, "{s}");
 }
 
+/// Session status consistency: a browser-only session of a disabled user is not valid, and its bulk requests get 403.
+#[tokio::test]
+async fn a_browser_session_of_a_disabled_user_is_not_valid() {
+    let server = TestServer::builder()
+        .auth("BSC3", "BSC3SECRET")
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let created: serde_json::Value = admin
+        .post(format!("{ep}/_/api/admin/users"))
+        .json(&json!({ "name": "turned-off", "permissions": readonly_perms() }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let id = created["id"].as_i64().unwrap();
+    let lift = reqwest::Client::builder()
+        .cookie_store(true)
+        .no_proxy()
+        .build()
+        .unwrap();
+    let resp = lift
+        .post(format!("{ep}/_/api/admin/session/browser-connect"))
+        .json(&json!({
+            "access_key_id": created["access_key_id"],
+            "secret_access_key": created["secret_access_key"],
+            "endpoint": ep,
+            "bucket": "",
+            "region": "us-east-1",
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let valid = |c: reqwest::Client| {
+        let url = format!("{ep}/_/api/admin/session");
+        async move {
+            let r = c.get(url).send().await.unwrap();
+            assert_eq!(r.status(), StatusCode::OK);
+            r.json::<serde_json::Value>().await.unwrap()["valid"].clone()
+        }
+    };
+    let list = |c: reqwest::Client| {
+        let url = format!(
+            "{ep}/_/api/admin/objects/list?bucket={}&prefix=folder/",
+            server.bucket()
+        );
+        async move { c.get(url).send().await.unwrap().status() }
+    };
+    assert_eq!(valid(lift.clone()).await, true);
+    assert_eq!(list(lift.clone()).await, StatusCode::OK);
+
+    let before = common::get_iam_version(&admin, &ep).await;
+    let put = admin
+        .put(format!("{ep}/_/api/admin/users/{id}"))
+        .header("if-match", "*")
+        .json(&json!({ "enabled": false }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put.status(), StatusCode::OK, "{:?}", put.text().await);
+    common::wait_for_iam_rebuild(&admin, &ep, before).await;
+
+    assert_eq!(valid(lift.clone()).await, false);
+    assert_eq!(list(lift).await, StatusCode::FORBIDDEN);
+}
+
 #[tokio::test]
 async fn open_browser_connect_requires_open_auth_mode() {
     let server = TestServer::builder()
