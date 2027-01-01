@@ -82,6 +82,9 @@ pub struct MaintenanceJobView {
     // error strings. The busy banner needs status/phase/counts only;
     // admins read errors via the admin-tier jobs API.
     pub triggered_by: Option<String>,
+    /// Why a job stopped when its user is gone: a fixed sentence that names no object and no backend text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop_reason: Option<&'static str>,
     /// A queued job waits until this time (unix seconds): a delayed delete
     /// waits for Undo, a deferred job for its gate.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -89,6 +92,15 @@ pub struct MaintenanceJobView {
     pub created_at: i64,
     pub started_at: Option<i64>,
     pub finished_at: Option<i64>,
+}
+
+/// The fixed stop sentence inside a note, if any: the one part of a note that names no object and no backend text.
+fn stop_reason_of(note: Option<&str>) -> Option<&'static str> {
+    use super::objects::{ADMIN_OF_JOB_GONE, USER_OF_JOB_GONE};
+    let note = note?;
+    [USER_OF_JOB_GONE, ADMIN_OF_JOB_GONE]
+        .into_iter()
+        .find(|reason| note.contains(reason))
 }
 
 impl From<JobRun> for MaintenanceJobView {
@@ -116,6 +128,7 @@ impl From<JobRun> for MaintenanceJobView {
             own: None,
             request_id: None,
             triggered_by: Some(j.origin),
+            stop_reason: stop_reason_of(j.note.as_deref()),
             not_before,
             created_at: j.created_at,
             started_at: j.started_at,
@@ -1002,6 +1015,23 @@ mod delete_view_tests {
         assert_eq!(
             own(admin(), None),
             [(1, Some(false)), (2, Some(false)), (3, Some(false))]
+        );
+    }
+
+    /// A stop because the job's user is gone says why; any other note stays admin-only.
+    #[test]
+    fn a_job_of_a_gone_user_carries_its_fixed_stop_reason_and_no_other_note() {
+        use crate::api::admin::objects::{ADMIN_OF_JOB_GONE, USER_OF_JOB_GONE};
+        let stopped = |note: &str| {
+            let mut j = JobRun::oneoff_for_test("delete", "releases", RunStatus::Failed, "");
+            j.note = Some(note.into());
+            MaintenanceJobView::from(j).stop_reason
+        };
+        assert_eq!(stopped(USER_OF_JOB_GONE), Some(USER_OF_JOB_GONE));
+        assert_eq!(stopped(ADMIN_OF_JOB_GONE), Some(ADMIN_OF_JOB_GONE));
+        assert_eq!(
+            stopped("delete secret/plans.txt: backend said 500 at 10.0.0.7"),
+            None
         );
     }
 }

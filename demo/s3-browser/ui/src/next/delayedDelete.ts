@@ -2,6 +2,7 @@
 import { ApiError, isSessionExpired } from '../errorHandling';
 import type { MaintenanceJobView } from '../maintenanceStatus';
 import { failureText } from './errorText';
+import { failureReason } from '../failureReason';
 
 /** The wait of the server job, and the life of its Undo toast and of Ctrl+Z. */
 export const UNDO_DELAY_SECS = 30;
@@ -101,8 +102,14 @@ export function settled(status: string): boolean {
   return status === 'completed' || status === 'failed' || status === 'cancelled';
 }
 
+/** The fixed stop sentence of the server, as a sentence ("AccessDenied: the user …" → "The user …"). */
+function stopSentence(reason: string): string {
+  const text = failureReason(reason).replace(/^AccessDenied:\s*/, '');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 /** The toast after the job ended; null when every object went (the first toast said so). */
-export function resultTitle(job: Pick<MaintenanceJobView, 'objects_done' | 'objects_failed' | 'objects_skipped_changed'> & { reason?: string | null }, n: number): string | null {
+export function resultTitle(job: Pick<MaintenanceJobView, 'objects_done' | 'objects_failed' | 'objects_skipped_changed' | 'stop_reason'> & { reason?: string | null }, n: number): string | null {
   const changed = job.objects_skipped_changed ?? 0;
   const failed = job.objects_failed;
   if (changed === 0 && failed === 0 && job.objects_done >= n) return null;
@@ -110,7 +117,10 @@ export function resultTitle(job: Pick<MaintenanceJobView, 'objects_done' | 'obje
     changed > 0 ? `${objects(changed)} changed during the wait and ${changed === 1 ? 'was' : 'were'} kept` : '',
     failed > 0 ? `${objects(failed)} could not be deleted` : '',
   ].filter(Boolean);
-  if (parts.length === 0) return `Only ${job.objects_done.toLocaleString('en-US')} of ${objects(n)} ${job.objects_done === 1 ? 'was' : 'were'} deleted`;
+  if (parts.length === 0) {
+    const lead = job.objects_done === 0 ? 'No object was deleted' : `Only ${job.objects_done.toLocaleString('en-US')} of ${objects(n)} ${job.objects_done === 1 ? 'was' : 'were'} deleted`;
+    return job.stop_reason ? `${lead}. ${stopSentence(job.stop_reason)}` : lead;
+  }
   // The reason of the failures, as an upload gives it ("You do not have permission to do this.").
   const why = failed > 0 && job.reason ? `. ${job.reason}` : '';
   return `${parts.join('; ')}${why}`;

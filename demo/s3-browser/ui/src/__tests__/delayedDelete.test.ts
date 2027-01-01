@@ -63,6 +63,16 @@ describe('delete with Undo', () => {
     expect(resultTitle({ objects_done: 1, objects_failed: 0 }, 3)).toBe('Only 1 of 3 objects was deleted');
   });
 
+  test('a stopped job says that no object went, and why when the server says (R61-3)', () => {
+    const why = 'AccessDenied: the user who started this job is disabled, gone or changed (an IAM sync or a backup restore can change it); start the job again as that user';
+    expect(resultTitle({ objects_done: 0, objects_failed: 0 }, 1)).toBe('No object was deleted');
+    expect(resultTitle({ objects_done: 0, objects_failed: 0 }, 3)).toBe('No object was deleted');
+    expect(resultTitle({ objects_done: 0, objects_failed: 0, stop_reason: why }, 1)).toBe(
+      'No object was deleted. The user who started this job is disabled, gone or changed (an IAM sync or a backup restore can change it); start the job again as that user',
+    );
+    expect(resultTitle({ objects_done: 2, objects_failed: 0, stop_reason: why }, 3)).toMatch(/^Only 2 of 3 objects were deleted\. The user who started/);
+  });
+
   test('a gateway error or no status (502, 504, 0) is not a refusal: the job may have started', () => {
     for (const status of [0, 502, 504]) expect(sendFailure(new ApiError('x', status), true)).toBe('unknown');
     expect(sendFailure(new ApiError('x', 0), false)).toBe('offline');

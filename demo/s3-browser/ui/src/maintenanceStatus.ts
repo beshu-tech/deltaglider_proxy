@@ -54,6 +54,8 @@ export interface MaintenanceJobView {
   request_id?: string;
   // No last_error: this projection is readable by non-admin browser
   // sessions; error detail is admin-tier only (the jobs API).
+  /** Why a job stopped when its user is gone: a fixed sentence of the server, with no object or backend text. */
+  stop_reason?: string;
   triggered_by: string | null;
   /** A queued job waits until this time, unix seconds (a delayed delete waits for Undo). */
   not_before?: number;
