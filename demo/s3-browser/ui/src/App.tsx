@@ -471,9 +471,22 @@ export default function App() {
     const why = await sessionEndKind();
     if (why !== 'ended') {
       leavingAdmin.current = true;
-      if (nextFlag) setToastNotice({ id: Date.now(), title: ADMIN_FAILURE[why].text });
-      else message.warning(ADMIN_FAILURE[why].text);
-      await pollSession();
+      const text = ADMIN_FAILURE[why].text;
+      const session = await checkSession().catch(() => null);
+      // A session that may no longer act at all (a login-as admin, a disabled user): the sign-in screen, with the reason.
+      if (session && !session.valid) {
+        if (nextFlag) setSignInNotice(text);
+        else message.warning(text);
+        await endSession('sign-out', true);
+        leavingAdmin.current = false;
+        return;
+      }
+      if (nextFlag) setToastNotice({ id: Date.now(), title: text });
+      else message.warning(text);
+      if (session) {
+        setSessionValid(session.valid);
+        setSessionCaps(deriveSessionCapabilities(session));
+      }
       navigateToBrowse();
       window.setTimeout(() => { leavingAdmin.current = false; }, 2000);
       return;

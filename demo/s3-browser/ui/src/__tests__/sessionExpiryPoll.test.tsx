@@ -95,3 +95,27 @@ test('a session that expires over unsaved input signs in again over the page and
   expect(screen.queryByLabelText('Admin password')).toBeNull();
   expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toBeInTheDocument();
 });
+
+test('an admin signed in with keys and then demoted goes to the sign-in screen once, with the reason', async () => {
+  const live = { mode: 'iam', version: '2.3.3' };
+  http.on('GET', '/_/api/whoami', json({ ...live, user: { name: 'dana', access_key_id: 'AKDANA', is_admin: true, enabled: true, permissions: [] } }));
+  renderWithQuery(<ThemeProvider><Root /></ThemeProvider>);
+  await screen.findByRole('navigation', { name: 'Breadcrumb' }, SLOW);
+  await waitFor(() => expect(http.callsTo('GET', '/_/api/whoami').length).toBeGreaterThan(0), SLOW);
+
+  const warning = vi.spyOn(message, 'warning').mockImplementation(() => (() => {}) as never);
+  // A login-as session acts only as an admin: the demotion ends what it may do.
+  sessionValid = false;
+  http.on('GET', '/_/api/whoami', json({ ...live, user: { name: 'dana', access_key_id: 'AKDANA', is_admin: false, enabled: true, permissions: [] } }));
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await waitFor(() => expect(warning).toHaveBeenCalledWith('You are no longer an administrator.'), SLOW);
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+
+  expect(await screen.findByRole('region', { name: 'DeltaGlider sign in' }, SLOW)).toBeInTheDocument();
+  await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/logout')).toHaveLength(1), SLOW);
+  expect(warning).toHaveBeenCalledTimes(1);
+});
