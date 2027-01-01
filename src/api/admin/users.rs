@@ -1071,13 +1071,18 @@ async fn delete_user_inner(
 }
 
 /// All identities `revoke_identities_everywhere` should target when `user_id`
-/// is deleted: its access_key_id and `ext:<uid>` (its sign-in sessions).
+/// is deleted: its access_key_id and `ext:<uid>` (its sign-in sessions) when
+/// it can sign in: a user that a sign-in created, or any user with a link.
 fn revocation_identities_for_user(db: &crate::config_db::ConfigDb, user_id: i64) -> Vec<String> {
     let mut identities = Vec::new();
     let Ok(row) = db.get_user_by_id(user_id) else {
         return identities;
     };
-    let signs_in = row.auth_source == "external";
+    // A failed link read counts as a link: the revocation fails closed.
+    let signs_in = row.auth_source == "external"
+        || db
+            .get_external_identities_for_user(user_id)
+            .map_or(true, |links| !links.is_empty());
     identities.push(row.access_key_id);
     if signs_in {
         if let Some(uid) = db
@@ -1480,6 +1485,42 @@ mod tests {
             access_key_id: "AKBOOT".into(),
             secret_access_key: "boot-secret".into(),
         })))
+    }
+
+    /// A local user that holds a sign-in link loses its sign-in sessions with
+    /// the delete, as a user that a sign-in created does.
+    #[test]
+    fn a_deleted_local_user_with_a_link_revokes_its_sign_in_sessions() {
+        let db = ConfigDb::in_memory("test-pass").unwrap();
+        let dana = db
+            .test_iam()
+            .create_user("dana", "AKDANA0000000001", "dana-secret", true, &[])
+            .unwrap();
+        let okta = db
+            .create_auth_provider(
+                &crate::config_db::auth_providers::CreateAuthProviderRequest {
+                    name: "okta".parse().unwrap(),
+                    provider_type: "oidc".into(),
+                    enabled: true,
+                    priority: 0,
+                    display_name: None,
+                    client_id: Some("cid".into()),
+                    client_secret: None,
+                    issuer_url: Some("https://idp.example".into()),
+                    scopes: "openid".into(),
+                    extra_config: None,
+                },
+            )
+            .unwrap();
+        db.create_external_identity(dana.id, okta.id, "sub-d", None, None, None, true)
+            .unwrap();
+        let uid = db.uids_by_id("users").unwrap()[&dana.id].clone();
+        let ids = revocation_identities_for_user(&db, dana.id);
+        assert!(
+            ids.contains(&crate::session::external_revocation_identity(&uid)),
+            "{ids:?}"
+        );
+        assert!(ids.contains(&"AKDANA0000000001".to_string()), "{ids:?}");
     }
 
     /// Deleting the last IAM user must fall back to the YAML bootstrap
