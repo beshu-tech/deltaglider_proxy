@@ -360,7 +360,7 @@ pub(crate) fn trigger_config_sync(state: &Arc<AdminState>) {
     };
     let state = Arc::clone(state);
     tokio::spawn(async move {
-        while worker.next() {
+        while worker.upload_again() {
             if let SyncPush::Failed(e) = push_config_sync_now(&state).await {
                 tracing::warn!("Config DB S3 sync upload failed: {}", e);
             }

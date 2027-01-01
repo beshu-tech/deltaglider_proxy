@@ -47,7 +47,7 @@ pub struct UploadWorker {
 impl UploadWorker {
     /// `true`: upload once (the change flag is cleared first). `false`: no change
     /// is left; in the same critical section the slot is freed and the worker ends.
-    pub fn next(&mut self) -> bool {
+    pub fn upload_again(&mut self) -> bool {
         let mut f = self.owner.flags();
         if !f.dirty {
             f.in_flight = false;
@@ -79,19 +79,19 @@ mod tests {
     fn a_trigger_during_an_upload_is_uploaded_by_the_running_worker() {
         let c = Arc::new(UploadCoalescer::default());
         let mut w = c.trigger().expect("the first trigger starts the worker");
-        assert!(w.next(), "one upload");
+        assert!(w.upload_again(), "one upload");
         assert!(c.trigger().is_none(), "no second worker");
         assert!(c.trigger().is_none(), "no second worker");
         assert!(
-            w.next(),
+            w.upload_again(),
             "the triggers during the upload give one more upload"
         );
-        assert!(!w.next(), "nothing is left");
+        assert!(!w.upload_again(), "nothing is left");
         let mut again = c
             .trigger()
             .expect("a trigger after the end starts a worker");
-        assert!(again.next());
-        assert!(!again.next());
+        assert!(again.upload_again());
+        assert!(!again.upload_again());
     }
 
     /// A worker that ends abnormally frees the slot and the change stays owed.
@@ -101,14 +101,14 @@ mod tests {
         let cc = Arc::clone(&c);
         let joined = std::thread::spawn(move || {
             let mut w = cc.trigger().unwrap();
-            assert!(w.next());
+            assert!(w.upload_again());
             panic!("upload failed hard");
         })
         .join();
         assert!(joined.is_err());
         let mut w = c.trigger().expect("the slot is free after the panic");
-        assert!(w.next());
-        assert!(!w.next());
+        assert!(w.upload_again());
+        assert!(!w.upload_again());
     }
 
     /// Many threads trigger at once: exactly one worker runs, and it uploads
@@ -125,7 +125,7 @@ mod tests {
                     for _ in 0..200 {
                         if let Some(mut w) = c.trigger() {
                             started.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                            while w.next() {
+                            while w.upload_again() {
                                 uploads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                             }
                         }
