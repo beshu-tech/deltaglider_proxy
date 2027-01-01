@@ -635,13 +635,25 @@ jobs:
           echo "76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31  /tmp/rclone.zip" | sha256sum -c -
           unzip -q -j /tmp/rclone.zip '*/rclone' -d /usr/local/bin
       - name: Smoke + full flow, open access
+        id: e2e-open
         env:
           DELTAGLIDER_PROXY_BIN: ${{ github.workspace }}/target/release/deltaglider_proxy
           E2E_AUTH: open
         run: ./scripts/e2e-smoke.sh
       # Same suite against bootstrap SigV4 auth: the UI signs in with the
       # admin password instead of auto-connecting (full-flow-bootstrap.spec.ts).
+      # The next run of the script empties test-results/: keep the traces of each step apart.
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ steps.e2e-open.outcome == 'failure' }}
+        with:
+          name: e2e-smoke-playwright-report-open
+          path: |
+            demo/s3-browser/ui/playwright-report
+            demo/s3-browser/ui/test-results
+          if-no-files-found: ignore
+          retention-days: 1
       - name: Smoke + full flow, bootstrap auth
+        id: e2e-bootstrap
         if: ${{ !cancelled() }}
         env:
           DELTAGLIDER_PROXY_BIN: ${{ github.workspace }}/target/release/deltaglider_proxy
@@ -650,9 +662,9 @@ jobs:
           SNIPPET_PYTHON: /opt/s3-clients/bin/python
         run: ./scripts/e2e-smoke.sh
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: failure()
+        if: ${{ steps.e2e-bootstrap.outcome == 'failure' }}
         with:
-          name: e2e-smoke-playwright-report
+          name: e2e-smoke-playwright-report-bootstrap
           path: |
             demo/s3-browser/ui/playwright-report
             demo/s3-browser/ui/test-results
