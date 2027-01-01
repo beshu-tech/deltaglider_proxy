@@ -112,7 +112,9 @@ In the admin UI:
 
 The match types are **Email pattern** (`*` matches any characters, for example `*@acme.example`), **Email domain**, **Email exact**, **Email regex**, and **Claim value**. An email regex must match the whole address, so `@acme\.example` matches nothing and `.*@acme\.example` matches every address at that domain. The proxy writes `^(?:` before your pattern and `)$` after it. The pattern must also compile on its own: a pattern such as `a)|(.*`, which compiles only inside that wrapper, is refused. Rules that you stored before this behavior can match fewer addresses than before. At every start, and every time the IAM index is rebuilt, the proxy writes one warning for each stored email regex rule that does not start with `^` or `.*` and end with `$` or `.*`. Rewrite such a rule with `^` and `$`. A claim-value rule matches when the claim is a string equal to the value, or a list that contains the value, without regard to case. It does not support wildcards. Rules that read the email match only when the provider marks the email as verified.
 
-The proxy checks every rule at each login, and the identity joins the group of every rule that matches. Rule order does not change the result.
+The identity is in the group of every rule that matches. Rule order does not change the result. The proxy checks the rules against the facts of the last sign-in (email, verified flag and claims) each time it loads the users, not only at a login. So a new, changed or deleted rule, and a provider that you disable or remove, change the groups of every matching person at once. An admin cannot remove such a group from one person: the user shows it read-only with "From a mapping rule". To end it, change the rule, or disable the user.
+
+A rule cannot match a claim that changes at every sign-in: `iat`, `exp`, `nbf`, `auth_time`, `nonce`, `at_hash`, `c_hash`, `jti`, `sid`, `session_state`, `uti`, `rh` or `aio`. The proxy does not store these claims, and it refuses such a rule.
 
 Common claim fields: Google `hd` (hosted domain); Okta `groups`; Azure AD `groups` (UUIDs) or `roles` for app roles. For an email match, use one of the email match types.
 
