@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Integration tests for external authentication: provider CRUD, group mapping,
-//! whoami, preview, backup/restore, and sync memberships.
+//! whoami, preview, and backup/restore.
 //!
 //! These tests exercise the admin API endpoints via HTTP against a real TestServer.
 //! The actual OAuth redirect flow (browser → IdP → callback) cannot be tested
@@ -631,23 +631,6 @@ async fn test_list_identities_empty() {
     assert!(resp.status().is_success());
     let ids: Vec<serde_json::Value> = resp.json().await.unwrap();
     assert!(ids.is_empty());
-}
-
-#[tokio::test]
-async fn test_sync_memberships_no_changes() {
-    let (server, admin) = setup().await;
-    let resp = admin
-        .post(format!(
-            "{}/_/api/admin/ext-auth/sync-memberships",
-            server.endpoint()
-        ))
-        .send()
-        .await
-        .unwrap();
-    assert!(resp.status().is_success());
-    let result: serde_json::Value = resp.json().await.unwrap();
-    assert_eq!(result["users_updated"], 0);
-    assert_eq!(result["memberships_changed"], 0);
 }
 
 // ============================================================================

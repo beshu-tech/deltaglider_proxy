@@ -506,6 +506,8 @@ pub async fn oauth_callback(
             &req_headers,
         );
     };
+    // The mapped groups before this sign-in's facts, for the audit lines.
+    let mut mapped_before = Vec::new();
     let (mut user, _is_new) = match db.find_external_identity(&subject) {
         Ok(Some(ext_id)) => {
             // Returning user — update their external identity
@@ -515,13 +517,28 @@ pub async fn oauth_callback(
                 identity.email_verified,
                 Some(&identity.raw_claims),
             );
-            let _ = db.update_external_identity(
-                ext_id.id,
-                identity.email.as_deref(),
-                identity.name.as_deref(),
-                Some(&identity.raw_claims),
-                identity.email_verified,
-            );
+            // The stored facts give the groups: a failed write signs nobody in.
+            let stored = db.mapped_groups_of(ext_id.user_id).and_then(|m| {
+                mapped_before = m.ids().to_vec();
+                db.update_external_identity(
+                    ext_id.id,
+                    identity.email.as_deref(),
+                    identity.name.as_deref(),
+                    Some(&identity.raw_claims),
+                    identity.email_verified,
+                )
+            });
+            if let Err(e) = stored {
+                tracing::error!(
+                    "Failed to store the sign-in facts of link {}: {e}",
+                    ext_id.id
+                );
+                return callback_failed(
+                    SignInFailure::ServerError,
+                    Some(&pending.provider_name),
+                    &req_headers,
+                );
+            }
             match db.get_user_by_id(ext_id.user_id) {
                 Ok(user) => (user, false),
                 Err(e) => {
@@ -659,39 +676,43 @@ pub async fn oauth_callback(
         }
     }
 
-    // MERGE the rule groups with existing memberships.
-    // Manual group assignments (e.g., admin added user to "administrators" via GUI)
-    // are preserved — mapping rules only ADD groups, never remove manually-assigned ones.
-    let existing_groups = db.get_user_group_ids(user.id).unwrap_or_default();
-    let merged = merge_group_memberships(existing_groups.clone(), &rule_groups);
-    if merged != existing_groups {
+    // Mapped groups are derived from the stored facts at every index build.
+    let mapped_after = match db.mapped_groups_of(user.id) {
+        Ok(m) => m.ids().to_vec(),
+        Err(e) => {
+            tracing::error!("Failed to read the mapped groups of user {}: {e}", user.id);
+            return callback_failed(
+                SignInFailure::ServerError,
+                Some(&pending.provider_name),
+                &req_headers,
+            );
+        }
+    };
+    if mapped_after != mapped_before {
         synced_change = true;
-        let sign_in = WriteActor::unattended(Unattended::SignIn);
-        match db.iam_write(&sign_in, |tx| tx.add_sign_in_memberships(user.id, &merged)) {
-            Ok(()) => {
-                let gained = vec![(user.id, added_groups(&existing_groups, &merged))];
-                for (action, target) in mapped_member_lines(&db, &gained) {
-                    audit_log_traffic(action, &user.name, &target, &req_headers);
-                }
-            }
-            Err(e) => tracing::warn!(
-                "Failed to update group memberships for user {}: {}",
-                user.id,
-                e
-            ),
+        let gained = without(&mapped_after, &mapped_before);
+        let lost = without(&mapped_before, &mapped_after);
+        for (action, target) in mapped_member_lines(&db, user.id, &gained, &lost) {
+            audit_log_traffic(action, &user.name, &target, &req_headers);
         }
     }
 
-    // Rebuild IAM index to reflect the new/updated user and group memberships.
-    // This handler returns a redirect Response (not a Result), so
-    // we can't `?`-propagate here — but a swallowed rebuild error would leave
-    // the just-provisioned user invisible to auth, so log it loudly.
+    // A changed fact needs the index built from it: a failed build signs nobody in.
     if let Err(e) = rebuild_iam_index(&db, &state.iam_state) {
         tracing::error!(
-            "OAuth callback: IAM index rebuild failed after provisioning '{}' (status {})",
+            "OAuth callback: IAM index rebuild failed after the sign-in of '{}' (status {})",
             user.name,
             e.status_code()
         );
+        if synced_change {
+            drop(db);
+            trigger_config_sync(&state);
+            return callback_failed(
+                SignInFailure::ServerError,
+                Some(&pending.provider_name),
+                &req_headers,
+            );
+        }
     }
     // The binding of the row this transaction found; the session is minted only from it.
     let binding = db.read_binding(user.id).ok().flatten();
@@ -939,6 +960,7 @@ pub async fn list_providers(
 /// POST /api/admin/ext-auth/providers — create a new provider.
 pub async fn create_provider(
     State(state): State<Arc<AdminState>>,
+    SessionWriter(actor): SessionWriter,
     req_headers: HeaderMap,
     AdminJson(body): AdminJson<CreateAuthProviderRequest>,
 ) -> Response {
@@ -949,20 +971,29 @@ pub async fn create_provider(
     ) {
         return invalid_provider(e);
     }
-    let provider = match super::with_config_db(&state, "create auth provider", |db| {
-        db.create_auth_provider(&body)
-    })
-    .await
-    {
-        Ok(p) => p,
-        Err(status) => return status.into_response(),
+    let Some(db) = state.config_db.as_ref() else {
+        return AdminError::no_config_db().into_response();
     };
-
-    audit_log("create_auth_provider", "", &body.name, &req_headers);
+    let db = db.lock().await;
+    let provider = match db.iam_write(&actor, |tx| tx.create_auth_provider(&body)) {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::warn!("Failed to create auth provider: {e}");
+            return AdminError::from(e).into_response();
+        }
+    };
+    // The rules of a new provider give groups to its links: the index is built again.
+    let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
+    drop(db);
     // The row is durable: the peers get it also when the rebuild fails.
-    trigger_config_sync(&state);
-    if let Err(status) = rebuild_external_auth(&state).await {
-        return status.into_response();
+    let tail = after_iam_write(
+        rebuild_result,
+        || trigger_config_sync(&state),
+        || audit_log("create_auth_provider", "", &body.name, &req_headers),
+    );
+    let providers = rebuild_external_auth(&state).await;
+    if let Err(e) = tail.and(providers) {
+        return e.into_response();
     }
 
     (
@@ -993,19 +1024,15 @@ fn issuer_host(issuer: &IssuerId) -> String {
 
 /// The check and the write of a provider edit, under ONE config DB lock:
 /// the row that is judged is the row that is written.
-async fn update_provider_row(
-    state: &Arc<AdminState>,
+fn update_provider_row(
+    db: &crate::config_db::ConfigDb,
+    actor: &WriteActor,
     id: i64,
     sent: &RowPrecondition,
     body: &UpdateAuthProviderRequest,
     req_headers: &HeaderMap,
 ) -> Result<(AuthProviderConfig, Option<IssuerEdit>), Response> {
     let refused = |e: AdminError| e.into_response();
-    let db = state
-        .config_db
-        .as_ref()
-        .ok_or_else(|| refused(AdminError::no_config_db()))?;
-    let db = db.lock().await;
     let current = db.get_auth_provider(id).map_err(|e| refused(e.into()))?;
     let row = check_if_match(sent, &current).map_err(refused)?;
     check_provider_update(&current, body).map_err(invalid_provider)?;
@@ -1042,51 +1069,62 @@ async fn update_provider_row(
             })
         }
     };
-    let updated = db.update_auth_provider(&row, body).map_err(|e| {
-        tracing::warn!("Failed to update auth provider {id}: {e}");
-        refused(e.into())
-    })?;
+    let updated = db
+        .iam_write(actor, |tx| tx.update_auth_provider(&row, body))
+        .map_err(|e| {
+            tracing::warn!("Failed to update auth provider {id}: {e}");
+            refused(e.into())
+        })?;
     Ok((updated, edit))
 }
 
 /// PUT /api/admin/ext-auth/providers/:id — update a provider.
 pub async fn update_provider(
     State(state): State<Arc<AdminState>>,
+    SessionWriter(actor): SessionWriter,
     AdminPath(id): AdminPath<i64>,
     req_headers: HeaderMap,
     sent: RowPrecondition,
     VersionedJson(body): VersionedJson<UpdateAuthProviderRequest>,
 ) -> Response {
-    let (updated, edit) = match update_provider_row(&state, id, &sent, &body, &req_headers).await {
+    let Some(db) = state.config_db.as_ref() else {
+        return AdminError::no_config_db().into_response();
+    };
+    let db = db.lock().await;
+    let (updated, edit) = match update_provider_row(&db, &actor, id, &sent, &body, &req_headers) {
         Ok(p) => p,
         Err(refusal) => return refusal,
     };
-
-    audit_log("update_auth_provider", "", &updated.name, &req_headers);
-    if let Some(edit) = &edit {
-        let (old, new) = (issuer_host(&edit.old), issuer_host(&edit.new));
-        let inactive = if edit.kept { 0 } else { edit.links };
-        audit_log(
-            "provider_issuer_changed",
-            "",
-            &format!(
-                "{}: {old} -> {new}, {inactive} links inactive",
-                updated.name
-            ),
-            &req_headers,
-        );
-        if edit.kept {
+    // A disable or an issuer change moves the groups of rules: the index is built again.
+    let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
+    drop(db);
+    let audit = || {
+        audit_log("update_auth_provider", "", &updated.name, &req_headers);
+        if let Some(edit) = &edit {
+            let (old, new) = (issuer_host(&edit.old), issuer_host(&edit.new));
+            let inactive = if edit.kept { 0 } else { edit.links };
             audit_log(
-                "provider_links_kept",
+                "provider_issuer_changed",
                 "",
-                &format!("{}: {} links moved", updated.name, edit.links),
+                &format!(
+                    "{}: {old} -> {new}, {inactive} links inactive",
+                    updated.name
+                ),
                 &req_headers,
             );
+            if edit.kept {
+                audit_log(
+                    "provider_links_kept",
+                    "",
+                    &format!("{}: {} links moved", updated.name, edit.links),
+                    &req_headers,
+                );
+            }
         }
-    }
+    };
     // The row is durable: the peers get it also when the rebuild fails.
-    trigger_config_sync(&state);
-    if let Err(status) = rebuild_external_auth(&state).await {
+    let tail = after_iam_write(rebuild_result, || trigger_config_sync(&state), audit);
+    if let Err(status) = rebuild_external_auth(&state).await.and(tail) {
         // The saved issuer changed with no rebuild to see it: end the sessions here.
         if let Some(edit) = &edit {
             state.sessions.revoke_external_provider(&edit.name);
@@ -1103,27 +1141,31 @@ pub async fn update_provider(
 /// DELETE /api/admin/ext-auth/providers/:id — delete a provider, its mapping rules and its sign-in links (named in the body).
 pub async fn delete_provider(
     State(state): State<Arc<AdminState>>,
+    SessionWriter(actor): SessionWriter,
     AdminPath(id): AdminPath<i64>,
     req_headers: HeaderMap,
     sent: RowPrecondition,
     named: Option<VersionedJson<ProviderDependants>>,
 ) -> Result<impl IntoResponse, AdminError> {
-    let (target, name) = {
-        let db = state
-            .config_db
-            .as_ref()
-            .ok_or_else(AdminError::no_config_db)?;
-        let db = db.lock().await;
-        let (row, current) =
-            check_delete::<AuthProviderConfig>(&sent, named.as_ref().map(|b| &b.0), &db, id)?;
-        db.delete_auth_provider(&row)?;
-        let name = current.name.to_string();
-        (super::named_target(Some(&name), id), name)
-    };
-
-    audit_log("delete_auth_provider", "", &target, &req_headers);
-    trigger_config_sync(&state);
-    if let Err(e) = rebuild_external_auth(&state).await {
+    let db = state
+        .config_db
+        .as_ref()
+        .ok_or_else(AdminError::no_config_db)?;
+    let db = db.lock().await;
+    let (row, current) =
+        check_delete::<AuthProviderConfig>(&sent, named.as_ref().map(|b| &b.0), &db, id)?;
+    db.iam_write(&actor, |tx| tx.delete_auth_provider(&row))?;
+    let name = current.name.to_string();
+    let target = super::named_target(Some(&name), id);
+    // The groups of its rules and links end: the index is built again.
+    let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
+    drop(db);
+    let tail = after_iam_write(
+        rebuild_result,
+        || trigger_config_sync(&state),
+        || audit_log("delete_auth_provider", "", &target, &req_headers),
+    );
+    if let Err(e) = rebuild_external_auth(&state).await.and(tail) {
         // The row is gone with no rebuild to see it: end its sessions here.
         state.sessions.revoke_external_provider(&name);
         return Err(e);
@@ -1464,101 +1506,6 @@ pub async fn list_identities(
     })
     .await?;
     Ok(Json(identities))
-}
-
-/// POST /api/admin/ext-auth/sync-memberships — re-evaluate all external users' groups.
-#[derive(Serialize)]
-pub struct SyncResult {
-    users_updated: usize,
-    memberships_changed: usize,
-}
-
-pub async fn sync_memberships(
-    State(state): State<Arc<AdminState>>,
-    SessionWriter(actor): SessionWriter,
-    req_headers: HeaderMap,
-) -> Result<impl IntoResponse, AdminError> {
-    let db = state
-        .config_db
-        .as_ref()
-        .ok_or_else(AdminError::no_config_db)?;
-    let db = db.lock().await;
-
-    let rules = db.load_group_mapping_rules().unwrap_or_default();
-    let identities = db.list_external_identities().unwrap_or_default();
-    let providers = db.load_auth_providers().unwrap_or_default();
-
-    // One write for every user: the judge sees the whole sync.
-    let (users_updated, memberships_changed, gained) = db.iam_write(&actor, |tx| {
-        let mut users_updated = 0;
-        let mut memberships_changed = 0;
-        let mut gained = Vec::new();
-
-        for ext_id in &identities {
-            // Skip identities whose provider has been deleted
-            if !providers.iter().any(|p| p.id == ext_id.provider_id) {
-                continue;
-            }
-
-            // Build a minimal identity info for mapping evaluation. Carry the
-            // STORED `email_verified` (not a hardcoded true) so the gate below
-            // matches what the live OAuth callback would grant.
-            let identity_info = crate::iam::external_auth::types::ExternalIdentityInfo {
-                subject: ext_id.external_sub.clone(),
-                email: ext_id.email.clone(),
-                email_verified: ext_id.email_verified,
-                name: ext_id.display_name.clone(),
-                groups: vec![],
-                raw_claims: ext_id.raw_claims.clone().unwrap_or(serde_json::json!({})),
-            };
-
-            // SECURITY: same email-verification gate as the OAuth callback — an
-            // unverified email must not bootstrap an email-based group mapping on a
-            // re-sync. See mapping::filter_rules_for_email_verification.
-            let gated_rules = mapping::filter_rules_for_email_verification(&rules, &identity_info);
-            let rule_groups =
-                mapping::evaluate_mappings(&gated_rules, &identity_info, ext_id.provider_id);
-            let current_groups = tx.get_user_group_ids(ext_id.user_id).unwrap_or_default();
-
-            // Merge: add rule-matched groups to existing memberships (preserve manual assignments)
-            let merged = merge_group_memberships(current_groups.clone(), &rule_groups);
-
-            if merged != current_groups {
-                if let Err(e) = tx.add_sign_in_memberships(ext_id.user_id, &merged) {
-                    tracing::warn!(
-                        "Failed to sync memberships for user {}: {}",
-                        ext_id.user_id,
-                        e
-                    );
-                    continue;
-                }
-                gained.push((ext_id.user_id, added_groups(&current_groups, &merged)));
-                memberships_changed += symmetric_diff_count(&current_groups, &merged);
-                users_updated += 1;
-            }
-        }
-        Ok::<_, AdminError>((users_updated, memberships_changed, gained))
-    })?;
-
-    if users_updated > 0 {
-        let lines = mapped_member_lines(&db, &gained);
-        let rebuild_result = rebuild_iam_index(&db, &state.iam_state);
-        drop(db);
-        after_iam_write(
-            rebuild_result,
-            || trigger_config_sync(&state),
-            || {
-                for (action, target) in &lines {
-                    audit_log(action, "admin", target, &req_headers);
-                }
-            },
-        )?;
-    }
-
-    Ok(Json(SyncResult {
-        users_updated,
-        memberships_changed,
-    }))
 }
 
 // ── Helpers ──
@@ -1910,50 +1857,26 @@ fn first_login_allowed(
     !rule_groups.is_empty() || extra_config.provision_unmapped()
 }
 
-/// Merge rule-evaluated groups into existing memberships, preserving manual assignments.
-/// Returns the union of `existing` and `rule_groups` (order-preserving, no duplicates).
-fn merge_group_memberships(existing: Vec<i64>, rule_groups: &[i64]) -> Vec<i64> {
-    // Track membership in a HashSet so each `rule_groups` lookup is O(1)
-    // instead of O(n) `Vec::contains`, while still pushing onto `merged`
-    // to keep the documented order-preserving contract.
-    let mut seen: std::collections::HashSet<i64> = existing.iter().copied().collect();
-    let mut merged = existing;
-    for gid in rule_groups {
-        if seen.insert(*gid) {
-            merged.push(*gid);
-        }
-    }
-    merged
+/// The ids of `a` that `b` does not hold.
+fn without(a: &[i64], b: &[i64]) -> Vec<i64> {
+    a.iter().filter(|g| !b.contains(g)).copied().collect()
 }
 
-/// The groups of `merged` that `before` does not hold.
-fn added_groups(before: &[i64], merged: &[i64]) -> Vec<i64> {
-    let added = merged.iter().filter(|g| !before.contains(g));
-    added.copied().collect()
-}
-
-/// The `add_member` audit lines of the groups that mapping rules gave to users
-/// (`(user, groups)`): one user load for each group.
+/// The `add_member` / `remove_member` audit lines of the mapped groups that
+/// `user` gained and lost.
 fn mapped_member_lines(
     db: &crate::config_db::ConfigDb,
-    gained: &[(i64, Vec<i64>)],
+    user: i64,
+    gained: &[i64],
+    lost: &[i64],
 ) -> Vec<(&'static str, String)> {
-    let mut by_group = std::collections::BTreeMap::<i64, Vec<i64>>::new();
-    for (user, groups) in gained {
-        for group in groups {
-            by_group.entry(*group).or_default().push(*user);
-        }
-    }
-    by_group
+    let gained = gained
         .iter()
-        .flat_map(|(group, users)| super::groups::member_audit_lines(db, *group, users, &[]))
-        .collect()
-}
-
-fn symmetric_diff_count(a: &[i64], b: &[i64]) -> usize {
-    let in_a_not_b = a.iter().filter(|x| !b.contains(x)).count();
-    let in_b_not_a = b.iter().filter(|x| !a.contains(x)).count();
-    in_a_not_b + in_b_not_a
+        .flat_map(|g| super::groups::member_audit_lines(db, *g, &[user], &[]));
+    let lost = lost
+        .iter()
+        .flat_map(|g| super::groups::member_audit_lines(db, *g, &[], &[user]));
+    gained.chain(lost).collect()
 }
 
 /// Audit label of a mapping rule (rules have no name): what it matches and
@@ -1993,18 +1916,19 @@ mod tests {
             "client_secret": "s", "issuer_url": "https://id.example.com",
         }))
         .unwrap();
-        let row = db.create_auth_provider(&req).unwrap();
+        let row = db.test_iam().create_auth_provider(&req).unwrap();
         let started = db.provider_uid("corp").unwrap();
         assert!(super::same_provider_row(
             started.as_deref(),
             db.provider_uid("corp").unwrap().as_deref()
         ));
-        db.delete_auth_provider(&crate::api::admin::row_version::CheckedDelete::for_tests(
-            row.id,
-        ))
-        .unwrap();
+        db.test_iam()
+            .delete_auth_provider(&crate::api::admin::row_version::CheckedDelete::for_tests(
+                row.id,
+            ))
+            .unwrap();
         assert!(!super::same_provider_row(started.as_deref(), None));
-        db.create_auth_provider(&req).unwrap();
+        db.test_iam().create_auth_provider(&req).unwrap();
         let live = db.provider_uid("corp").unwrap();
         assert!(live.is_some() && live != started);
         assert!(!super::same_provider_row(
@@ -2016,22 +1940,11 @@ mod tests {
     }
 
     #[test]
-    fn added_groups_are_the_merged_groups_the_user_did_not_hold() {
-        assert_eq!(super::added_groups(&[1, 2], &[1, 2, 3, 4]), vec![3, 4]);
-        assert_eq!(super::added_groups(&[1, 2], &[2, 1]), Vec::<i64>::new());
-        assert_eq!(super::added_groups(&[], &[7]), vec![7]);
-    }
-
-    #[test]
-    fn mapped_member_lines_name_each_user_and_group() {
+    fn mapped_member_lines_name_the_groups_gained_and_lost() {
         let db = crate::config_db::ConfigDb::in_memory("test").unwrap();
         let alice = db
             .test_iam()
             .create_user("alice", "AK1", "s1", true, &[])
-            .unwrap();
-        let bob = db
-            .test_iam()
-            .create_user("bob", "AK2", "s2", true, &[])
             .unwrap();
         let eng = db
             .test_iam()
@@ -2039,25 +1952,28 @@ mod tests {
             .unwrap()
             .0;
         let ops = db.test_iam().create_group("Ops", "", &[]).unwrap().0;
-        let lines = super::mapped_member_lines(
-            &db,
-            &[(alice.id, vec![eng.id, ops.id]), (bob.id, vec![eng.id])],
-        );
-        let line = |user: &str, uid: i64, group: &str, gid: i64| {
-            (
-                "add_member",
-                format!("user {user} (id {uid}) to group {group} (id {gid})"),
-            )
-        };
+        let lines = super::mapped_member_lines(&db, alice.id, &[eng.id], &[ops.id]);
         assert_eq!(
             lines,
             vec![
-                line("alice", alice.id, "Engineering", eng.id),
-                line("bob", bob.id, "Engineering", eng.id),
-                line("alice", alice.id, "Ops", ops.id),
+                (
+                    "add_member",
+                    format!(
+                        "user alice (id {}) to group Engineering (id {})",
+                        alice.id, eng.id
+                    )
+                ),
+                (
+                    "remove_member",
+                    format!(
+                        "user alice (id {}) from group Ops (id {})",
+                        alice.id, ops.id
+                    )
+                ),
             ]
         );
-        assert!(super::mapped_member_lines(&db, &[]).is_empty());
+        assert!(super::mapped_member_lines(&db, alice.id, &[], &[]).is_empty());
+        assert_eq!(super::without(&[1, 2, 3], &[2]), vec![1, 3]);
     }
 
     #[tokio::test]
@@ -2141,12 +2057,13 @@ mod tests {
             "client_secret": "s", "issuer_url": "https://id.example.com",
         }))
         .unwrap();
-        let row = db.create_auth_provider(&req).unwrap();
+        let row = db.test_iam().create_auth_provider(&req).unwrap();
         ext.rebuild(&db.load_auth_providers().unwrap());
         let in_flight = ext.get_provider("corp").unwrap();
         let update: UpdateAuthProviderRequest =
             serde_json::from_value(serde_json::json!({ "scopes": "openid" })).unwrap();
-        db.update_auth_provider(&CheckedRow::for_tests(row.id), &update)
+        db.test_iam()
+            .update_auth_provider(&CheckedRow::for_tests(row.id), &update)
             .unwrap();
 
         // The admin write rebuilt the set: the callback fails, nothing reloads.
@@ -2157,11 +2074,12 @@ mod tests {
         assert!(Arc::ptr_eq(&current, &ext.get_provider("corp").unwrap()));
 
         // A write that skipped the rebuild: the gate reloads the set.
-        db.update_auth_provider(
-            &CheckedRow::for_tests(row.id),
-            &serde_json::from_value(serde_json::json!({ "scopes": "openid email" })).unwrap(),
-        )
-        .unwrap();
+        db.test_iam()
+            .update_auth_provider(
+                &CheckedRow::for_tests(row.id),
+                &serde_json::from_value(serde_json::json!({ "scopes": "openid email" })).unwrap(),
+            )
+            .unwrap();
         let stale = ext.get_provider("corp").unwrap();
         let refused = super::gate_sign_in(&state, &db, "corp", Some(&stale));
         assert!(matches!(refused, Err((SignInFailure::NotSetUp, Some(_)))));
@@ -2419,127 +2337,6 @@ mod tests {
             &ProviderSettings::of(json!({"provision_unmapped": true}))
         ));
         assert!(first_login_allowed(&[3], &none), "a matching rule admits");
-    }
-
-    /// R32-3: what both Delete Rule dialogs say. A rule gates a first sign-in and adds groups;
-    /// deleting it removes no person and no group, and a new person is refused unless the provider opts in.
-    #[test]
-    fn deleting_a_rule_keeps_returning_people_and_their_groups() {
-        use crate::api::admin::row_version::CheckedRow;
-        use crate::config_db::auth_providers::{
-            CreateAuthProviderRequest, CreateMappingRuleRequest,
-        };
-        use crate::iam::external_auth::{
-            mapping, settings::ProviderSettings, types::ExternalIdentityInfo,
-        };
-        let db = crate::config_db::ConfigDb::in_memory("rule-delete").unwrap();
-        let eng = db
-            .test_iam()
-            .create_group("Engineering", "", &[])
-            .unwrap()
-            .0;
-        let req: CreateAuthProviderRequest = serde_json::from_value(serde_json::json!({
-            "name": "corp", "provider_type": "oidc", "client_id": "c",
-            "client_secret": "s", "issuer_url": "https://id.example.com",
-        }))
-        .unwrap();
-        let provider = db.create_auth_provider(&req).unwrap();
-        let rule = db
-            .test_iam()
-            .create_group_mapping_rule(&CreateMappingRuleRequest {
-                provider_id: None,
-                priority: 0,
-                match_type: "email_domain".into(),
-                match_field: "email".into(),
-                match_value: "x.io".into(),
-                group_id: eng.id,
-            })
-            .unwrap();
-        let person = |sub: &str, email: &str| ExternalIdentityInfo {
-            subject: sub.into(),
-            email: Some(email.into()),
-            email_verified: true,
-            name: None,
-            groups: vec![],
-            raw_claims: serde_json::json!({"email": email}),
-        };
-        let alice = person("sub-alice", "alice@x.io");
-
-        // First sign-in of alice: the rule admits her and gives the group.
-        let groups = mapping::evaluate_mappings(
-            &db.load_group_mapping_rules().unwrap(),
-            &alice,
-            provider.id,
-        );
-        assert_eq!(groups, vec![eng.id]);
-        assert!(first_login_allowed(&groups, &ProviderSettings::default()));
-        let (user, _) = db
-            .test_iam()
-            .provision_external_user(
-                "alice",
-                "AKA",
-                "sa",
-                &crate::config_db::auth_providers::SignInSubject::validated_by(
-                    &provider,
-                    "sub-alice",
-                )
-                .unwrap(),
-                Some("alice@x.io"),
-                None,
-                None,
-                true,
-            )
-            .unwrap();
-        let merged =
-            super::merge_group_memberships(db.get_user_group_ids(user.id).unwrap(), &groups);
-        db.test_iam()
-            .add_sign_in_memberships(user.id, &merged)
-            .unwrap();
-
-        // The rule goes away: no membership and no identity changes.
-        db.test_iam()
-            .delete_group_mapping_rule(&CheckedRow::for_tests(rule.id))
-            .unwrap();
-        assert!(db.load_group_mapping_rules().unwrap().is_empty());
-        assert_eq!(
-            db.get_user_group_ids(user.id).unwrap(),
-            vec![eng.id],
-            "the group stays"
-        );
-
-        // Alice signs in again: her identity is found (no rule check), her user is enabled,
-        // no rule matches, and the merge keeps her group.
-        assert!(db
-            .find_link_for_tests(provider.id, "sub-alice")
-            .unwrap()
-            .is_some());
-        assert!(db.get_user_by_id(user.id).unwrap().enabled);
-        let none = mapping::evaluate_mappings(
-            &db.load_group_mapping_rules().unwrap(),
-            &alice,
-            provider.id,
-        );
-        assert!(none.is_empty());
-        assert_eq!(
-            super::merge_group_memberships(vec![eng.id], &none),
-            vec![eng.id]
-        );
-
-        // Bob is new and matched only that rule: refused, unless the provider lets in unmapped people, and he gets no group.
-        let bob = person("sub-bob", "bob@x.io");
-        assert!(db
-            .find_link_for_tests(provider.id, "sub-bob")
-            .unwrap()
-            .is_none());
-        let bob_groups =
-            mapping::evaluate_mappings(&db.load_group_mapping_rules().unwrap(), &bob, provider.id);
-        assert!(!first_login_allowed(
-            &bob_groups,
-            &ProviderSettings::default()
-        ));
-        let open = ProviderSettings::of(serde_json::json!({"provision_unmapped": true}));
-        assert!(first_login_allowed(&bob_groups, &open));
-        assert!(super::merge_group_memberships(vec![], &bob_groups).is_empty());
     }
 
     #[test]
@@ -2852,6 +2649,7 @@ mod issuer_edit_tests {
         let mut state = AdminState::for_tests(dir).await;
         let db = crate::config_db::ConfigDb::in_memory("test-pass").unwrap();
         let p = db
+            .test_iam()
             .create_auth_provider(&CreateAuthProviderRequest {
                 name: "okta".parse().unwrap(),
                 provider_type: "oidc".into(),
@@ -2909,6 +2707,7 @@ mod issuer_edit_tests {
         headers.insert(header::USER_AGENT, ua.parse().unwrap());
         update_provider(
             State(state.clone()),
+            SessionWriter(WriteActor::unattended(Unattended::Boot)),
             AdminPath(p),
             headers,
             sent,
@@ -2916,6 +2715,54 @@ mod issuer_edit_tests {
         )
         .await
         .status()
+    }
+
+    /// A provider disable ends the groups of its rules in the live index, with no sign-in.
+    #[tokio::test]
+    async fn a_provider_disable_ends_its_rule_groups_in_the_live_index() {
+        use crate::config_db::auth_providers::CreateMappingRuleRequest;
+        let dir = tempfile::tempdir().unwrap();
+        let (state, p, _) = state(dir.path()).await;
+        let ak = "AKCAROL000000001";
+        {
+            let db = state.config_db.as_ref().unwrap().lock().await;
+            let iam = db.test_iam();
+            let carol = iam.create_external_user("carol", ak, "secret").unwrap();
+            let claims = serde_json::json!({"email": "carol@x.io", "email_verified": true});
+            let email = Some("carol@x.io");
+            db.create_external_identity(carol.id, p, "sub-3", email, None, Some(&claims), true)
+                .unwrap();
+            let read = crate::iam::Permission {
+                id: 0,
+                effect: "Allow".into(),
+                actions: vec!["read".into()],
+                resources: vec!["*".into()],
+                conditions: None,
+            };
+            let (ops, _) = iam.create_group("ops", "", &[read]).unwrap();
+            iam.create_group_mapping_rule(&CreateMappingRuleRequest {
+                provider_id: Some(p),
+                priority: 0,
+                match_type: "email_domain".into(),
+                match_field: "email".into(),
+                match_value: "x.io".into(),
+                group_id: ops.id,
+            })
+            .unwrap();
+            rebuild_iam_index(&db, &state.iam_state).unwrap();
+        }
+        let group_rules = |state: &AdminState| match &**state.iam_state.load() {
+            crate::iam::IamState::Iam(index) => index
+                .rule_sources(ak)
+                .iter()
+                .filter(|s| matches!(s, crate::iam::RuleSource::Group { .. }))
+                .count(),
+            _ => 0,
+        };
+        assert_eq!(group_rules(&state), 1);
+        let disable = serde_json::json!({ "enabled": false });
+        assert_eq!(put(&state, p, "ua", disable).await, StatusCode::OK);
+        assert_eq!(group_rules(&state), 0);
     }
 
     /// A provider delete ends the sessions that signed in through it.
@@ -2939,6 +2786,7 @@ mod issuer_edit_tests {
         let named = serde_json::json!({ "mapping_rules": [], "identities": identities });
         let r = delete_provider(
             State(state.clone()),
+            SessionWriter(WriteActor::unattended(Unattended::Boot)),
             AdminPath(p),
             HeaderMap::new(),
             sent,
@@ -3034,11 +2882,12 @@ mod issuer_edit_tests {
                 .create_external_user("carol", "AKCAROL000000001", "s")
                 .unwrap();
             let req = serde_json::from_value(serde_json::json!({ "issuer_url": A })).unwrap();
-            db.update_auth_provider(
-                &crate::api::admin::row_version::CheckedRow::for_tests(p),
-                &req,
-            )
-            .unwrap();
+            db.test_iam()
+                .update_auth_provider(
+                    &crate::api::admin::row_version::CheckedRow::for_tests(p),
+                    &req,
+                )
+                .unwrap();
             db.create_external_identity(carol.id, p, "sub-1", None, None, None, true)
                 .unwrap();
         }

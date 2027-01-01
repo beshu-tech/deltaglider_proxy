@@ -1242,6 +1242,7 @@ mod tests {
             group_ids,
             auth_source: "local".into(),
             iam_policies: Vec::new(),
+            mapped: Default::default(),
         }
     }
 
@@ -1497,6 +1498,7 @@ mod tests {
             .create_user("dana", "AKDANA0000000001", "dana-secret", true, &[])
             .unwrap();
         let okta = db
+            .test_iam()
             .create_auth_provider(
                 &crate::config_db::auth_providers::CreateAuthProviderRequest {
                     name: "okta".parse().unwrap(),

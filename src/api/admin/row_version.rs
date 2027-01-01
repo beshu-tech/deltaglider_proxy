@@ -209,7 +209,7 @@ impl CheckedRow<AuthProviderConfig> {
 
 impl VersionedRow for IamUser {
     const KIND: &'static str = "user";
-    const NOT_VERSIONED: &'static [&'static str] = &["group_ids"];
+    const NOT_VERSIONED: &'static [&'static str] = &["group_ids", "mapped_group_ids"];
     fn row_id(&self) -> i64 {
         self.id
     }
@@ -1141,6 +1141,7 @@ mod tests {
             .unwrap()
             .0;
         let provider = db
+            .test_iam()
             .create_auth_provider(&CreateAuthProviderRequest {
                 name: "corp".parse().unwrap(),
                 provider_type: "oidc".into(),
@@ -1230,6 +1231,7 @@ mod tests {
         let (_, proof) = tx.create_group("Engineering", "", &[]).unwrap();
         tx.add_user_to_group(&proof, user.id).unwrap();
         let provider = db
+            .test_iam()
             .create_auth_provider(&CreateAuthProviderRequest {
                 name: "corp".parse().unwrap(),
                 provider_type: "oidc".into(),

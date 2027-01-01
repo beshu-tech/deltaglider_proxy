@@ -60,6 +60,7 @@ fn user(enabled: bool, permissions: Vec<Permission>, group_ids: Vec<i64>) -> Iam
         group_ids,
         auth_source: "local".into(),
         iam_policies: Vec::new(),
+        mapped: Default::default(),
     }
 }
 

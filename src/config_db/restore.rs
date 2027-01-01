@@ -31,6 +31,9 @@ use crate::iam::external_auth::IssuerId;
 use crate::iam::permissions::{validate_permissions_with, ConditionPolicy};
 use crate::iam::{normalize_permissions, Permission};
 
+/// The format of an IAM backup this release writes: from 3, memberships are the ones an admin gave.
+pub const IAM_BACKUP_VERSION: u32 = 3;
+
 /// Full IAM backup: users (with credentials) + groups + memberships + external auth.
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
@@ -50,6 +53,10 @@ pub struct IamBackup {
     /// The sync identity of each provider, by its backup `id` (schema v32+).
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub provider_uids: HashMap<i64, String>,
+    /// Restore option, not file content: a backup before version 3 keeps the
+    /// memberships of external users that no restored rule gives.
+    #[serde(skip)]
+    pub keep_external_memberships: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -160,6 +167,17 @@ pub struct ImportResult {
     pub groups_skipped: u32,
     pub groups_deleted: u32,
     pub memberships_created: u32,
+    /// A backup before version 3: memberships of external users not restored
+    /// (a restored rule gives its group again), `user 'X': group 'Y'`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub external_memberships_dropped: Vec<String>,
+    /// The same memberships that `keep_external_memberships` restored.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub external_memberships_kept: Vec<String>,
+    /// Memberships of external users in a backup before version 3, for the
+    /// decision after the links are in: (user id, group id, line).
+    #[serde(skip)]
+    pub(crate) older_external_memberships: Vec<(i64, i64, String)>,
     /// External-identity rows successfully remapped + inserted.
     pub external_identities_created: u32,
     /// Skipped because the referenced user/provider didn't make it,
@@ -307,6 +325,7 @@ impl ConfigDb {
             None => Vec::new(),
         };
         let mut result = restore_on(&tx, backup, mode, bootstrap.map(|b| b.access_key_id))?;
+        self.settle_older_external_memberships(&tx, &mut result, backup.keep_external_memberships)?;
         if let Some(pair) = bootstrap.filter(|b| b.becomes_user) {
             let users = self.load_users()?;
             if !users.is_empty() && !users.iter().any(|u| u.access_key_id == pair.access_key_id) {
@@ -342,6 +361,29 @@ impl ConfigDb {
         ConfigDb::replace_every_token(&self.conn)?;
         tx.commit()?;
         Ok(result)
+    }
+}
+
+impl ConfigDb {
+    /// A membership of an external user from a backup before version 3 is
+    /// kept only on request, and only when no restored rule gives the group.
+    fn settle_older_external_memberships(
+        &self,
+        conn: &Connection,
+        result: &mut ImportResult,
+        keep: bool,
+    ) -> Result<(), ConfigDbError> {
+        for (user, group, line) in std::mem::take(&mut result.older_external_memberships) {
+            let mapped = self.mapped_groups_of(user)?;
+            if keep && !mapped.ids().contains(&group) {
+                ConfigDb::insert_admin_membership(conn, group, user)?;
+                result.memberships_created += 1;
+                result.external_memberships_kept.push(line);
+            } else {
+                result.external_memberships_dropped.push(line);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -634,8 +676,15 @@ fn restore_on(
         ConfigDb::insert_permissions(conn, uid, &perms)?;
         user_ids_taken.insert(uid);
         user_id_map.insert(bu.id, uid);
+        let older_external = backup.version < IAM_BACKUP_VERSION && bu.auth_source == "external";
         for old_gid in &bu.group_ids {
             match group_id_map.get(old_gid) {
+                Some(&gid) if older_external => {
+                    let group = backup.groups.iter().find(|g| g.id == *old_gid);
+                    let group = group.map_or(String::new(), |g| g.name.clone());
+                    let line = format!("user '{name}': group '{group}'");
+                    result.older_external_memberships.push((uid, gid, line));
+                }
                 Some(&gid) => {
                     ConfigDb::insert_admin_membership(conn, gid, uid)?;
                     result.memberships_created += 1;
@@ -1014,6 +1063,7 @@ mod tests {
     fn by_uid(groups: Vec<BackupGroup>, users: Vec<BackupUser>) -> IamBackup {
         IamBackup {
             provider_uids: Default::default(),
+            keep_external_memberships: false,
             version: 2,
             users,
             groups,
@@ -1141,6 +1191,7 @@ mod tests {
         let (_d, db) = open();
         let backup = IamBackup {
             provider_uids: Default::default(),
+            keep_external_memberships: false,
             version: 2,
             users: vec![backup_user(1, "dana", "AKDANA", vec![3])],
             groups: vec![engineering()],
@@ -1190,6 +1241,7 @@ mod tests {
         on_sid.match_field = "sid".into();
         let backup = IamBackup {
             provider_uids: Default::default(),
+            keep_external_memberships: false,
             version: 2,
             users: vec![backup_user(1, "dana", "AKDANA", vec![3])],
             groups: vec![engineering()],
@@ -1213,6 +1265,7 @@ mod tests {
         let (_d, db) = open();
         let backup = IamBackup {
             provider_uids: Default::default(),
+            keep_external_memberships: false,
             version: 2,
             users: vec![backup_user(1, "dana", "AKDANA", vec![3])],
             groups: vec![engineering()],
@@ -1240,6 +1293,7 @@ mod tests {
             env_ref.secret_access_key = "${env:BACKUP_BOT_SK}".into();
             let backup = IamBackup {
                 provider_uids: Default::default(),
+                keep_external_memberships: false,
                 version: 2,
                 users: vec![blank, env_ref, backup_user(3, "dana", "AKDANA", vec![])],
                 groups: vec![],
@@ -1271,6 +1325,7 @@ mod tests {
         blank.secret_access_key = " ".into();
         let backup = IamBackup {
             provider_uids: Default::default(),
+            keep_external_memberships: false,
             version: 2,
             users: vec![blank],
             groups: vec![],
@@ -1301,6 +1356,7 @@ mod tests {
         old_admin.enabled = false;
         let backup = IamBackup {
             provider_uids: Default::default(),
+            keep_external_memberships: false,
             version: 2,
             users: vec![old_admin],
             groups: vec![],
@@ -1361,6 +1417,7 @@ mod tests {
         }];
         let backup = IamBackup {
             provider_uids: Default::default(),
+            keep_external_memberships: false,
             version: 2,
             users: vec![dana],
             groups: vec![],
@@ -1389,6 +1446,7 @@ mod tests {
             .unwrap();
         let empty = IamBackup {
             provider_uids: Default::default(),
+            keep_external_memberships: false,
             version: 2,
             users: vec![],
             groups: vec![],
@@ -1425,6 +1483,7 @@ mod tests {
             .unwrap();
         let empty = IamBackup {
             provider_uids: Default::default(),
+            keep_external_memberships: false,
             version: 2,
             users: vec![],
             groups: vec![],
@@ -1457,6 +1516,7 @@ mod tests {
             .unwrap();
         let backup = IamBackup {
             provider_uids: Default::default(),
+            keep_external_memberships: false,
             version: 2,
             users: vec![backup_user(7, "ci-uploader", "AKCI", vec![3])],
             groups: vec![BackupGroup {
@@ -1532,6 +1592,7 @@ mod tests {
         };
         let backup = IamBackup {
             provider_uids: Default::default(),
+            keep_external_memberships: false,
             version: 2,
             users: vec![],
             groups: vec![dup(1), dup(2)],
@@ -1543,6 +1604,116 @@ mod tests {
             .restore_iam(&backup, IamRestoreMode::Replace, None, None)
             .is_err());
         assert_eq!(names(&db), ["dana"]);
+    }
+
+    /// An external user with two groups (one a rule gives) and a local user with one.
+    fn older_backup(version: u32, keep: bool) -> IamBackup {
+        let mut ana = backup_user(1, "ana", "AKANA", vec![3, 4]);
+        ana.auth_source = "external".into();
+        ana.uid = Some("e-0123456789abcdef0123456789abcdef".into());
+        let ops = BackupGroup {
+            id: 4,
+            name: "Ops".into(),
+            ..engineering()
+        };
+        IamBackup {
+            version,
+            users: vec![ana, backup_user(2, "dana", "AKDANA", vec![4])],
+            groups: vec![engineering(), ops],
+            provider_uids: Default::default(),
+            keep_external_memberships: keep,
+            auth_providers: vec![provider(9, "okta")],
+            mapping_rules: vec![rule(Some(9), "x.io", 3)],
+            external_identities: vec![crate::config_db::auth_providers::ExternalIdentity {
+                id: 4,
+                user_id: 1,
+                provider_id: 9,
+                issuer: "https://idp.example".into(),
+                external_sub: "sub-a".into(),
+                email: Some("ana@x.io".into()),
+                display_name: None,
+                last_login: None,
+                raw_claims: Some(serde_json::json!({"email": "ana@x.io", "email_verified": true})),
+                created_at: String::new(),
+                email_verified: true,
+            }],
+        }
+    }
+
+    fn stored_groups(db: &ConfigDb, name: &str) -> (Vec<String>, Vec<String>) {
+        let user = db
+            .load_users()
+            .unwrap()
+            .into_iter()
+            .find(|u| u.name == name)
+            .unwrap();
+        let groups = db.load_groups().unwrap();
+        let named = |ids: &[i64]| -> Vec<String> {
+            let mut n: Vec<String> = groups
+                .iter()
+                .filter(|g| ids.contains(&g.id))
+                .map(|g| g.name.clone())
+                .collect();
+            n.sort();
+            n
+        };
+        (named(&user.group_ids), named(user.mapped.ids()))
+    }
+
+    #[test]
+    fn a_restore_of_an_older_backup_drops_the_memberships_of_external_users() {
+        let (_d, db) = open();
+        let r = db
+            .restore_iam(&older_backup(2, false), IamRestoreMode::Replace, None, None)
+            .unwrap();
+        assert_eq!(
+            stored_groups(&db, "ana"),
+            (vec![], vec!["Engineering".into()])
+        );
+        assert_eq!(stored_groups(&db, "dana"), (vec!["Ops".into()], vec![]));
+        assert_eq!(
+            r.external_memberships_dropped,
+            ["user 'ana': group 'Engineering'", "user 'ana': group 'Ops'"]
+        );
+        assert!(r.external_memberships_kept.is_empty());
+    }
+
+    #[test]
+    fn keep_external_memberships_keeps_only_the_groups_no_rule_gives() {
+        let (_d, db) = open();
+        let r = db
+            .restore_iam(&older_backup(2, true), IamRestoreMode::Replace, None, None)
+            .unwrap();
+        assert_eq!(
+            stored_groups(&db, "ana"),
+            (vec!["Ops".into()], vec!["Engineering".into()])
+        );
+        assert_eq!(r.external_memberships_kept, ["user 'ana': group 'Ops'"]);
+        assert_eq!(
+            r.external_memberships_dropped,
+            ["user 'ana': group 'Engineering'"]
+        );
+    }
+
+    #[test]
+    fn a_current_backup_restores_the_memberships_of_external_users() {
+        let (_d, db) = open();
+        let r = db
+            .restore_iam(
+                &older_backup(IAM_BACKUP_VERSION, false),
+                IamRestoreMode::Replace,
+                None,
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            stored_groups(&db, "ana"),
+            (
+                vec!["Engineering".into(), "Ops".into()],
+                vec!["Engineering".into()]
+            )
+        );
+        assert!(r.external_memberships_dropped.is_empty());
     }
 
     /// A backup user that the restore skips takes its sign-in link with it: the
@@ -1559,6 +1730,7 @@ mod tests {
             users: vec![sso],
             groups: vec![],
             provider_uids: Default::default(),
+            keep_external_memberships: false,
             auth_providers: vec![provider(9, "okta")],
             mapping_rules: vec![],
             external_identities: vec![crate::config_db::auth_providers::ExternalIdentity {
@@ -1603,6 +1775,7 @@ mod tests {
                 users: vec![backup_user(1, "dana", "AKDANA", vec![])],
                 groups: vec![],
                 provider_uids: Default::default(),
+                keep_external_memberships: false,
                 auth_providers: vec![provider(9, "okta")],
                 mapping_rules: vec![],
                 external_identities: vec![crate::config_db::auth_providers::ExternalIdentity {

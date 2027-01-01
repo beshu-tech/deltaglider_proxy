@@ -7,8 +7,8 @@
 //! the admin gate: the session's next request must still be an admin's.
 
 use super::auth_providers::{
-    CreateMappingRuleRequest, ExternalIdentity, GroupMappingRule, SignInSubject,
-    UpdateMappingRuleRequest,
+    AuthProviderConfig, CreateAuthProviderRequest, CreateMappingRuleRequest, ExternalIdentity,
+    GroupMappingRule, SignInSubject, UpdateAuthProviderRequest, UpdateMappingRuleRequest,
 };
 use super::restore::{BootstrapPair, IamBackup, IamRestoreMode, ImportResult};
 use super::{ConfigDb, ConfigDbError};
@@ -95,6 +95,9 @@ iam_mutators! {
     fn delete_user(&self, row: &CheckedDelete<IamUser>) -> Result<(), ConfigDbError>;
     fn update_group_with_members(&self, row: &CheckedRow<Group>, name: Option<&str>, description: Option<&str>, permissions: Option<&[Permission]>, members: Option<(&[i64], &[i64])>) -> Result<Group, ConfigDbError>;
     fn delete_group(&self, row: &CheckedDelete<Group>) -> Result<(), ConfigDbError>;
+    fn create_auth_provider(&self, req: &CreateAuthProviderRequest) -> Result<AuthProviderConfig, ConfigDbError>;
+    fn update_auth_provider(&self, row: &CheckedRow<AuthProviderConfig>, req: &UpdateAuthProviderRequest) -> Result<AuthProviderConfig, ConfigDbError>;
+    fn delete_auth_provider(&self, row: &CheckedDelete<AuthProviderConfig>) -> Result<(), ConfigDbError>;
     fn create_group_mapping_rule(&self, req: &CreateMappingRuleRequest) -> Result<GroupMappingRule, ConfigDbError>;
     fn update_group_mapping_rule(&self, row: &CheckedRow<GroupMappingRule>, req: &UpdateMappingRuleRequest) -> Result<GroupMappingRule, ConfigDbError>;
     fn delete_group_mapping_rule(&self, row: &CheckedRow<GroupMappingRule>) -> Result<(), ConfigDbError>;
@@ -103,7 +106,6 @@ iam_mutators! {
     fn create_external_user(&self, name: &str, access_key_id: &str, secret_access_key: &str) -> Result<IamUser, ConfigDbError>;
     #[allow(clippy::too_many_arguments)]
     fn provision_external_user(&self, name: &str, access_key_id: &str, secret_access_key: &str, subject: &SignInSubject, email: Option<&str>, display_name: Option<&str>, raw_claims: Option<&serde_json::Value>, email_verified: bool) -> Result<(IamUser, ExternalIdentity), ConfigDbError>;
-    fn add_sign_in_memberships(&self, user_id: i64, group_ids: &[i64]) -> Result<(), ConfigDbError>;
     fn replace_stand_in_key(&self, user_id: i64, access_key_id: &str, secret_access_key: &str) -> Result<bool, ConfigDbError>;
     fn apply_iam_reconcile(&self, diff: &IamDiff, current: &CurrentIam, bind: Option<&super::declarative::DeclaredNames>) -> Result<ReconcileStats, ConfigDbError>;
     fn restore_iam(&self, backup: &IamBackup, mode: IamRestoreMode, bootstrap: Option<&BootstrapPair<'_>>, keep_credential: Option<super::restore::KeepCredential<'_>>) -> Result<ImportResult, ConfigDbError>;
@@ -421,14 +423,6 @@ mod tests {
                 true,
             ),
             (
-                "memberships set to a Deny group",
-                |tx, me| {
-                    let (g, _) = tx.create_group("deny", "", &[perm("Deny", &["*"], None)])?;
-                    tx.add_sign_in_memberships(me.id, &[g.id])
-                },
-                true,
-            ),
-            (
                 "join a read group",
                 |tx, me| {
                     let (_, g) = tx.create_group("readers", "", &read())?;
@@ -514,7 +508,7 @@ mod tests {
             .unwrap()
             .0;
         db.test_iam()
-            .add_sign_in_memberships(me.id, &[g.id])
+            .add_user_to_group(&CheckedRow::for_tests(g.id), me.id)
             .unwrap();
         let actor = WriteActor::Session(SessionActor::for_tests(
             AuthMethod::External {
@@ -528,8 +522,104 @@ mod tests {
         });
         assert_eq!(refused_name(r).as_deref(), Some("ext"));
         assert!(db
-            .iam_write(&actor, |tx| tx.add_sign_in_memberships(me.id, &[g.id]))
+            .iam_write(&actor, |tx| tx.update_group_with_members(
+                &CheckedRow::for_tests(g.id),
+                None,
+                Some("still admins"),
+                None,
+                None
+            ))
             .is_ok());
+    }
+
+    /// A provider, a rule on its email domain that gives `admins`, and Alice signed in through it.
+    fn mapped_admin(db: &ConfigDb) -> (i64, GroupMappingRule, WriteActor) {
+        use crate::config_db::auth_providers::{CreateAuthProviderRequest, SignInSubject};
+        let admins = db
+            .test_iam()
+            .create_group("admins", "", &admin())
+            .unwrap()
+            .0;
+        let req: CreateAuthProviderRequest = serde_json::from_value(serde_json::json!({
+            "name": "corp", "provider_type": "oidc", "client_id": "c",
+            "client_secret": "s", "issuer_url": "https://id.example.com",
+        }))
+        .unwrap();
+        let provider = db.create_auth_provider(&req).unwrap();
+        let rule = db
+            .test_iam()
+            .create_group_mapping_rule(&CreateMappingRuleRequest {
+                provider_id: None,
+                priority: 0,
+                match_type: "email_domain".into(),
+                match_field: "email".into(),
+                match_value: "x.io".into(),
+                group_id: admins.id,
+            })
+            .unwrap();
+        let claims = serde_json::json!({"email": "alice@x.io"});
+        let (me, _) = db
+            .test_iam()
+            .provision_external_user(
+                "alice",
+                "AKALICE000000000001",
+                SECRET,
+                &SignInSubject::validated_by(&provider, "sub-alice").unwrap(),
+                Some("alice@x.io"),
+                None,
+                Some(&claims),
+                true,
+            )
+            .unwrap();
+        let actor = WriteActor::Session(SessionActor::for_tests(
+            AuthMethod::External {
+                provider_name: "corp".into(),
+                user: with_published(db, me.id, crate::iam::user_ref::UserRef::of),
+            },
+            None,
+        ));
+        (provider.id, rule, actor)
+    }
+
+    /// B-4: a rule delete or a provider disable that ends the writer's own admin (from a mapped group) is refused.
+    #[test]
+    fn the_judge_refuses_a_rule_delete_that_ends_the_writers_admin() {
+        let db = db();
+        let (provider, rule, actor) = mapped_admin(&db);
+        let r = db.iam_write(&actor, |tx| {
+            tx.delete_group_mapping_rule(&CheckedRow::for_tests(rule.id))
+        });
+        assert!(refused_name(r).is_some(), "the writer lost its admin");
+        assert_eq!(db.load_group_mapping_rules().unwrap().len(), 1);
+        let disable = super::super::auth_providers::UpdateAuthProviderRequest {
+            enabled: Some(false),
+            ..Default::default()
+        };
+        let r = db.iam_write(&actor, |tx| {
+            tx.update_auth_provider(&CheckedRow::for_tests(provider), &disable)
+                .map(|_| ())
+        });
+        assert!(refused_name(r).is_some(), "the writer lost its admin");
+        assert!(db.get_auth_provider(provider).unwrap().enabled);
+    }
+
+    /// B-6: a live admin session of a mapped admin is no admin once another writer deletes its rule.
+    #[test]
+    fn a_live_admin_session_ends_when_its_rule_goes() {
+        let db = db();
+        let (_, rule, actor) = mapped_admin(&db);
+        let WriteActor::Session(session) = &actor else {
+            unreachable!()
+        };
+        let index = |db: &ConfigDb| {
+            IamIndex::build_bound_state(db.load_iam_snapshot().unwrap(), EmptyIamOutcome::DenyAll)
+        };
+        assert!(session.is_admin_in(&index(&db)));
+        db.iam_write(&WriteActor::unattended(Unattended::Boot), |tx| {
+            tx.delete_group_mapping_rule(&CheckedRow::for_tests(rule.id))
+        })
+        .unwrap();
+        assert!(!session.is_admin_in(&index(&db)));
     }
 
     /// A rotation of the session's own key is judged with the new key.

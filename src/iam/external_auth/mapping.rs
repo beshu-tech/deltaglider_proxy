@@ -228,7 +228,53 @@ pub fn warn_stored_rules(rules: &[GroupMappingRule]) {
     }
 }
 
+/// Rules with each `email_regex` compiled once, for one index build.
+pub struct CompiledRules {
+    rules: Vec<(GroupMappingRule, Option<regex_lite::Regex>)>,
+}
+
+impl CompiledRules {
+    pub fn new(rules: Vec<GroupMappingRule>) -> Self {
+        let rules = rules
+            .into_iter()
+            .map(|r| {
+                let re = (r.match_type == "email_regex")
+                    .then(|| compile_email_regex(&r.match_value).ok())
+                    .flatten();
+                (r, re)
+            })
+            .collect();
+        Self { rules }
+    }
+
+    /// The groups that `identity`, a link of `provider_id`, gets: rules of other
+    /// providers skipped, email rules only for a verified email (as at sign-in).
+    pub fn groups_of(&self, identity: &ExternalIdentityInfo, provider_id: i64) -> Vec<i64> {
+        let mut out = Vec::new();
+        for (rule, re) in &self.rules {
+            if rule.provider_id.is_some_and(|p| p != provider_id) {
+                continue;
+            }
+            if !identity.email_verified && rule_keys_on_email(rule) {
+                continue;
+            }
+            if matches_compiled(rule, re.as_ref(), identity) && !out.contains(&rule.group_id) {
+                out.push(rule.group_id);
+            }
+        }
+        out
+    }
+}
+
 fn matches_rule(rule: &GroupMappingRule, identity: &ExternalIdentityInfo) -> bool {
+    matches_compiled(rule, None, identity)
+}
+
+fn matches_compiled(
+    rule: &GroupMappingRule,
+    regex: Option<&regex_lite::Regex>,
+    identity: &ExternalIdentityInfo,
+) -> bool {
     match rule.match_type.as_str() {
         "email_exact" => identity
             .email
@@ -258,18 +304,10 @@ fn matches_rule(rule: &GroupMappingRule, identity: &ExternalIdentityInfo) -> boo
                 })
                 .unwrap_or(false)
         }
-        "email_regex" => {
-            // Compiled per evaluation: mapping runs once per login.
-            identity
-                .email
-                .as_deref()
-                .and_then(|e| {
-                    compile_email_regex(&rule.match_value)
-                        .ok()
-                        .map(|re| re.is_match(e))
-                })
-                .unwrap_or(false)
-        }
+        "email_regex" => identity.email.as_deref().is_some_and(|e| match regex {
+            Some(re) => re.is_match(e),
+            None => compile_email_regex(&rule.match_value).is_ok_and(|re| re.is_match(e)),
+        }),
         "claim_value" => {
             // Look up a specific claim field in raw_claims and check if it
             // contains the match_value (supports both string and array claims).

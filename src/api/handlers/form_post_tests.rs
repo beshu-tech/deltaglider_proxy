@@ -592,6 +592,7 @@ async fn a_form_shows_the_iam_verdict_only_after_its_signature_verifies() {
         group_ids: vec![],
         auth_source: "local".into(),
         iam_policies: vec![],
+        mapped: Default::default(),
     };
     rig.iam
         .store(Arc::new(IamState::Iam(IamIndex::from_users(vec![
@@ -632,6 +633,7 @@ async fn a_refused_signed_form_is_traffic_with_the_signers_name() {
         group_ids: vec![],
         auth_source: "local".into(),
         iam_policies: vec![],
+        mapped: Default::default(),
     };
     rig.iam
         .store(Arc::new(IamState::Iam(IamIndex::from_users(vec![reader]))));
@@ -1158,6 +1160,7 @@ async fn a_form_signed_with_an_unusable_secret_is_refused() {
             group_ids: vec![],
             auth_source: "local".into(),
             iam_policies: vec![],
+            mapped: Default::default(),
         };
         rig.iam
             .store(Arc::new(IamState::Iam(IamIndex::from_users(vec![admin]))));

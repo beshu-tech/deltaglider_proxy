@@ -33,6 +33,7 @@ fn iam() -> IamState {
         group_ids: vec![],
         auth_source: "local".into(),
         iam_policies: vec![],
+        mapped: Default::default(),
     };
     match IamIndex::build_iam_state(vec![user], vec![], EmptyIamOutcome::DenyAll) {
         IamState::Iam(index) => IamState::Iam(index.bound_for_tests()),

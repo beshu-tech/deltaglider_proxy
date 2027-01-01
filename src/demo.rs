@@ -117,10 +117,6 @@ pub fn ui_router(admin_state: Arc<AdminState>) -> Router {
             get(admin::external_auth::list_identities),
         )
         .route(
-            "/_/api/admin/ext-auth/sync-memberships",
-            post(admin::external_auth::sync_memberships),
-        )
-        .route(
             "/_/api/admin/iam/held/{key}/restore",
             post(admin::restore_held_row),
         )

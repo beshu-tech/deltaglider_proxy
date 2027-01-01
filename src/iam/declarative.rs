@@ -21,27 +21,17 @@
 //! ## External (OAuth-provisioned) users and the DELETE decision
 //!
 //! A pre-existing DB user absent from the YAML `iam_users` is normally
-//! DELETED — the YAML is the source of truth. There is ONE exception:
-//! a user whose `auth_source == "external"` was auto-provisioned by the
-//! OAuth flow and is never authored in YAML. Deleting such a user on
-//! every reconcile would churn: the next login re-creates them with a
-//! brand-new access key.
+//! DELETED — the YAML is the source of truth. A user whose `auth_source ==
+//! "external"` belongs to the sign-in, not to the YAML: it stays while it has
+//! an ACTIVE link (a link whose provider the incoming YAML declares, with the
+//! link's issuer). Its mapped groups are derived from its link at every index
+//! build, so they end with their rule or provider.
 //!
-//! So an external user absent from YAML is deleted-for-reconcile ONLY
-//! when its state is fully RECONSTRUCTABLE from the OAuth flow — i.e.
-//! BOTH (a) it has no direct `permissions`, AND (b) its group set is
-//! EXACTLY the set a matching `group_mapping_rule` would auto-assign it
-//! (the "external baseline"). Such a user can be transparently rebuilt
-//! on the next login, so dropping it is safe and idempotent.
-//!
-//! If the external user carries direct permissions OR extra group
-//! memberships beyond the mapping-rule grant, that state was added
-//! MANUALLY (admin GUI / API) and is NOT reconstructable from the OAuth
-//! flow — the reconciler PRESERVES it (skips the delete). `auth_source
-//! == "local"` users keep the plain "delete if absent from YAML"
-//! behaviour. The pure diff computes what a login could rebuild
-//! (`external_logins`) from the stored identities and mapping rules and the
-//! providers of the INCOMING YAML, so the cull judges the state after the apply.
+//! An enabled external user with no active link is deleted. When it holds
+//! what an admin gave it (direct permissions, groups), an attended apply
+//! deletes it and lists that grant, and the reconcile at start refuses. A
+//! disabled one stays, so its ban does. The GUI full-IAM import keeps every
+//! external user the document does not list.
 //!
 //! ## Naming: name, not id
 //!
@@ -61,8 +51,6 @@
 
 use crate::config_db::auth_providers::{AuthProviderConfig, GroupMappingRule};
 use crate::config_db::ConfigDb;
-use crate::iam::external_auth::mapping::{evaluate_mappings, filter_rules_for_email_verification};
-use crate::iam::external_auth::types::ExternalIdentityInfo;
 use crate::iam::external_auth::IssuerId;
 use crate::iam::permissions::{validate_permissions_with, ConditionPolicy};
 use crate::iam::{normalize_permissions, Group, IamUser, Permission};
@@ -236,7 +224,7 @@ pub struct CurrentIam {
     pub mapping_rules: Vec<GroupMappingRule>,
     /// The stored OAuth login bindings by name, so [`diff_iam`] carries
     /// only the YAML bindings that change something, and judges which
-    /// external users a login could rebuild (`external_logins`).
+    /// external users keep an active link.
     pub external_identities: Vec<DeclarativeExternalIdentity>,
 }
 
@@ -267,12 +255,14 @@ pub struct IamDiff {
     pub users_to_update: Vec<(i64, DeclarativeUser)>,
     pub users_to_delete: Vec<(i64, String)>,
 
-    /// The subset of `users_to_delete` that are OAuth-provisioned (`external`)
-    /// users being culled because they're fully reconstructable from the OAuth
-    /// flow (login rebuilds them). These deletes are BENIGN + by-design, so the
-    /// unattended-startup destructive-change guard must NOT count them — only
-    /// `local` (authored-state) deletes are dangerous to apply on a restart.
+    /// The subset of `users_to_delete` that are external users with no active
+    /// link and nothing an admin gave: benign, so the unattended-startup guard
+    /// does not count them.
     pub external_user_deletes: Vec<i64>,
+
+    /// External users with no active link that hold what an admin gave, `(id,
+    /// line)`: an attended apply deletes them with it, the boot refuses.
+    pub external_grants_stripped: Vec<(i64, String)>,
 
     /// Mapping rules are wipe-and-rebuild (no stable per-row identity;
     /// any field change is a delete+insert). The enum captures the
@@ -336,11 +326,17 @@ impl IamDiff {
             && self.mapping_rules.is_noop()
     }
 
-    /// Count of `local` (authored-state) user deletes — `users_to_delete` minus
-    /// the reconstructable-external culls in `external_user_deletes`. The
-    /// unattended-startup guard refuses on THIS count, not the raw total: an
-    /// OAuth-provisioned external user (never in YAML) being culled is benign
-    /// and by-design (login rebuilds it), so it must not crash-loop a restart.
+    /// The GUI full-IAM import keeps every external user the document does not list.
+    pub fn keep_external_users(&mut self) {
+        let mut external: HashSet<i64> = self.external_user_deletes.drain(..).collect();
+        external.extend(self.external_grants_stripped.drain(..).map(|(id, _)| id));
+        self.users_to_delete
+            .retain(|(id, _)| !external.contains(id));
+    }
+
+    /// Count of destructive user deletes: `users_to_delete` minus the benign
+    /// `external_user_deletes`. The unattended-startup guard refuses on THIS
+    /// count, so an external user with a stored grant stops the boot.
     pub fn local_user_delete_count(&self) -> usize {
         self.users_to_delete
             .iter()
@@ -691,67 +687,26 @@ fn load_current_iam(db: &ConfigDb) -> Result<CurrentIam, String> {
     })
 }
 
-/// What the logins of one external user could rebuild after an apply.
-#[derive(Clone, Debug, Default, PartialEq)]
-struct ExternalLogins {
-    /// The groups a login through an enabled provider gives, deduped.
-    groups: Vec<i64>,
-    /// How many identities the user has.
-    identities: usize,
-    /// Every identity's provider is enabled in the incoming YAML.
-    all_enabled: bool,
-}
-
-/// Pure: per external user (by id), what a real login could rebuild AFTER
-/// this apply. Only a provider that the incoming YAML declares enabled can
-/// authenticate a login, so only its identities count; the groups replay
-/// the callback's provider-FILTERED [`evaluate_mappings`] (never the
-/// unfiltered preview, which over-grants groups of other providers) on the
-/// stored facts, gated on `email_verified` as the callback is.
-fn external_logins(yaml: &DeclarativeIam, db: &CurrentIam) -> HashMap<i64, ExternalLogins> {
-    let enabled: HashSet<&str> = yaml
+/// Pure: the external users with an active link after this apply: a link whose
+/// provider the incoming YAML declares (enabled or not) with the link's issuer.
+fn users_with_active_links(yaml: &DeclarativeIam, db: &CurrentIam) -> HashSet<i64> {
+    let issuers: HashMap<&str, IssuerId> = yaml
         .auth_providers
         .iter()
-        .filter(|p| p.enabled)
-        .map(|p| p.name.as_str())
+        .map(|p| {
+            let iss = IssuerId::parse(p.issuer_url.as_deref().unwrap_or_default());
+            (p.name.as_str(), iss)
+        })
         .collect();
-    let mut out: HashMap<i64, ExternalLogins> = HashMap::new();
-    for ident in &db.external_identities {
-        let Some(user) = db.users.iter().find(|u| u.name == ident.user) else {
-            continue;
-        };
-        let entry = out.entry(user.id).or_insert_with(|| ExternalLogins {
-            all_enabled: true,
-            ..Default::default()
-        });
-        entry.identities += 1;
-        let provider = db
-            .auth_providers
-            .iter()
-            .find(|p| p.name.as_str() == ident.provider);
-        let Some(provider) = provider.filter(|p| enabled.contains(p.name.as_str())) else {
-            entry.all_enabled = false;
-            continue;
-        };
-        let info = ExternalIdentityInfo {
-            subject: ident.subject.clone(),
-            email: ident.email.clone(),
-            email_verified: ident.email_verified.unwrap_or(false),
-            name: ident.display_name.clone(),
-            groups: vec![],
-            raw_claims: ident
-                .raw_claims
-                .clone()
-                .unwrap_or_else(|| serde_json::json!({})),
-        };
-        let gated = filter_rules_for_email_verification(&db.mapping_rules, &info);
-        for gid in evaluate_mappings(&gated, &info, provider.id) {
-            if !entry.groups.contains(&gid) {
-                entry.groups.push(gid);
-            }
-        }
-    }
-    out
+    db.external_identities
+        .iter()
+        .filter(|l| {
+            issuers
+                .get(l.provider.as_str())
+                .is_some_and(|iss| *iss == IssuerId::parse(&l.issuer))
+        })
+        .filter_map(|l| db.users.iter().find(|u| u.name == l.user).map(|u| u.id))
+        .collect()
 }
 
 // ───── Validation ──────────────────────────────────────────────────────
@@ -982,8 +937,8 @@ pub fn diff_iam_with(
 
 fn diff_iam_unchecked(yaml: &DeclarativeIam, db: &CurrentIam) -> Result<IamDiff, String> {
     let mut diff = IamDiff::default();
-    // What a login could rebuild after this apply: the cull below reads it.
-    let logins = external_logins(yaml, db);
+    // An external user absent from the YAML stays while it has an active link.
+    let linked = users_with_active_links(yaml, db);
 
     // ── Groups ──
     let yaml_groups: HashMap<&str, &DeclarativeGroup> =
@@ -1071,19 +1026,19 @@ fn diff_iam_unchecked(yaml: &DeclarativeIam, db: &CurrentIam) -> Result<IamDiff,
         if yaml_users.contains_key(du.name.as_str()) {
             continue;
         }
-        // External (OAuth-provisioned) users are never authored in YAML,
-        // so "absent from YAML" alone must NOT delete them. Delete only
-        // when the user is fully reconstructable from the OAuth flow
-        // (no direct perms + groups == the mapping-rule baseline);
-        // otherwise the state was added manually and must survive.
-        // `local` users keep the plain delete-if-absent behaviour.
+        // A sign-in owns an external user: it stays while a link can sign it
+        // in (mapped groups end with their rule at every index build). With
+        // no active link it is deleted; a banned one stays, so the ban does.
         if du.auth_source == "external" {
-            if !external_user_is_reconstructable(du, logins.get(&du.id)) {
-                continue; // preserve manually-granted state
+            if linked.contains(&du.id) || !du.enabled {
+                continue;
             }
-            // Reconstructable external cull: record it so the startup guard can
-            // exclude it (login rebuilds these; deleting them is by-design).
-            diff.external_user_deletes.push(du.id);
+            match stored_grant(du, &db_group_id_to_name) {
+                None => diff.external_user_deletes.push(du.id),
+                Some(grant) => diff
+                    .external_grants_stripped
+                    .push((du.id, format!("user '{}': {grant}", du.name))),
+            }
         }
         diff.users_to_delete.push((du.id, du.name.clone()));
     }
@@ -1313,39 +1268,21 @@ fn user_equal(
     db_group_names == yaml_group_names
 }
 
-/// Pure predicate: is this `auth_source == "external"` user's state
-/// fully RECONSTRUCTABLE from the OAuth flow, and therefore safe to
-/// delete during a declarative reconcile when it's absent from YAML?
-///
-/// True iff ALL of:
-///   (a) the user has NO direct `permissions`, AND
-///   (b) it has at least one identity, and every identity's provider is
-///       enabled in the incoming YAML (else no login can rebuild it), AND
-///   (c) its actual group set equals the groups those logins give.
-///
-/// Both sides are compared as SETS (order-independent, dedup-safe), so a
-/// user whose groups are exactly the mapping-rule grant (in any order,
-/// with or without accidental duplicates) is reconstructable. Any direct
-/// permission, or any group beyond the baseline, means the state was
-/// added manually and can't be rebuilt from OAuth → preserve (return
-/// false). Caller only invokes this for external users; local users are
-/// handled by the plain delete-if-absent path.
-fn external_user_is_reconstructable(user: &IamUser, logins: Option<&ExternalLogins>) -> bool {
-    // A disabled external user is an admin soft-ban: re-provisioning on next
-    // login would resurrect them as ENABLED, silently undoing the ban. The
-    // `enabled` flag is not reconstructable from the OAuth flow → preserve.
-    if !user.enabled {
-        return false;
-    }
+/// Pure: what an admin gave `user` (direct rules, groups), as one line; `None` when nothing.
+fn stored_grant(user: &IamUser, group_names: &HashMap<i64, &str>) -> Option<String> {
+    let mut parts = Vec::new();
     if !user.permissions.is_empty() {
-        return false;
+        parts.push(format!("{} permission rule(s)", user.permissions.len()));
     }
-    let Some(logins) = logins.filter(|l| l.identities > 0 && l.all_enabled) else {
-        return false;
-    };
-    let actual: HashSet<i64> = user.group_ids.iter().copied().collect();
-    let baseline: HashSet<i64> = logins.groups.iter().copied().collect();
-    actual == baseline
+    if !user.group_ids.is_empty() {
+        let names: Vec<&str> = user
+            .group_ids
+            .iter()
+            .map(|g| group_names.get(g).copied().unwrap_or("?"))
+            .collect();
+        parts.push(format!("group(s) {}", names.join(", ")));
+    }
+    (!parts.is_empty()).then(|| parts.join(" and "))
 }
 
 fn permissions_equal(a: &[Permission], b: &[Permission]) -> bool {
@@ -1469,6 +1406,8 @@ pub struct ReconcileStats {
     pub external_identities_applied: usize,
     /// External users and links the GUI full-IAM import did not write, one line each.
     pub import_refused: Vec<String>,
+    /// External users with no active link deleted with what an admin gave them, one line each.
+    pub external_grants_stripped: Vec<String>,
 }
 
 impl ReconcileStats {
@@ -1488,6 +1427,10 @@ impl ReconcileStats {
             ("iam_reconcile_provider_update", &self.providers_updated),
             ("iam_reconcile_provider_delete", &self.providers_deleted),
             ("iam_reconcile_user_create", &self.users_created),
+            (
+                "iam_reconcile_user_grant_stripped",
+                &self.external_grants_stripped,
+            ),
             ("iam_reconcile_user_update", &self.users_updated),
             ("iam_reconcile_user_delete", &self.users_deleted),
         ]
@@ -1581,12 +1524,23 @@ pub fn reconcile_declarative_iam(
     mode: crate::config_sections::IamMode,
 ) -> Result<ReconcileStats, String> {
     let current = load_current_iam(tx)?;
-    let diff = diff_iam(yaml, &current)?;
+    let mut diff = diff_iam(yaml, &current)?;
     check_provider_changes(&diff)?;
+    let declarative = mode == crate::config_sections::IamMode::Declarative;
+    if !declarative {
+        diff.keep_external_users();
+    }
     let names = declared_names(yaml);
-    let bind = (mode == crate::config_sections::IamMode::Declarative).then_some(&names);
-    tx.apply_iam_reconcile(&diff, &current, bind)
-        .map_err(|e| format!("apply reconcile: {}", e.client_text()))
+    let bind = declarative.then_some(&names);
+    let mut stats = tx
+        .apply_iam_reconcile(&diff, &current, bind)
+        .map_err(|e| format!("apply reconcile: {}", e.client_text()))?;
+    stats.external_grants_stripped = diff
+        .external_grants_stripped
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect();
+    Ok(stats)
 }
 
 /// The names `yaml` gives, per table.
@@ -1611,6 +1565,17 @@ pub fn reconcile_declarative_iam_at_boot(
 ) -> Result<ReconcileStats, String> {
     let current = load_current_iam(tx)?;
     let (diff, _) = diff_iam_with(yaml, &current, ConditionPolicy::Contain)?;
+    if !diff.external_grants_stripped.is_empty() {
+        return Err(format!(
+            "the start would delete users that no sign-in link reaches and that hold what an \
+             admin gave them ({}); apply the config attended",
+            diff.external_grants_stripped
+                .iter()
+                .map(|(_, l)| l.as_str())
+                .collect::<Vec<_>>()
+                .join("; ")
+        ));
+    }
     tx.apply_iam_reconcile(&diff, &current, Some(&declared_names(yaml)))
         .map_err(|e| format!("apply reconcile: {}", e.client_text()))
 }
@@ -1757,6 +1722,7 @@ mod tests {
             group_ids: vec![],
             auth_source: "local".into(),
             iam_policies: vec![],
+            mapped: Default::default(),
         }
     }
     fn db_group(id: i64, name: &str) -> Group {
@@ -2530,31 +2496,6 @@ mod tests {
         }
     }
 
-    /// The YAML entry of a stored provider, with `enabled`.
-    fn declarative_provider(p: &AuthProviderConfig, enabled: bool) -> DeclarativeAuthProvider {
-        DeclarativeAuthProvider {
-            name: p.name.clone(),
-            provider_type: p.provider_type.clone(),
-            enabled,
-            priority: p.priority,
-            display_name: p.display_name.clone(),
-            client_id: p.client_id.clone(),
-            client_secret: p.client_secret.clone(),
-            issuer_url: p.issuer_url.clone(),
-            scopes: p.scopes.clone(),
-            extra_config: p.extra_config.clone(),
-        }
-    }
-
-    /// One identity, of an enabled provider, whose login gives `groups`.
-    fn logins(groups: &[i64]) -> ExternalLogins {
-        ExternalLogins {
-            groups: groups.to_vec(),
-            identities: 1,
-            all_enabled: true,
-        }
-    }
-
     /// `current` plus the stored `okta` provider, the rule `corp.example →
     /// 11` and `user`'s identity; the YAML declares `okta` with `enabled`.
     fn okta_login(
@@ -2571,7 +2512,7 @@ mod tests {
             display_name: None,
             client_id: None,
             client_secret: None,
-            issuer_url: None,
+            issuer_url: Some("https://okta.example.com".into()),
             scopes: default_scopes(),
             extra_config: None,
             created_at: String::new(),
@@ -2608,7 +2549,7 @@ mod tests {
                 display_name: None,
                 client_id: None,
                 client_secret: None,
-                issuer_url: None,
+                issuer_url: Some("https://okta.example.com".into()),
                 scopes: default_scopes(),
                 extra_config: None,
             }],
@@ -2617,131 +2558,80 @@ mod tests {
         (yaml, current)
     }
 
-    // --- pure helper: external_user_is_reconstructable ---
-
-    #[test]
-    fn reconstructable_external_no_perms_groups_eq_baseline_is_true() {
-        // (i) external, no perms, groups == baseline → deletable.
-        let user = IamUser {
-            group_ids: vec![11, 22],
-            ..db_external_user(1, "oauth-alice", "K1")
-        };
-        assert!(external_user_is_reconstructable(
-            &user,
-            Some(&logins(&[11, 22]))
-        ));
-    }
-
-    #[test]
-    fn reconstructable_external_extra_manual_group_is_false() {
-        // (ii) external, no perms, groups ⊋ baseline → preserve.
-        let user = IamUser {
-            group_ids: vec![11, 22, 33], // 33 added manually
-            ..db_external_user(1, "oauth-alice", "K1")
-        };
-        assert!(!external_user_is_reconstructable(
-            &user,
-            Some(&logins(&[11, 22]))
-        ));
-    }
-
-    #[test]
-    fn reconstructable_external_with_direct_perms_is_false() {
-        // (iii) external WITH direct permissions, groups == baseline → preserve.
-        let user = IamUser {
-            group_ids: vec![11],
-            permissions: vec![perm(&["read"], &["bucket/*"])],
-            ..db_external_user(1, "oauth-alice", "K1")
-        };
-        assert!(!external_user_is_reconstructable(
-            &user,
-            Some(&logins(&[11]))
-        ));
-    }
-
-    #[test]
-    fn reconstructable_external_empty_groups_empty_baseline_is_true() {
-        // (iv) external, empty groups + empty baseline, no perms → deletable.
-        let user = db_external_user(1, "oauth-alice", "K1");
-        assert!(external_user_is_reconstructable(&user, Some(&logins(&[]))));
-    }
-
-    #[test]
-    fn a_user_that_no_login_can_rebuild_is_never_reconstructable() {
-        // No identity (its provider was deleted), or an identity of a provider
-        // that the YAML disables or removes: no login rebuilds the user.
-        let user = db_external_user(1, "oauth-alice", "K1");
-        assert!(!external_user_is_reconstructable(&user, None));
-        let none = ExternalLogins {
-            identities: 0,
-            ..logins(&[])
-        };
-        assert!(!external_user_is_reconstructable(&user, Some(&none)));
-        let disabled = ExternalLogins {
-            all_enabled: false,
-            ..logins(&[])
-        };
-        assert!(!external_user_is_reconstructable(&user, Some(&disabled)));
-    }
-
-    #[test]
-    fn reconstructable_disabled_external_user_is_false() {
-        // M5: a DISABLED external user (admin soft-ban) is NOT reconstructable
-        // even when groups==baseline + no perms — re-provisioning would
-        // resurrect them as enabled, undoing the ban.
-        let user = IamUser {
-            enabled: false,
-            group_ids: vec![11, 22],
-            ..db_external_user(1, "oauth-banned", "K1")
-        };
-        assert!(
-            !external_user_is_reconstructable(&user, Some(&logins(&[11, 22]))),
-            "disabled external user must be preserved (not churned/re-enabled)"
-        );
-    }
-
-    #[test]
-    fn reconstructable_set_compare_is_order_and_dedup_safe() {
-        // (v) set comparison: order-independent + dedup-safe.
-        let user = IamUser {
-            group_ids: vec![22, 11, 11], // unordered + duplicate
-            ..db_external_user(1, "oauth-alice", "K1")
-        };
-        assert!(external_user_is_reconstructable(
-            &user,
-            Some(&logins(&[11, 22, 22]))
-        ));
-    }
-
     // --- diff_iam-level: external delete decision ---
 
+    /// A linked external user absent from the YAML stays: its mapped groups
+    /// are derived at every index build, so a sign-in never gets a new key.
     #[test]
-    fn diff_deletes_reconstructable_external_user_absent_from_yaml() {
-        // External user absent from YAML, only the mapping-rule group,
-        // no direct perms → reconstructable → appears in users_to_delete.
-        let (yaml, current) = okta_login(
+    fn diff_keeps_a_linked_external_user_absent_from_yaml() {
+        for enabled in [true, false] {
+            let (yaml, current) = okta_login(
+                CurrentIam {
+                    users: vec![db_external_user(5, "oauth-bob", "K_OB")],
+                    groups: vec![db_group(11, "readers")],
+                    ..empty_db()
+                },
+                "oauth-bob",
+                enabled,
+            );
+            let diff = diff_iam(&yaml, &current).unwrap();
+            assert!(
+                diff.users_to_delete.is_empty(),
+                "enabled {enabled}: {:?}",
+                diff.users_to_delete
+            );
+        }
+    }
+
+    /// An external user with no active link (provider gone or other issuer)
+    /// is deleted; with what an admin gave it, the delete is destructive and listed.
+    #[test]
+    fn diff_deletes_an_external_user_with_no_active_link() {
+        let users = vec![
+            db_external_user(5, "bob", "K_B"),
+            IamUser {
+                group_ids: vec![11],
+                ..db_external_user(6, "carol", "K_C")
+            },
+            IamUser {
+                enabled: false,
+                ..db_external_user(7, "dan", "K_D")
+            },
+        ];
+        let (mut yaml, current) = okta_login(
             CurrentIam {
-                users: vec![IamUser {
-                    group_ids: vec![11],
-                    ..db_external_user(5, "oauth-bob", "K_OB")
-                }],
+                users,
                 groups: vec![db_group(11, "readers")],
                 ..empty_db()
             },
-            "oauth-bob",
+            "bob",
             true,
         );
-        let diff = diff_iam(&yaml, &current).unwrap();
-        assert_eq!(diff.users_to_delete, vec![(5, "oauth-bob".to_string())]);
-        // The cull is recorded as an EXTERNAL delete, so the unattended-startup
-        // guard treats it as benign: local_user_delete_count() must be 0 (else a
-        // declarative+OAuth deploy crash-loops on restart once anyone logs in).
-        assert_eq!(diff.external_user_deletes, vec![5]);
-        assert_eq!(
-            diff.local_user_delete_count(),
-            0,
-            "a reconstructable-external cull must NOT count as a destructive local delete"
-        );
+        for (what, yaml) in [
+            ("no provider", DeclarativeIam::default()),
+            ("another issuer", {
+                yaml.auth_providers[0].issuer_url = Some("https://other.example".into());
+                yaml.clone()
+            }),
+        ] {
+            let diff = diff_iam(&yaml, &current).unwrap();
+            assert_eq!(
+                diff.users_to_delete,
+                vec![(5, "bob".to_string()), (6, "carol".to_string())],
+                "{what}: a banned user stays"
+            );
+            assert_eq!(diff.external_user_deletes, vec![5], "{what}");
+            assert_eq!(
+                diff.external_grants_stripped,
+                vec![(6, "user 'carol': group(s) readers".to_string())],
+                "{what}"
+            );
+            assert_eq!(
+                diff.local_user_delete_count(),
+                1,
+                "{what}: the boot refuses"
+            );
+        }
     }
 
     #[test]
@@ -2822,252 +2712,6 @@ mod tests {
         assert_eq!(diff.users_to_delete, vec![(7, "local-carol".to_string())]);
     }
 
-    #[test]
-    fn diff_preserves_external_user_with_missing_baseline_entry() {
-        // External user with groups but no identity → no login rebuilds it → preserved.
-        let yaml = DeclarativeIam::default();
-        let current = CurrentIam {
-            users: vec![IamUser {
-                group_ids: vec![11],
-                ..db_external_user(5, "oauth-bob", "K_OB")
-            }],
-            groups: vec![db_group(11, "readers")],
-            // no entry for user 5
-            ..empty_db()
-        };
-        let diff = diff_iam(&yaml, &current).unwrap();
-        assert!(
-            diff.users_to_delete.is_empty(),
-            "external user with no baseline + non-empty groups must be preserved"
-        );
-    }
-
-    // ───── Provider-scoped baseline (data-loss regression) ────────────
-
-    #[test]
-    fn baseline_is_provider_filtered_not_unfiltered_preview() {
-        // Drive the REAL computation (compute_external_baseline_groups)
-        // against a multi-provider, provider-SCOPED rule set. This is
-        // the gap: the baseline must mirror
-        // what an actual login grants (provider-filtered evaluate_mappings),
-        // NOT the unfiltered preview that would over-grant cross-provider
-        // groups and silently delete a manually-added membership.
-        use crate::config_db::auth_providers::{
-            CreateAuthProviderRequest, CreateMappingRuleRequest,
-        };
-        use crate::config_db::ConfigDb;
-
-        let db = ConfigDb::in_memory("test-pass").unwrap();
-
-        // Two providers.
-        let prov_a = db
-            .create_auth_provider(&CreateAuthProviderRequest {
-                name: "okta".parse().unwrap(),
-                provider_type: "oidc".into(),
-                enabled: true,
-                priority: 0,
-                display_name: None,
-                client_id: None,
-                client_secret: None,
-                issuer_url: None,
-                scopes: default_scopes(),
-                extra_config: None,
-            })
-            .unwrap();
-        let prov_b = db
-            .create_auth_provider(&CreateAuthProviderRequest {
-                name: "google".parse().unwrap(),
-                provider_type: "oidc".into(),
-                enabled: true,
-                priority: 0,
-                display_name: None,
-                client_id: None,
-                client_secret: None,
-                issuer_url: None,
-                scopes: default_scopes(),
-                extra_config: None,
-            })
-            .unwrap();
-
-        // Two groups: 'eng' (granted by provider A's rule), 'staff'
-        // (granted by provider B's rule).
-        let grp_eng = db.test_iam().create_group("eng", "", &[]).unwrap().0;
-        let grp_staff = db.test_iam().create_group("staff", "", &[]).unwrap().0;
-
-        // Rule A scoped to provider A → eng. Rule B scoped to provider B
-        // → staff. BOTH would match the email by domain; only the
-        // provider filter keeps them apart.
-        db.test_iam()
-            .create_group_mapping_rule(&CreateMappingRuleRequest {
-                provider_id: Some(prov_a.id),
-                priority: 10,
-                match_type: "email_domain".into(),
-                match_field: "email".into(),
-                match_value: "corp.example".into(),
-                group_id: grp_eng.id,
-            })
-            .unwrap();
-        db.test_iam()
-            .create_group_mapping_rule(&CreateMappingRuleRequest {
-                provider_id: Some(prov_b.id),
-                priority: 10,
-                match_type: "email_domain".into(),
-                match_field: "email".into(),
-                match_value: "corp.example".into(),
-                group_id: grp_staff.id,
-            })
-            .unwrap();
-
-        // External user with an identity ONLY on provider B.
-        let user = db
-            .test_iam()
-            .create_external_user("oauth-bob", "AKEXTBOB0001", "secret-bob-12")
-            .unwrap();
-        db.create_external_identity(
-            user.id,
-            prov_b.id,
-            "bob-sub-200",
-            Some("bob@corp.example"),
-            Some("Bob"),
-            None,
-            true,
-        )
-        .unwrap();
-
-        // Manual extra membership in 'eng' (the cross-provider group) —
-        // the kind of grant an admin adds via POST /groups/:id/members.
-        db.test_iam()
-            .add_user_to_group(
-                &crate::api::admin::row_version::CheckedRow::for_tests(grp_eng.id),
-                user.id,
-            )
-            .unwrap();
-
-        let current = load_current_iam(&db).unwrap();
-        let yaml = DeclarativeIam {
-            auth_providers: current
-                .auth_providers
-                .iter()
-                .map(|p| declarative_provider(p, true))
-                .collect(),
-            ..Default::default()
-        };
-        let baseline = external_logins(&yaml, &current);
-
-        let got: std::collections::BTreeSet<i64> = baseline
-            .get(&user.id)
-            .map(|l| l.groups.clone())
-            .unwrap_or_default()
-            .into_iter()
-            .collect();
-        let expected: std::collections::BTreeSet<i64> = [grp_staff.id].into_iter().collect();
-        assert_eq!(
-            got, expected,
-            "baseline must be the provider-B-scoped grant {{staff}} only — NOT \
-             {{eng,staff}} from the unfiltered preview path"
-        );
-
-        // End-to-end through the helper: actual groups = {eng, staff},
-        // baseline = {staff} → NOT reconstructable → must be PRESERVED.
-        let user_loaded = db.get_user_by_id(user.id).unwrap();
-        assert!(
-            !external_user_is_reconstructable(&user_loaded, baseline.get(&user.id)),
-            "user with a manual cross-provider group beyond the real-login \
-             baseline must be preserved (not deleted)"
-        );
-    }
-
-    #[test]
-    fn baseline_excludes_disabled_provider_rules() {
-        // M3 (data-loss regression): a DISABLED provider can never authenticate
-        // a login (ExternalAuthManager::rebuild skips it), so its mapping-rule
-        // groups must NOT enter the baseline. If they did, an external user
-        // whose ONLY membership came from that disabled provider would look
-        // "reconstructable" and be DELETED — but a real login could never
-        // rebuild them, so the deletion is permanent state loss.
-        use crate::config_db::auth_providers::{
-            CreateAuthProviderRequest, CreateMappingRuleRequest,
-        };
-        use crate::config_db::ConfigDb;
-
-        let db = ConfigDb::in_memory("test-pass").unwrap();
-
-        // One DISABLED provider whose rule would grant 'eng'.
-        let prov = db
-            .create_auth_provider(&CreateAuthProviderRequest {
-                name: "legacy-okta".parse().unwrap(),
-                provider_type: "oidc".into(),
-                enabled: false, // ← disabled: login through it is impossible
-                priority: 0,
-                display_name: None,
-                client_id: None,
-                client_secret: None,
-                issuer_url: None,
-                scopes: default_scopes(),
-                extra_config: None,
-            })
-            .unwrap();
-        let grp_eng = db.test_iam().create_group("eng", "", &[]).unwrap().0;
-        db.test_iam()
-            .create_group_mapping_rule(&CreateMappingRuleRequest {
-                provider_id: Some(prov.id),
-                priority: 10,
-                match_type: "email_domain".into(),
-                match_field: "email".into(),
-                match_value: "corp.example".into(),
-                group_id: grp_eng.id,
-            })
-            .unwrap();
-
-        // External user provisioned (historically) through the now-disabled
-        // provider, member of 'eng'.
-        let user = db
-            .test_iam()
-            .create_external_user("oauth-carol", "AKEXTCAR0001", "secret-carol1")
-            .unwrap();
-        db.create_external_identity(
-            user.id,
-            prov.id,
-            "carol-sub-1",
-            Some("carol@corp.example"),
-            Some("Carol"),
-            None,
-            true,
-        )
-        .unwrap();
-        db.test_iam()
-            .add_user_to_group(
-                &crate::api::admin::row_version::CheckedRow::for_tests(grp_eng.id),
-                user.id,
-            )
-            .unwrap();
-
-        let current = load_current_iam(&db).unwrap();
-        let yaml = DeclarativeIam {
-            auth_providers: current
-                .auth_providers
-                .iter()
-                .map(|p| declarative_provider(p, false))
-                .collect(),
-            ..Default::default()
-        };
-        let baseline = external_logins(&yaml, &current);
-
-        // The disabled provider's rule must NOT contribute → empty baseline.
-        let got = baseline.get(&user.id).cloned().unwrap_or_default();
-        assert!(
-            got.groups.is_empty() && !got.all_enabled,
-            "disabled provider's rule must not enter the baseline, got {got:?}"
-        );
-
-        // actual = {eng}, baseline = {} → NOT reconstructable → PRESERVED.
-        let user_loaded = db.get_user_by_id(user.id).unwrap();
-        assert!(
-            !external_user_is_reconstructable(&user_loaded, Some(&got)),
-            "external user reachable only via a disabled provider must be preserved"
-        );
-    }
-
     // ───── #71: full-IAM export/import round-trip fidelity ───────────
 
     #[test]
@@ -3077,6 +2721,7 @@ mod tests {
         let db = ConfigDb::in_memory("test-pass").unwrap();
 
         let provider = db
+            .test_iam()
             .create_auth_provider(&CreateAuthProviderRequest {
                 name: "okta".parse().unwrap(),
                 provider_type: "oidc".into(),
@@ -3135,6 +2780,7 @@ mod tests {
         // Source DB: provider + external user + binding.
         let source = ConfigDb::in_memory("test-pass").unwrap();
         let provider = source
+            .test_iam()
             .create_auth_provider(&CreateAuthProviderRequest {
                 name: "okta".parse().unwrap(),
                 provider_type: "oidc".into(),

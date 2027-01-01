@@ -903,6 +903,7 @@ mod tests {
             group_ids: vec![],
             auth_source: "local".into(),
             iam_policies: vec![],
+            mapped: Default::default(),
         };
         let decl = |name: &str| -> crate::iam::DeclarativeUser {
             serde_yaml::from_str(&format!("{{ name: {name}, access_key_id: AK{name} }}")).unwrap()

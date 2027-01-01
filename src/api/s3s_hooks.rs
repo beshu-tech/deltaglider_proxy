@@ -323,6 +323,7 @@ mod tests {
                 group_ids: vec![],
                 auth_source: "local".into(),
                 iam_policies: vec![],
+                mapped: Default::default(),
             };
             let auth = DeltaGliderS3sAuth {
                 iam_state: std::sync::Arc::new(arc_swap::ArcSwap::from_pointee(IamState::Iam(

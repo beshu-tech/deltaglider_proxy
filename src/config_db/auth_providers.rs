@@ -203,7 +203,7 @@ where
 }
 
 /// Request to update a mapping rule.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateMappingRuleRequest {
     /// Absent: keep. `null`: all providers. A number: that provider.
@@ -399,7 +399,7 @@ impl ConfigDb {
     }
 
     /// Create a new auth provider.
-    pub fn create_auth_provider(
+    pub(super) fn create_auth_provider(
         &self,
         req: &CreateAuthProviderRequest,
     ) -> Result<AuthProviderConfig, ConfigDbError> {
@@ -426,14 +426,14 @@ impl ConfigDb {
     }
 
     /// Update an existing auth provider.
-    pub fn update_auth_provider(
+    pub(super) fn update_auth_provider(
         &self,
         row: &CheckedRow<AuthProviderConfig>,
         req: &UpdateAuthProviderRequest,
     ) -> Result<AuthProviderConfig, ConfigDbError> {
         let id = row.id();
         let current = self.get_auth_provider(id)?;
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.savepoint()?;
         // The stored secret never follows a new destination (see [`Destination`]).
         let moved = Destination::of(&current)
             != Destination::new(
@@ -585,7 +585,7 @@ impl ConfigDb {
     }
 
     /// Delete an auth provider by ID.
-    pub fn delete_auth_provider(
+    pub(super) fn delete_auth_provider(
         &self,
         row: &CheckedDelete<AuthProviderConfig>,
     ) -> Result<(), ConfigDbError> {
@@ -1091,24 +1091,6 @@ impl ConfigDb {
         Self::replace_key_in(&tx, user_id, access_key_id, secret_access_key)?;
         tx.commit()?;
         Ok(true)
-    }
-
-    /// Add the groups of a sign-in as `sign-in` memberships; a row that exists stays as it is.
-    pub(super) fn add_sign_in_memberships(
-        &self,
-        user_id: i64,
-        group_ids: &[i64],
-    ) -> Result<(), ConfigDbError> {
-        let tx = self.savepoint()?;
-        for &gid in group_ids {
-            tx.execute(
-                "INSERT OR IGNORE INTO group_members (group_id, user_id, origin) \
-                 VALUES (?1, ?2, 'sign-in')",
-                params![gid, user_id],
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
     }
 }
 
@@ -1824,43 +1806,5 @@ mod tests {
         let db = ConfigDb::in_memory("test-pass").unwrap();
         let user = db.create_user("normal", "AK1", "SK1", true, &[]).unwrap();
         assert_eq!(user.auth_source, "local");
-    }
-
-    /// A sign-in adds its groups and keeps every row that exists, with its origin.
-    #[test]
-    fn sign_in_memberships_only_add_and_keep_admin_rows() {
-        let db = ConfigDb::in_memory("test-pass").unwrap();
-        let user = db
-            .create_user("carol", "AKCAROL1", "secret", true, &[])
-            .unwrap();
-        let g1 = db.create_group("group-a", "", &[]).unwrap();
-        let g2 = db.create_group("group-b", "", &[]).unwrap();
-        db.add_user_to_group(g1.id, user.id).unwrap();
-        db.add_sign_in_memberships(user.id, &[g1.id, g2.id])
-            .unwrap();
-        db.add_sign_in_memberships(user.id, &[]).unwrap();
-        let origins: Vec<(i64, String)> = db
-            .conn
-            .prepare("SELECT group_id, origin FROM group_members ORDER BY group_id")
-            .unwrap()
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect();
-        assert_eq!(
-            origins,
-            vec![(g1.id, "admin".into()), (g2.id, "sign-in".into())]
-        );
-        // An admin add takes over a sign-in row.
-        db.add_user_to_group(g2.id, user.id).unwrap();
-        let n: i64 = db
-            .conn
-            .query_row(
-                "SELECT count(*) FROM group_members WHERE origin = 'admin'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(n, 2);
     }
 }

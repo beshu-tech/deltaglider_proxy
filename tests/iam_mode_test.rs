@@ -456,9 +456,9 @@ async fn provider_test_connection_works_in_declarative_mode() {
 }
 
 /// The mapping preview is a POST that reads only, so it answers in
-/// declarative mode; the membership sync writes the DB, so it stays 403.
+/// declarative mode.
 #[tokio::test]
-async fn mapping_preview_works_in_declarative_mode_and_sync_does_not() {
+async fn mapping_preview_works_in_declarative_mode() {
     let server = TestServer::builder()
         .auth("IAMMK10", "IAMMS10")
         .build()
@@ -475,12 +475,6 @@ async fn mapping_preview_works_in_declarative_mode_and_sync_does_not() {
     assert_eq!(resp.status(), StatusCode::OK);
     let result: serde_json::Value = resp.json().await.unwrap();
     assert!(result["group_names"].is_array(), "{result}");
-    let resp = admin
-        .post(format!("{ep}/_/api/admin/ext-auth/sync-memberships"))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
 }
 
 /// The full-IAM import deletes what its YAML leaves out. A user created

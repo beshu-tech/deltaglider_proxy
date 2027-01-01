@@ -123,6 +123,9 @@ pub struct ImportQuery {
     /// `keep` (default) or `backup`: which bind settings (listen address, TLS, threads, sync bucket) apply.
     #[serde(default)]
     node_settings: NodeSettings,
+    /// A backup before version 3: keep the memberships of external users that no restored rule gives.
+    #[serde(default)]
+    keep_external_memberships: bool,
 }
 
 /// Whose bind settings a config restore applies. A node keeps its own by default: the listen
@@ -527,7 +530,7 @@ fn iam_backup_of(db: &crate::config_db::ConfigDb) -> Result<IamBackup, AdminErro
     let provider_uids = db.uids_by_id("auth_providers")?;
 
     Ok(IamBackup {
-        version: 2,
+        version: crate::config_db::restore::IAM_BACKUP_VERSION,
         users: users
             .into_iter()
             .map(|u| BackupUser {
@@ -557,6 +560,7 @@ fn iam_backup_of(db: &crate::config_db::ConfigDb) -> Result<IamBackup, AdminErro
         mapping_rules,
         external_identities,
         provider_uids,
+        keep_external_memberships: false,
     })
 }
 
@@ -793,6 +797,7 @@ pub async fn import_backup(
             headers,
             body,
             (query.mode, query.iam, query.node_settings),
+            query.keep_external_memberships,
             authority,
         )
         .await;
@@ -808,7 +813,7 @@ pub async fn import_backup(
     }
 
     // Legacy JSON body — deserialise then run the existing flow.
-    let backup = crate::config_db::restore::parse_iam_backup(&body).map_err(|e| {
+    let mut backup = crate::config_db::restore::parse_iam_backup(&body).map_err(|e| {
         tracing::warn!("import_backup: refused JSON body: {}", e);
         import_fail(
             StatusCode::BAD_REQUEST,
@@ -817,6 +822,7 @@ pub async fn import_backup(
             e,
         )
     })?;
+    backup.keep_external_memberships = query.keep_external_memberships;
     let mut result = import_backup_iam(state, headers, backup, query.iam, false)
         .await
         .map_err(|e| restore_iam_failure(e, "legacy JSON backup"))?;
@@ -1663,6 +1669,7 @@ async fn import_zip_full_backup(
     headers: HeaderMap,
     body: Bytes,
     (mode, iam_mode, node_settings): (ImportMode, IamRestoreMode, NodeSettings),
+    keep_external_memberships: bool,
     authority: Option<BootstrapAuthority>,
 ) -> Result<Json<ImportResult>, BackupImportError> {
     tracing::info!(
@@ -1682,7 +1689,10 @@ async fn import_zip_full_backup(
     );
     verify_manifest(&files)?;
     let backup_version = manifest_server_version(&files);
-    let parts = parse_backup_parts(&files)?;
+    let mut parts = parse_backup_parts(&files)?;
+    if let Some(iam) = parts.iam.as_mut() {
+        iam.keep_external_memberships = keep_external_memberships;
+    }
     let restored = restored_parts(mode, &parts);
     // A config restore must be saved to the file, or it reverts at the
     // next restart: refuse it up front, before anything changes.
@@ -2298,7 +2308,11 @@ async fn apply_oauth_client_secrets(state: &Arc<AdminState>, secrets: &BackupSec
                 client_secret: Some(cs.clone()),
                 ..Default::default()
             };
-            match db.update_auth_provider(&CheckedRow::restore(p), &req) {
+            let restore =
+                crate::config_db::WriteActor::unattended(crate::config_db::Unattended::Replace);
+            match db.iam_write(&restore, |tx| {
+                tx.update_auth_provider(&CheckedRow::restore(p), &req)
+            }) {
                 Ok(_) => updated += 1,
                 Err(e) => tracing::warn!(
                     "Full-backup: update client_secret for provider '{}' failed: {}",
@@ -2859,12 +2873,19 @@ advanced:\n  event_delivery:\n    enabled: true\n    destinations:\n    - name: 
             .unwrap();
             state.config_db = Some(std::sync::Arc::new(tokio::sync::Mutex::new(db)));
             let yaml = format!(
-                "storage:\n  filesystem: {}\naccess:\n  iam_mode: declarative\n  iam_users:\n  - name: alice\n    access_key_id: AKALICE000000001\n    secret_access_key: secret-secret-0001\n    groups: [ops]\n  iam_groups:\n  - name: ops\n    permissions:\n    - actions: [read]\n      resources: [\"ops/*\"]\n",
+                "storage:\n  filesystem: {}\naccess:\n  iam_mode: declarative\n  iam_users:\n  - name: alice\n    access_key_id: AKALICE000000001\n    secret_access_key: secret-secret-0001\n    groups: [ops]\n  iam_groups:\n  - name: ops\n    permissions:\n    - actions: [read]\n      resources: [\"ops/*\"]\n  auth_providers:\n  - name: corp\n    provider_type: oidc\n    client_id: c\n    client_secret: s\n    issuer_url: https://id.example.com\n",
                 dir.path().display()
             );
             *state.config.write().await = crate::config::Config::from_yaml_str(&yaml).unwrap();
+            // Alex keeps a live link: a declarative reconcile keeps only a linked external user.
             let backup: IamBackup = serde_json::from_value(serde_json::json!({
                 "version": 3,
+                "auth_providers": [{"id":5,"name":"corp","provider_type":"oidc","enabled":true,"priority":0,
+                    "client_id":"c","client_secret":"s","issuer_url":"https://id.example.com",
+                    "created_at":"","updated_at":""}],
+                "external_identities": [{"id":1,"user_id":2,"provider_id":5,"issuer":"https://id.example.com",
+                    "external_sub":"sub-alex","email":null,"display_name":null,"last_login":null,
+                    "raw_claims":null,"created_at":""}],
                 "users": [
                     {"id":1,"name":"alice","access_key_id":"AKALICE000000001","secret_access_key":"secret-secret-0001",
                      "enabled":true,"permissions":[],"group_ids":[7],"uid":GUI_ALICE},
@@ -3255,6 +3276,7 @@ storage:
     fn test_v2_backup_roundtrip() {
         let backup = IamBackup {
             provider_uids: Default::default(),
+            keep_external_memberships: false,
             version: 2,
             users: vec![BackupUser {
                 uid: None,

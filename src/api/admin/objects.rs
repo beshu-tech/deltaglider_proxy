@@ -1991,6 +1991,7 @@ mod tests {
             group_ids: vec![],
             auth_source: "local".into(),
             iam_policies: vec![],
+            mapped: Default::default(),
         };
         let iam = IamIndex::build_iam_state(vec![user], vec![], EmptyIamOutcome::DenyAll);
         let chain = std::sync::Arc::new(crate::admission::AdmissionChain::from_config_parts(
@@ -2114,6 +2115,7 @@ mod tests {
             group_ids: vec![],
             auth_source: "local".into(),
             iam_policies: vec![],
+            mapped: Default::default(),
         };
         let iam =
             |u: IamUser| crate::iam::IamState::Iam(IamIndex::from_users(vec![u]).bound_for_tests());
@@ -2203,6 +2205,7 @@ mod tests {
             group_ids: vec![],
             auth_source: "local".into(),
             iam_policies: vec![],
+            mapped: Default::default(),
         };
         let iam =
             |u: IamUser| crate::iam::IamState::Iam(IamIndex::from_users(vec![u]).bound_for_tests());

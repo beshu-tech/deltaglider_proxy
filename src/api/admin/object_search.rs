@@ -447,6 +447,7 @@ mod tests {
                 group_ids: vec![],
                 auth_source: "local".into(),
                 iam_policies: vec![],
+                mapped: Default::default(),
             })
             .collect();
         let iam = IamIndex::build_iam_state(iam_users, vec![], EmptyIamOutcome::DenyAll);

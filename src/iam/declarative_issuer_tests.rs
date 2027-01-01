@@ -21,6 +21,7 @@ fn link_yaml(issuer: Option<&str>) -> String {
 fn db_with_old_link() -> (ConfigDb, i64) {
     let db = ConfigDb::in_memory("test-pass").unwrap();
     let p = db
+        .test_iam()
         .create_auth_provider(&CreateAuthProviderRequest {
             name: "okta".parse().unwrap(),
             provider_type: "oidc".into(),
@@ -42,7 +43,8 @@ fn db_with_old_link() -> (ConfigDb, i64) {
     db.create_external_identity(dana.id, p, "sub-1", None, None, None, true)
         .unwrap();
     let req = serde_json::from_value(serde_json::json!({ "issuer_url": B })).unwrap();
-    db.update_auth_provider(&CheckedRow::for_tests(p), &req)
+    db.test_iam()
+        .update_auth_provider(&CheckedRow::for_tests(p), &req)
         .unwrap();
     (db, p)
 }

@@ -2310,6 +2310,7 @@ mod per_key_lockout_tests {
             group_ids: vec![],
             auth_source: "local".into(),
             iam_policies: vec![],
+            mapped: Default::default(),
         }
     }
 

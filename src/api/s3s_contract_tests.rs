@@ -268,6 +268,7 @@ fn iam_user(id: i64, name: &str, u: User) -> IamUser {
         group_ids: vec![],
         auth_source: "local".into(),
         iam_policies: vec![],
+        mapped: Default::default(),
     }
 }
 

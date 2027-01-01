@@ -30,15 +30,14 @@ impl ConfigDb {
         Self::insert_permission_rows(conn, "group_permissions", "group_id", group_id, permissions)
     }
 
-    /// THE insert of an admin-made membership: a new row, or a sign-in row it takes over.
+    /// THE insert of an admin-made membership; a row that exists stays.
     pub(super) fn insert_admin_membership(
         conn: &Connection,
         group_id: i64,
         user_id: i64,
     ) -> rusqlite::Result<()> {
         conn.execute(
-            "INSERT INTO group_members (group_id, user_id, origin) VALUES (?1, ?2, 'admin') \
-             ON CONFLICT(group_id, user_id) DO UPDATE SET origin = 'admin'",
+            "INSERT OR IGNORE INTO group_members (group_id, user_id) VALUES (?1, ?2)",
             params![group_id, user_id],
         )?;
         Ok(())

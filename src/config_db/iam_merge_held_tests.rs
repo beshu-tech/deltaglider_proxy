@@ -266,7 +266,7 @@ fn a_peer_member_and_group_edit_are_held() {
     assert_eq!(count(&l, GROUP, "eng"), 0);
 }
 
-/// An admin membership is held; a sign-in membership and a sign-in link are not.
+/// A membership is held; a sign-in link is not.
 #[test]
 fn a_user_deleted_here_keeps_a_peer_admin_membership_aside() {
     let t = trio(|db| {
@@ -288,12 +288,10 @@ fn a_user_deleted_here_keeps_a_peer_admin_membership_aside() {
         r.create_external_identity(a, p, "sub-alice", None, None, None, true)
             .unwrap();
         r.add_user_to_group(group_id(&r, "auditors"), a).unwrap();
-        r.add_sign_in_memberships(a, &[group_id(&r, "eng")])
-            .unwrap();
     }
     merge(&t);
     let l = open(&t.local);
-    let (auditors, eng) = (uid(&l, "groups", "auditors"), uid(&l, "groups", "eng"));
+    let auditors = uid(&l, "groups", "auditors");
     assert_eq!(
         place(
             &l,
@@ -303,16 +301,6 @@ fn a_user_deleted_here_keeps_a_peer_admin_membership_aside() {
         ),
         "held",
         "the admin membership is lost"
-    );
-    assert_eq!(
-        place(
-            &l,
-            MEMBER,
-            "group_members",
-            &format!("\"group_id\":\"{eng}\"")
-        ),
-        "lost",
-        "a sign-in membership is made again by a sign-in"
     );
     assert_eq!(
         place(&l, IDENTITY, "external_identities", "sub-alice"),
@@ -462,33 +450,6 @@ fn a_delete_beats_a_concurrent_edit_and_keeps_the_edit_aside() {
         .query_row("SELECT payload FROM iam_held_rows", [], |r| r.get(0))
         .unwrap();
     assert!(!payload.contains("secret_access_key"), "{payload}");
-}
-
-#[test]
-fn one_membership_with_two_origins_merges_to_admin() {
-    let t = trio(|db| {
-        db.create_group("eng", "", &[]).unwrap();
-        db.create_user("u1", "AKU1000000001", "s1", true, &[])
-            .unwrap();
-    });
-    {
-        let l = open(&t.local);
-        l.add_sign_in_memberships(user_id(&l, "u1"), &[group_id(&l, "eng")])
-            .unwrap();
-    }
-    {
-        let r = open(&t.remote);
-        r.add_user_to_group(group_id(&r, "eng"), user_id(&r, "u1"))
-            .unwrap();
-    }
-    let report = merge(&t);
-    let l = open(&t.local);
-    let origin: String = l
-        .conn
-        .query_row("SELECT origin FROM group_members", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(origin, "admin");
-    assert!(report.conflicts.is_empty(), "{:?}", report.conflicts);
 }
 
 /// A merge result whose child names a parent it does not hold is refused,
@@ -1455,22 +1416,14 @@ mod property {
                     );
                 }
                 for (i, m) in members.iter().enumerate() {
-                    let Some(admin) = m else { continue };
+                    let Some(_) = m else { continue };
                     let (g, u) = (GROUPS[i / 2], USERS[i % 2]);
                     if !groups[i / 2] {
                         continue;
                     }
-                    let origin = if *admin { "admin" } else { "sign-in" };
                     s.get_mut("group_members").unwrap().insert(
                         format!("{g}\u{1f}{u}"),
-                        entity(
-                            &[
-                                ("group_id", text(g)),
-                                ("user_id", text(u)),
-                                ("origin", text(origin)),
-                            ],
-                            0,
-                        ),
+                        entity(&[("group_id", text(g)), ("user_id", text(u))], 0),
                     );
                 }
                 s
@@ -1495,9 +1448,6 @@ mod property {
                 for side in [&local, &remote] {
                     for (k, e) in &side[spec.table] {
                         if out.merged[spec.table].contains_key(k) {
-                            continue;
-                        }
-                        if spec.table == "group_members" && !origin_is_admin(e) {
                             continue;
                         }
                         let p = held_payload(spec.table, e);

@@ -1084,6 +1084,7 @@ mod model {
             mapping_rules: db.load_group_mapping_rules().unwrap(),
             external_identities: db.list_external_identities().unwrap(),
             provider_uids: db.uids_by_id("auth_providers").unwrap(),
+            keep_external_memberships: false,
         }
     }
 

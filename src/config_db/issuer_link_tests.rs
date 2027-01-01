@@ -260,6 +260,7 @@ fn a_merge_restore_onto_a_provider_of_another_issuer_attaches_no_active_link() {
         }],
         groups: vec![],
         provider_uids: Default::default(),
+        keep_external_memberships: false,
         auth_providers: vec![AuthProviderConfig {
             id: 9,
             name: "okta".parse().unwrap(),

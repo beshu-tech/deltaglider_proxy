@@ -43,10 +43,12 @@ impl ConfigDb {
 
         let mut perms_by_user = self.load_all_permissions()?;
         let mut groups_by_user = self.load_all_user_group_ids()?;
+        let mut mapped_by_user = self.load_mapped_groups()?;
 
         for user in &mut users {
             user.permissions = perms_by_user.remove(&user.id).unwrap_or_default();
             user.group_ids = groups_by_user.remove(&user.id).unwrap_or_default();
+            user.mapped = mapped_by_user.remove(&user.id).unwrap_or_default();
         }
 
         Ok(users)
@@ -282,6 +284,7 @@ impl ConfigDb {
         .map_err(|e| ConfigDbError::missing_row(e, AdminEntity::User))?;
         user.permissions = self.load_permissions(user_id)?;
         user.group_ids = self.get_user_group_ids(user_id)?;
+        user.mapped = self.mapped_groups_of(user_id)?;
         Ok(user)
     }
 }

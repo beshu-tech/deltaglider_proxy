@@ -913,8 +913,10 @@ pub async fn validate_declarative_iam(
         .ok_or_else(AdminError::no_config_db)?;
     let snapshot = parse_iam_yaml(&body.yaml).map_err(AdminError::invalid)?;
     let db = db_arc.lock().await;
-    let diff = crate::iam::preview_declarative_iam(&db, &snapshot)
+    let mut diff = crate::iam::preview_declarative_iam(&db, &snapshot)
         .map_err(|e| AdminError::invalid(format!("validation failed: {e}")))?;
+    // The import keeps every external user the document does not list.
+    diff.keep_external_users();
     import_lockout_check(&state, &db, &diff, &headers)?;
     let version = super::super::row_version::iam_set_version(&db)?;
     let refused = crate::iam::preview_import_refusals(&db, &diff).map_err(AdminError::invalid)?;
@@ -970,8 +972,9 @@ pub async fn apply_declarative_iam(
         &sent,
         &super::super::row_version::iam_set_version(&db)?,
     )?;
-    let diff = crate::iam::preview_declarative_iam(&db, &snapshot)
+    let mut diff = crate::iam::preview_declarative_iam(&db, &snapshot)
         .map_err(|e| AdminError::invalid(format!("IAM import failed (no state changed): {e}")))?;
+    diff.keep_external_users();
     import_lockout_check(&state, &db, &diff, &headers)?;
     let replace = WriteActor::unattended(Unattended::Replace);
     let stats = db

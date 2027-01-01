@@ -757,16 +757,6 @@ fn merge_table(
             r.map(|e| (e, Side::Remote))
         } else if same(r, b) {
             l.map(|e| (e, Side::Local))
-        } else if let (true, Some(l), Some(r)) = (spec.table == "group_members", l, r) {
-            // One membership on both sides with two origins: `admin` wins.
-            let e = if origin_is_admin(l) { l } else { r };
-            let side = if origin_is_admin(l) {
-                Side::Local
-            } else {
-                Side::Remote
-            };
-            out.insert(key.clone(), (e.clone(), side));
-            continue;
         } else {
             // Changed on both sides.
             let side = |l: &Entity, r: &Entity| {
@@ -829,10 +819,6 @@ fn merge_table(
 }
 
 /// A membership an admin made (`origin = 'admin'`); a row without the column counts as one.
-fn origin_is_admin(e: &Entity) -> bool {
-    !matches!(e.row.get("origin"), Some(Value::Text(o)) if o == "sign-in")
-}
-
 fn json_value(v: &Value) -> serde_json::Value {
     match v {
         Value::Null => serde_json::Value::Null,
@@ -907,7 +893,7 @@ struct Held {
 /// REMOTE that `merged` lacks is held, unless the ORIGINAL base (before any
 /// rename) holds the same payload. A rebase also passes the OLD file: each of
 /// its versions is held unless the base or `merged` holds the same payload.
-/// Sign-in links, `sign-in` memberships and held rows themselves are never held.
+/// Sign-in links and held rows themselves are never held.
 fn hold_unseen(
     base: &Snapshot,
     local: &Snapshot,
@@ -932,9 +918,6 @@ fn hold_unseen(
                 if in_merged.is_some_and(|(m, _)| {
                     !is_old || held_payload(spec.table, m) == held_payload(spec.table, e)
                 }) {
-                    continue;
-                }
-                if spec.table == "group_members" && !origin_is_admin(e) {
                     continue;
                 }
                 let seen = base_t

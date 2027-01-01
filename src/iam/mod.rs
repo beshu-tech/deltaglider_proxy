@@ -405,7 +405,14 @@ impl IamIndex {
                 continue;
             }
             let mut sources = vec![RuleSource::Own; user.permissions.len()];
-            for gid in &user.group_ids {
+            let mut member_of: Vec<i64> = user.group_ids.clone();
+            member_of.extend(
+                user.mapped
+                    .ids()
+                    .iter()
+                    .filter(|g| !user.group_ids.contains(g)),
+            );
+            for gid in &member_of {
                 if let Some(perms) = group_perms.get(gid) {
                     user.permissions.extend(perms.iter().cloned());
                     let source = RuleSource::Group {
@@ -693,6 +700,7 @@ mod tests {
             group_ids: vec![],
             auth_source: "local".into(),
             iam_policies: vec![],
+            mapped: Default::default(),
         };
         let legacy = IamState::Legacy(boot.clone());
         assert!(legacy.accepts_credentials("AKBOOT", "SKBOOT"));
@@ -774,6 +782,7 @@ mod tests {
                 group_ids: vec![],
                 auth_source: "local".into(),
                 iam_policies: vec![],
+                mapped: Default::default(),
             };
             let index = IamIndex::from_users(vec![user]);
             assert!(index.principal("AKNOSECRET").is_none(), "{stored:?}");
@@ -805,6 +814,7 @@ mod tests {
                 group_ids: vec![],
                 auth_source: "local".into(),
                 iam_policies: vec![],
+                mapped: Default::default(),
             },
             IamUser {
                 id: 2,
@@ -817,6 +827,7 @@ mod tests {
                 group_ids: vec![],
                 auth_source: "local".into(),
                 iam_policies: vec![],
+                mapped: Default::default(),
             },
         ];
 
@@ -852,6 +863,7 @@ mod tests {
             group_ids: vec![10],
             auth_source: "local".into(),
             iam_policies: vec![],
+            mapped: Default::default(),
         }];
         let groups = vec![Group {
             id: 10,
@@ -899,6 +911,7 @@ mod tests {
             group_ids: vec![10],
             auth_source: "local".into(),
             iam_policies: vec![],
+            mapped: Default::default(),
         }];
         let groups = vec![Group {
             id: 10,
@@ -940,6 +953,7 @@ mod tests {
             group_ids: vec![10, 20],
             auth_source: "local".into(),
             iam_policies: vec![],
+            mapped: Default::default(),
         }];
         let groups = vec![
             Group {
@@ -1000,6 +1014,7 @@ mod tests {
                 group_ids: vec![10],
                 auth_source: "local".into(),
                 iam_policies: vec![],
+                mapped: Default::default(),
             },
             IamUser {
                 id: 2,
@@ -1012,6 +1027,7 @@ mod tests {
                 group_ids: vec![10],
                 auth_source: "local".into(),
                 iam_policies: vec![],
+                mapped: Default::default(),
             },
         ];
         let groups = vec![Group {
@@ -1055,6 +1071,7 @@ mod tests {
             group_ids: vec![],
             auth_source: "local".into(),
             iam_policies: vec![],
+            mapped: Default::default(),
         }]
     }
 
@@ -1207,6 +1224,7 @@ mod tests {
             group_ids: vec![],
             auth_source: "local".into(),
             iam_policies: vec![],
+            mapped: Default::default(),
         }];
         let left = AuthSurface::of_users(&disabled, &Disabled);
         assert!(!left.serves_without_key());
@@ -1271,6 +1289,7 @@ mod tests {
             group_ids: vec![],
             auth_source: "local".into(),
             iam_policies: vec![],
+            mapped: Default::default(),
         };
         let has = |users: &[IamUser], o: &EmptyIamOutcome| {
             AuthSurface::of_users(users, o).has_credential()

@@ -889,6 +889,7 @@ mod tests {
             group_ids: vec![],
             auth_source: "local".into(),
             iam_policies: vec![],
+            mapped: Default::default(),
         };
         let mut buckets = std::collections::BTreeMap::new();
         buckets.insert(

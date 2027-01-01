@@ -2971,6 +2971,7 @@ mod tests {
         {
             let remote = ConfigDb::open_or_create(&remote_path, PASS).unwrap();
             remote
+                .test_iam()
                 .create_auth_provider(
                     &crate::config_db::auth_providers::CreateAuthProviderRequest {
                         name: "corp".parse().unwrap(),

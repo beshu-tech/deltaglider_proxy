@@ -937,8 +937,7 @@ async fn an_oidc_admin_cannot_disable_their_own_user() {
         alice_row["id"].as_i64().unwrap(),
         alice_row["name"].as_str().unwrap().to_string(),
     );
-    // The group that the login gave is in the audit log as traffic; the group that
-    // a re-sync gives after a new rule is a record.
+    // The login's group is an audit line; a new rule gives its group with no sign-in.
     let r = admin
         .post(format!("{ep}/_/api/admin/groups"))
         .json(&json!({ "name": "Late", "permissions": [] }))
@@ -953,12 +952,22 @@ async fn an_oidc_admin_cannot_disable_their_own_user() {
         .await
         .unwrap();
     assert_eq!(r.status(), 201);
-    let r = admin
-        .post(format!("{ep}/_/api/admin/ext-auth/sync-memberships"))
+    let users: Value = admin
+        .get(format!("{ep}/_/api/admin/users"))
         .send()
         .await
+        .unwrap()
+        .json()
+        .await
         .unwrap();
-    assert_eq!(r.json::<Value>().await.unwrap()["users_updated"], 1);
+    let row = users
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["id"] == alice)
+        .unwrap();
+    assert_eq!(row["mapped_group_ids"], json!([gid, late]), "{row}");
+    assert_eq!(row["group_ids"], json!([]), "{row}");
     let audit: Value = admin
         .get(format!("{ep}/_/api/admin/audit?limit=100"))
         .send()
@@ -967,7 +976,7 @@ async fn an_oidc_admin_cannot_disable_their_own_user() {
         .json()
         .await
         .unwrap();
-    let mut added: Vec<(String, String)> = audit["entries"]
+    let added: Vec<(String, String)> = audit["entries"]
         .as_array()
         .unwrap()
         .iter()
@@ -977,19 +986,12 @@ async fn an_oidc_admin_cannot_disable_their_own_user() {
             (text("class"), text("target"))
         })
         .collect();
-    added.sort();
     assert_eq!(
         added,
-        [
-            (
-                "record".to_string(),
-                format!("user {alice_name} (id {alice}) to group Late (id {late})")
-            ),
-            (
-                "traffic".to_string(),
-                format!("user {alice_name} (id {alice}) to group Admins (id {gid})")
-            ),
-        ]
+        [(
+            "traffic".to_string(),
+            format!("user {alice_name} (id {alice}) to group Admins (id {gid})")
+        )]
     );
     let listed: Value = browser
         .get(format!("{ep}/_/api/admin/users"))

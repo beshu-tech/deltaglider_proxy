@@ -45,8 +45,12 @@ pub struct IamUser {
     pub created_at: String,
     #[serde(default)]
     pub permissions: Vec<Permission>,
+    /// Groups that an admin gave (stored memberships).
     #[serde(default)]
     pub group_ids: Vec<i64>,
+    /// Groups that mapping rules give, built only by the config DB loader; never read from input.
+    #[serde(rename = "mapped_group_ids", skip_deserializing, default)]
+    pub mapped: crate::config_db::mapped::MappedGroups,
     /// How this user was created: "local" (manually) or "external" (auto-provisioned via OAuth).
     #[serde(default = "default_local")]
     pub auth_source: String,

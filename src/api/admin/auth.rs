@@ -2044,7 +2044,6 @@ fn session_actor_label(method: &AuthMethod, iam: &IamState) -> String {
 ///   - `/api/admin/ext-auth/providers/*`
 ///   - `/api/admin/ext-auth/mappings/*` (not `mappings/preview`: a POST
 ///     that only reads, routed outside the gate)
-///   - `/api/admin/ext-auth/sync-memberships`
 ///   - `/api/admin/iam/held/{key}/restore` (a discard stays allowed: it changes no IAM row)
 ///
 /// Read endpoints (`GET`) are allowed — the GUI should still be able
@@ -2485,6 +2484,7 @@ mod tests {
             group_ids: groups,
             auth_source: "local".into(),
             iam_policies: vec![],
+            mapped: Default::default(),
         }
     }
 

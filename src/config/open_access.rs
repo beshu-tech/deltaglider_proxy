@@ -398,6 +398,7 @@ mod tests {
             group_ids: vec![],
             auth_source: "local".into(),
             iam_policies: vec![],
+            mapped: Default::default(),
         };
         IamIndex::build_iam_state(vec![user], vec![], when_empty)
     }

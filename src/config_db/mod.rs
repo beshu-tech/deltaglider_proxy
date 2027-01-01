@@ -225,6 +225,7 @@ mod iam_write;
 pub mod job_store;
 pub mod jobs_db;
 pub mod key;
+pub mod mapped;
 mod node_facts;
 pub mod recovery;
 pub mod restore;
@@ -638,6 +639,7 @@ impl ConfigDb {
             permissions: Vec::new(),
             group_ids: Vec::new(),
             iam_policies: Vec::new(),
+            mapped: Default::default(),
         })
     }
 
@@ -1270,6 +1272,21 @@ CREATE TRIGGER trg_external_identities_mtime_ins AFTER INSERT ON external_identi
 CREATE TRIGGER trg_external_identities_mtime_upd AFTER UPDATE ON external_identities WHEN NEW.sync_mtime = OLD.sync_mtime BEGIN UPDATE external_identities SET sync_mtime = CAST((julianday('now') - 2440587.5) * 86400000.0 AS INTEGER) WHERE id = NEW.id; END;
 ";
 
+/// Mapped groups are derived at every index build: no membership stores one.
+/// The `sign-in` rows go, and `origin` with them.
+const MEMBERS_WITHOUT_ORIGIN_SQL: &str = "
+DELETE FROM main.group_members WHERE origin = 'sign-in';
+ALTER TABLE main.group_members RENAME TO group_members_v32;
+CREATE TABLE group_members (
+    group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    PRIMARY KEY (group_id,user_id)
+);
+INSERT INTO main.group_members (group_id, user_id)
+    SELECT group_id, user_id FROM main.group_members_v32;
+DROP TABLE main.group_members_v32;
+";
+
 /// v32 -> v33: the node-local user bindings ([`USER_BINDINGS_SQL`]), where
 /// every user with a uid gets a token, the issuer of each sign-in link
 /// ([`LINK_ISSUER_SQL`]), and the IAM mode of the node that writes the file
@@ -1309,6 +1326,7 @@ fn step_v32_to_v33(tx: &Connection) -> Result<(), ConfigDbError> {
     }
     tx.execute_batch(LINK_ISSUER_SQL)?;
     strip_stored_claims(tx)?;
+    tx.execute_batch(MEMBERS_WITHOUT_ORIGIN_SQL)?;
     tx.execute_batch(
         "ALTER TABLE main.sync_state ADD COLUMN iam_mode TEXT \
          CHECK (iam_mode IN ('gui','declarative'));",
@@ -2108,15 +2126,11 @@ mod tests {
         let db = ConfigDb::open_or_create(&path, "pw").unwrap();
         let fresh = ConfigDb::in_memory("pw").unwrap();
         assert_eq!(schema_dump(&db.conn), schema_dump(&fresh.conn));
-        let origins: Vec<String> = db
+        let members: i64 = db
             .conn
-            .prepare("SELECT origin FROM group_members")
-            .unwrap()
-            .query_map([], |r| r.get(0))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect();
-        assert_eq!(origins, vec!["admin".to_string()]);
+            .query_row("SELECT count(*) FROM group_members", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(members, 1);
     }
 
     /// The v33 step stores the claims of a kept link in their stored form and keeps its mtime.
@@ -2800,6 +2814,9 @@ mod tests {
 
 #[cfg(test)]
 mod issuer_link_tests;
+
+#[cfg(test)]
+mod mapped_tests;
 
 #[cfg(test)]
 mod companion_rekey_tests {
