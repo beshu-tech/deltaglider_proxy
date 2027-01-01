@@ -136,6 +136,10 @@ struct SyncHealth {
     /// When a pull that the store answered but this node refuses was last
     /// logged as an error ([`refusal_log_due`]).
     last_refusal_log_at: Option<i64>,
+    iam_mode_conflict: Option<String>,
+    /// The ETag of the copy whose IAM mode conflict was last audited: one
+    /// entry per copy, not one per poll.
+    iam_mode_conflict_etag: Option<String>,
 }
 
 /// Why a pull did not merge a copy.
@@ -230,12 +234,45 @@ pub struct SyncStatus {
     pub pending_upload: bool,
     /// The merge base exists (without it, the next merge is a union).
     pub base_present: bool,
+    /// The last merged copy was written by a node in the other IAM mode
+    /// ([`iam_mode_conflict`]); `None` when the modes agree or one is unknown.
+    pub iam_mode_conflict: Option<String>,
     pub healthy: bool,
 }
 
-/// Pure: healthy = no pull or push error, and nothing parked.
-fn sync_is_healthy(pull_error: bool, push_error: bool, pending_upload: bool) -> bool {
-    !pull_error && !push_error && !pending_upload
+/// Pure: healthy = no pull or push error, nothing parked, and no copy of the
+/// other IAM mode.
+fn sync_is_healthy(
+    pull_error: bool,
+    push_error: bool,
+    pending_upload: bool,
+    iam_mode_conflict: bool,
+) -> bool {
+    !pull_error && !push_error && !pending_upload && !iam_mode_conflict
+}
+
+/// Pure: the status text when the copy's writer recorded another IAM mode than
+/// this node. A mode that one side did not record (a copy from v32 or older, a
+/// node that did not record its mode yet) gives none.
+pub fn iam_mode_conflict(
+    local: Option<crate::config_sections::IamMode>,
+    remote: Option<crate::config_sections::IamMode>,
+) -> Option<String> {
+    use crate::config_sections::IamMode;
+    let name = |m: IamMode| match m {
+        IamMode::Gui => "GUI",
+        IamMode::Declarative => "declarative",
+    };
+    match (local, remote) {
+        (Some(local), Some(remote)) if local != remote => Some(format!(
+            "The sync bucket is also used by instances in {} mode. This instance is {}. All \
+             instances that share a sync bucket must run the same IAM mode; rows from the \
+             other mode take effect here.",
+            name(remote),
+            name(local)
+        )),
+        _ => None,
+    }
 }
 
 pub struct ConfigDbSync {
@@ -571,6 +608,55 @@ impl ConfigDbSync {
         self.record_pull(Err(cause));
     }
 
+    /// Record the IAM modes of a merged copy (etag `etag`). A conflict is kept in
+    /// the status and audited once per copy; a copy without one clears it.
+    pub fn record_iam_modes(
+        &self,
+        local: Option<crate::config_sections::IamMode>,
+        remote: Option<crate::config_sections::IamMode>,
+        etag: Option<&str>,
+    ) {
+        let conflict = iam_mode_conflict(local, remote);
+        let audit = {
+            let mut h = self.health.lock();
+            let audit = match &conflict {
+                Some(_) => {
+                    let first = etag.is_none() || h.iam_mode_conflict_etag.as_deref() != etag;
+                    h.iam_mode_conflict_etag = etag.map(str::to_string);
+                    first
+                }
+                None => {
+                    h.iam_mode_conflict_etag = None;
+                    false
+                }
+            };
+            h.iam_mode_conflict = conflict.clone();
+            audit
+        };
+        if let (true, Some(text)) = (audit, &conflict) {
+            warn!("Config DB S3 sync (bucket={}): {text}", self.bucket);
+            crate::audit::audit_log(
+                "iam_sync_mode_mismatch",
+                "config-sync",
+                text,
+                &axum::http::HeaderMap::new(),
+                &self.bucket,
+                &self.object_key,
+            );
+        }
+        self.publish_health();
+    }
+
+    /// Forget a recorded IAM mode conflict: this node's own mode changed.
+    pub fn clear_iam_mode_conflict(&self) {
+        {
+            let mut h = self.health.lock();
+            h.iam_mode_conflict = None;
+            h.iam_mode_conflict_etag = None;
+        }
+        self.publish_health();
+    }
+
     /// Record how an upload (with its retries) ended.
     pub fn record_push(&self, outcome: Result<(), String>) {
         let now = crate::event_outbox::current_unix_seconds();
@@ -599,7 +685,9 @@ impl ConfigDbSync {
                 h.pull_error.is_some(),
                 h.push_error.is_some(),
                 pending_upload,
+                h.iam_mode_conflict.is_some(),
             ),
+            iam_mode_conflict: h.iam_mode_conflict,
             last_pull_ok_at: h.last_pull_ok_at,
             last_push_ok_at: h.last_push_ok_at,
             pull_error: h.pull_error,
@@ -2155,11 +2243,18 @@ async fn pull_locked(
     )
     .await;
     let applied = merged.is_ok();
-    if let Ok(generation) = &merged {
-        sync.raise_generation_floor(*generation).await;
+    if let Ok(copy) = &merged {
+        sync.raise_generation_floor(copy.generation).await;
     }
     match &merged {
-        Ok(_) => sync.record_pull(Ok(())),
+        Ok(copy) => {
+            sync.record_iam_modes(
+                copy.local_iam_mode,
+                copy.remote_iam_mode,
+                dl.etag.as_deref(),
+            );
+            sync.record_pull(Ok(()));
+        }
         Err(e) => {
             sync.record_pull_failure(e.failure, format!("the IAM merge failed: {}", e.message))
         }
@@ -2236,7 +2331,7 @@ fn log_merge_report(report: &crate::config_db::iam_merge::MergeReport, context: 
 ///
 /// Gracefully no-ops when `config_db` is `None` (legacy/open-access
 /// mode, no IAM DB to reopen).
-/// Returns the sync generation of the accepted copy if the IAM merge was
+/// Returns the sync generation of the accepted copy (and the IAM modes) if the IAM merge was
 /// applied (so the caller can commit the downloaded ETag and raise the
 /// generation floor); `Err(why)` on any failure, so the next poll retries.
 /// `floor`: the generation floor of the node (`ConfigDb::merge_iam_from`).
@@ -2250,12 +2345,12 @@ pub async fn reopen_and_rebuild_iam(
     downloaded: &std::path::Path,
     floor: i64,
     context: &str,
-) -> Result<i64, MergeError> {
+) -> Result<AppliedCopy, MergeError> {
     let Some(db_arc) = config_db else {
         // No live DB (legacy/open mode) — nothing to merge into. Drop the temp.
         // Treat as applied (there's no IAM to converge), so we don't re-download.
         let _ = tokio::fs::remove_file(downloaded).await;
-        return Ok(0);
+        return Ok(AppliedCopy::default());
     };
     let db = db_arc.lock().await;
     // B3: merge ONLY the IAM tables out of the downloaded peer DB into the live
@@ -2351,7 +2446,20 @@ pub async fn reopen_and_rebuild_iam(
             context
         );
     }
-    Ok(report.remote_generation)
+    Ok(AppliedCopy {
+        generation: report.remote_generation,
+        local_iam_mode: report.local_iam_mode,
+        remote_iam_mode: report.remote_iam_mode,
+    })
+}
+
+/// What [`reopen_and_rebuild_iam`] applied: the copy's sync generation and the
+/// IAM modes of this node and of the copy's writer.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct AppliedCopy {
+    pub generation: i64,
+    pub local_iam_mode: Option<crate::config_sections::IamMode>,
+    pub remote_iam_mode: Option<crate::config_sections::IamMode>,
 }
 
 /// Rebuild the in-memory IAM index from `db` (after a sync merge). A read
@@ -3287,10 +3395,11 @@ mod tests {
 
     #[test]
     fn sync_health_truth_table() {
-        assert!(sync_is_healthy(false, false, false));
-        assert!(!sync_is_healthy(true, false, false));
-        assert!(!sync_is_healthy(false, true, false));
-        assert!(!sync_is_healthy(false, false, true));
+        assert!(sync_is_healthy(false, false, false, false));
+        assert!(!sync_is_healthy(true, false, false, false));
+        assert!(!sync_is_healthy(false, true, false, false));
+        assert!(!sync_is_healthy(false, false, true, false));
+        assert!(!sync_is_healthy(false, false, false, true));
     }
 
     #[tokio::test]
@@ -4227,6 +4336,141 @@ mod tests {
         ));
         let sync = fake_sync(endpoint, "b", &db_path, key, &jobs).await;
         (sync, Some(Arc::new(Mutex::new(db))))
+    }
+
+    /// A node whose live file records `mode` (`None`: records none), on bucket `bucket`.
+    async fn mode_node(
+        endpoint: &str,
+        dir: &std::path::Path,
+        key: &str,
+        bucket: &str,
+        mode: Option<crate::config_sections::IamMode>,
+    ) -> (ConfigDbSync, Option<Arc<Mutex<ConfigDb>>>) {
+        let db_path = dir.join("deltaglider_config.db");
+        let db = ConfigDb::open_or_create(&db_path, key).unwrap();
+        if let Some(mode) = mode {
+            assert!(db.record_iam_mode(mode).unwrap());
+        }
+        let jobs = Arc::new(Mutex::new(
+            crate::config_db::JobsDb::in_memory(key).unwrap(),
+        ));
+        let sync = fake_sync(endpoint, bucket, &db_path, key, &jobs).await;
+        (sync, Some(Arc::new(Mutex::new(db))))
+    }
+
+    fn mode_alarms_on(bucket: &str) -> usize {
+        crate::audit::recent_audit(usize::MAX)
+            .iter()
+            .filter(|e| e.action == "iam_sync_mode_mismatch" && e.bucket == bucket)
+            .count()
+    }
+
+    /// A writer in `writer` mode uploads; a reader in `reader` mode polls 3 times.
+    async fn poll_a_copy_of(
+        bucket: &str,
+        writer: Option<crate::config_sections::IamMode>,
+        reader: Option<crate::config_sections::IamMode>,
+    ) -> (
+        ConfigDbSync,
+        Option<Arc<Mutex<ConfigDb>>>,
+        tempfile::TempDir,
+    ) {
+        let (endpoint, _fake) = crate::storage::fake_s3::start().await;
+        let (dir_w, dir_r) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let key = "k".repeat(40);
+        let iam: SharedIamState = Arc::new(arc_swap::ArcSwap::from_pointee(IamState::Disabled));
+        let (sync_w, db_w) = mode_node(&endpoint, dir_w.path(), &key, bucket, writer).await;
+        let (sync_r, db_r) = mode_node(&endpoint, dir_r.path(), &key, bucket, reader).await;
+        add_user(&db_w, "gui-u").await;
+        upload_with_reconcile(&sync_w, &db_w, &key, &iam, &None, None, "writer")
+            .await
+            .unwrap();
+        for _ in 0..3 {
+            poll_round(&sync_r, &db_r, &key, &iam, &None, None).await;
+        }
+        assert!(
+            local_names(&db_r).await.contains(&"gui-u".to_string()),
+            "the merge itself does not change"
+        );
+        (sync_r, db_r, dir_r)
+    }
+
+    /// R60-S1: a declarative node that merges a copy written in GUI mode says so in
+    /// its sync status, counts as unhealthy, and audits it once for that copy.
+    #[tokio::test]
+    async fn a_gui_copy_pulled_by_a_declarative_node_raises_the_alarm_once() {
+        use crate::config_sections::IamMode;
+        let bucket = "mode-mismatch";
+        let (sync, _db, _dir) =
+            poll_a_copy_of(bucket, Some(IamMode::Gui), Some(IamMode::Declarative)).await;
+        let status = sync.status();
+        let text = status.iam_mode_conflict.expect("the alarm");
+        assert!(
+            text.starts_with(
+                "The sync bucket is also used by instances in GUI mode. This instance is \
+                 declarative."
+            ),
+            "{text}"
+        );
+        assert!(!status.healthy);
+        assert!(status.pull_error.is_none(), "the pull itself worked");
+        assert_eq!(mode_alarms_on(bucket), 1, "one audit entry over 3 polls");
+        // The same copy seen again (a download whose ETag was not committed) audits nothing.
+        let etag = sync.last_etag.read().await.clone();
+        sync.record_iam_modes(
+            Some(IamMode::Declarative),
+            Some(IamMode::Gui),
+            etag.as_deref(),
+        );
+        assert_eq!(mode_alarms_on(bucket), 1, "one audit entry per copy");
+        // A copy in this node's mode clears it.
+        sync.record_iam_modes(
+            Some(IamMode::Declarative),
+            Some(IamMode::Declarative),
+            Some("other"),
+        );
+        assert!(sync.status().iam_mode_conflict.is_none());
+        assert!(sync.status().healthy);
+    }
+
+    #[tokio::test]
+    async fn a_copy_of_the_same_iam_mode_raises_no_alarm() {
+        use crate::config_sections::IamMode;
+        let bucket = "mode-same";
+        let (sync, _db, _dir) =
+            poll_a_copy_of(bucket, Some(IamMode::Gui), Some(IamMode::Gui)).await;
+        assert!(sync.status().iam_mode_conflict.is_none());
+        assert!(sync.status().healthy);
+        assert_eq!(mode_alarms_on(bucket), 0);
+    }
+
+    /// A copy whose writer recorded no mode (v32 or older, or not recorded yet) is quiet.
+    #[tokio::test]
+    async fn a_copy_with_no_recorded_iam_mode_raises_no_alarm() {
+        use crate::config_sections::IamMode;
+        let bucket = "mode-none";
+        let (sync, _db, _dir) = poll_a_copy_of(bucket, None, Some(IamMode::Declarative)).await;
+        assert!(sync.status().iam_mode_conflict.is_none());
+        assert!(sync.status().healthy);
+        assert_eq!(mode_alarms_on(bucket), 0);
+    }
+
+    #[test]
+    fn the_iam_mode_conflict_table() {
+        use crate::config_sections::IamMode::{Declarative, Gui};
+        assert!(iam_mode_conflict(Some(Gui), Some(Gui)).is_none());
+        assert!(iam_mode_conflict(Some(Declarative), Some(Declarative)).is_none());
+        assert!(iam_mode_conflict(None, Some(Gui)).is_none());
+        assert!(iam_mode_conflict(Some(Gui), None).is_none());
+        assert!(iam_mode_conflict(None, None).is_none());
+        let text = iam_mode_conflict(Some(Gui), Some(Declarative)).unwrap();
+        assert!(
+            text.starts_with(
+                "The sync bucket is also used by instances in declarative mode. This instance \
+                 is GUI."
+            ),
+            "{text}"
+        );
     }
 
     async fn add_user(db: &Option<Arc<Mutex<ConfigDb>>>, name: &str) {

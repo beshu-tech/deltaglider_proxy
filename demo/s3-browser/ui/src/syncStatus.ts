@@ -9,6 +9,8 @@ export interface SyncStatus {
   last_error_at: number | null;
   pending_upload: boolean;
   base_present: boolean;
+  /** Set when the last merged copy was written by an instance in the other IAM mode. */
+  iam_mode_conflict: string | null;
   healthy: boolean;
   sync_generation: number | null;
   held_rows: number | null;
@@ -20,5 +22,6 @@ export function syncProblem(s: SyncStatus | null | undefined): string | null {
   const at = s.last_error_at ? ` (${formatDateTime(s.last_error_at * 1000)})` : '';
   const errors = [s.push_error, s.pull_error].filter((e): e is string => Boolean(e));
   if (errors.length > 0) return `${errors.join(' ')}${at}. IAM changes of this instance do not reach the other instances until it works`;
+  if (s.iam_mode_conflict) return s.iam_mode_conflict;
   return 'A change waits for the next upload to the sync bucket';
 }

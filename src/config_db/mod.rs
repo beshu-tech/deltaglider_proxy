@@ -1270,10 +1270,15 @@ CREATE TRIGGER trg_external_identities_mtime_upd AFTER UPDATE ON external_identi
 ";
 
 /// v32 -> v33: the node-local user bindings ([`USER_BINDINGS_SQL`]), where
-/// every user with a uid gets a token, and the issuer of each sign-in link
-/// ([`LINK_ISSUER_SQL`]).
+/// every user with a uid gets a token, the issuer of each sign-in link
+/// ([`LINK_ISSUER_SQL`]), and the IAM mode of the node that writes the file
+/// (`sync_state.iam_mode`, NULL until a node records it).
 fn step_v32_to_v33(tx: &Connection) -> Result<(), ConfigDbError> {
     tx.execute_batch(LINK_ISSUER_SQL)?;
+    tx.execute_batch(
+        "ALTER TABLE main.sync_state ADD COLUMN iam_mode TEXT \
+         CHECK (iam_mode IN ('gui','declarative'));",
+    )?;
     tx.execute_batch(USER_BINDINGS_SQL)?;
     tx.execute_batch(
         "INSERT INTO main.user_bindings (uid, id, token) \
@@ -1849,6 +1854,23 @@ mod tests {
         let db = ConfigDb::in_memory("pw").unwrap();
         let golden = include_str!("../../tests/fixtures/config_db_schema_v33.sql");
         assert_eq!(schema_dump(&db.conn), golden);
+    }
+
+    /// R60-S1: a file migrated from v32 or older records no IAM mode; a node
+    /// records its own, and only a change counts.
+    #[test]
+    fn the_iam_mode_is_recorded_per_file() {
+        use crate::config_sections::IamMode;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("v29.db");
+        drop(ConfigDb::create_v29_for_test(&path, "pw"));
+        let db = ConfigDb::open_or_create(&path, "pw").unwrap();
+        assert_eq!(db.recorded_iam_mode().unwrap(), None);
+        assert!(db.record_iam_mode(IamMode::Declarative).unwrap());
+        assert!(!db.record_iam_mode(IamMode::Declarative).unwrap());
+        assert_eq!(db.recorded_iam_mode().unwrap(), Some(IamMode::Declarative));
+        assert!(db.record_iam_mode(IamMode::Gui).unwrap());
+        assert_eq!(db.recorded_iam_mode().unwrap(), Some(IamMode::Gui));
     }
 
     /// The placeholder mark sits in the file header; a read-only handle

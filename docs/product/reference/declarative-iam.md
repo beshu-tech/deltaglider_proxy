@@ -158,6 +158,8 @@ The gate fires only on the `gui→declarative` transition. Declarative-to-declar
 - `declarative → gui`: no-op on the DB. State preserved; admin-API IAM mutations unlock.
 - `gui → gui`: no-op.
 
+All instances that share a sync bucket must run the same IAM mode. The merge takes the rows of a copy from an instance in the other mode, and the sync status reports such a copy as unhealthy (audit `iam_sync_mode_mismatch`). See [How to run multiple instances](../how-to/run-multiple-instances.md#3-decide-where-operators-edit-iam).
+
 ## Audit trail
 
 Every mutation the reconciler performs emits an audit ring entry tagged `declarative`. Each entry carries the user agent and the client IP of the admin request that started the apply:

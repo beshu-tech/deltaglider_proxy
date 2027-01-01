@@ -48,9 +48,10 @@
 //! that no longer name the same user, to end live sessions bound to them.
 
 use super::{is_safe_sql_ident, ConfigDb, ConfigDbError, SCHEMA_VERSION};
+use crate::config_sections::IamMode;
 use crate::iam::external_auth::IssuerId;
 use rusqlite::types::Value;
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use tracing::warn;
@@ -276,6 +277,39 @@ pub(crate) fn read_generation(conn: &Connection, schema: &str) -> Result<i64, Co
     }
 }
 
+/// The text of an IAM mode in `sync_state.iam_mode`.
+fn iam_mode_text(mode: IamMode) -> &'static str {
+    match mode {
+        IamMode::Gui => "gui",
+        IamMode::Declarative => "declarative",
+    }
+}
+
+/// The IAM mode recorded in `schema` (`main` or an attached DB): the mode of the
+/// node that wrote the file. `None` when no node recorded one (a file from v32 or
+/// older, or a node that did not record its mode yet).
+pub(crate) fn read_iam_mode(
+    conn: &Connection,
+    schema: &str,
+) -> Result<Option<IamMode>, ConfigDbError> {
+    if !is_safe_sql_ident(schema) {
+        return Err(ConfigDbError::Other(format!("unsafe identifier {schema}")));
+    }
+    let text: Option<String> = conn
+        .query_row(
+            &format!("SELECT iam_mode FROM {schema}.sync_state WHERE id = 1"),
+            [],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    Ok(match text.as_deref() {
+        Some("gui") => Some(IamMode::Gui),
+        Some("declarative") => Some(IamMode::Declarative),
+        _ => None,
+    })
+}
+
 /// How a downloaded copy relates to the merge base, by upload generation.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum CopyOrder {
@@ -495,6 +529,10 @@ pub struct MergeReport {
     pub remote_generation: i64,
     /// The live file was older than the base (put back from a copy): the merge rebased it.
     pub live_older_than_base: bool,
+    /// The IAM mode that this node recorded in its live file.
+    pub local_iam_mode: Option<IamMode>,
+    /// The IAM mode that the copy's writer recorded (`None`: not recorded).
+    pub remote_iam_mode: Option<IamMode>,
 }
 
 fn read_rows(conn: &Connection, schema: &str, table: &str) -> Result<Vec<Row>, ConfigDbError> {
@@ -1689,6 +1727,8 @@ impl ConfigDb {
             }
             let remote = read_snapshot(&self.conn, "remote")?;
             let remote_gen = read_generation(&self.conn, "remote")?;
+            let remote_iam_mode = read_iam_mode(&self.conn, "remote")?;
+            let local_iam_mode = read_iam_mode(&self.conn, "main")?;
             // A base or copy without a generation cannot order the copies: merge
             // as a union with no deletes.
             let base_read = base_path
@@ -1727,6 +1767,8 @@ impl ConfigDb {
                     remote_generation: remote_gen,
                     base_used: base.is_some(),
                     live_older_than_base,
+                    local_iam_mode,
+                    remote_iam_mode,
                     ..Default::default()
                 };
                 let plan = out.plan_ids();
@@ -1828,6 +1870,22 @@ impl ConfigDb {
     /// The `sync_generation` of this DB (`0` before its first upload).
     pub fn sync_generation(&self) -> Result<i64, ConfigDbError> {
         read_generation(&self.conn, "main")
+    }
+
+    /// Record this node's IAM mode in the live file, so its uploads carry it.
+    /// Returns whether the recorded mode changed.
+    pub fn record_iam_mode(&self, mode: IamMode) -> Result<bool, ConfigDbError> {
+        let changed = self.conn.execute(
+            "UPDATE main.sync_state SET iam_mode = ?1 \
+             WHERE id = 1 AND iam_mode IS NOT ?1",
+            [iam_mode_text(mode)],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// The IAM mode recorded in the live file ([`Self::record_iam_mode`]).
+    pub fn recorded_iam_mode(&self) -> Result<Option<IamMode>, ConfigDbError> {
+        read_iam_mode(&self.conn, "main")
     }
 
     /// The `sync_generation` of the merge base at `path`; `None`: no usable base.

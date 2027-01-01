@@ -20,3 +20,8 @@ test('an upload error and a pull error are both named, with the time', () => {
 test('a parked upload without an error says that a change waits', () => {
   expect(syncProblem({ ...OK, healthy: false, pending_upload: true })).toBe('A change waits for the next upload to the sync bucket');
 });
+
+test('a copy from an instance in the other IAM mode shows the server text', () => {
+  const text = 'The sync bucket is also used by instances in GUI mode. This instance is declarative.';
+  expect(syncProblem({ ...OK, healthy: false, iam_mode_conflict: text })).toBe(text);
+});

@@ -1154,6 +1154,7 @@ mod sync_status_shape_tests {
             last_error_at: None,
             pending_upload: false,
             base_present: true,
+            iam_mode_conflict: None,
             healthy: true,
         };
         let failing = SyncStatus {

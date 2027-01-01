@@ -12,6 +12,7 @@ const KINDS: Record<keyof SyncStatus, 'number|null' | 'string|null' | 'boolean'>
   last_error_at: 'number|null',
   pending_upload: 'boolean',
   base_present: 'boolean',
+  iam_mode_conflict: 'string|null',
   healthy: 'boolean',
   sync_generation: 'number|null',
   held_rows: 'number|null',

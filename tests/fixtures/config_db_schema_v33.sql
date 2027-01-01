@@ -7,7 +7,7 @@ CREATE TABLE groups (id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL UNI
 CREATE TABLE iam_held_rows (hold_key TEXT PRIMARY KEY,source_table TEXT NOT NULL,payload TEXT NOT NULL,held_at TEXT NOT NULL DEFAULT (datetime('now')));
 CREATE TABLE permissions (id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,actions TEXT NOT NULL,resources TEXT NOT NULL,effect TEXT NOT NULL DEFAULT 'Allow',conditions_json TEXT);
 CREATE TABLE session_revocations (identity TEXT PRIMARY KEY,revoked_since INTEGER NOT NULL);
-CREATE TABLE sync_state (id INTEGER PRIMARY KEY CHECK (id = 1),sync_generation INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE sync_state (id INTEGER PRIMARY KEY CHECK (id = 1),sync_generation INTEGER NOT NULL DEFAULT 0,iam_mode TEXT CHECK (iam_mode IN ('gui','declarative')));
 CREATE TABLE user_bindings (uid TEXT PRIMARY KEY NOT NULL,id INTEGER NOT NULL UNIQUE,token BLOB NOT NULL);
 CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL,access_key_id TEXT NOT NULL UNIQUE,secret_access_key TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL DEFAULT (datetime('now')),auth_source TEXT NOT NULL DEFAULT 'local',sync_mtime INTEGER NOT NULL DEFAULT 0,uid TEXT CHECK (uid IS NULL OR (length(uid) = 32 AND uid NOT GLOB '*[^0-9a-f]*') OR (length(uid) = 34 AND substr(uid,1,2) = 'n-' AND substr(uid,3) NOT GLOB '*[^0-9a-f]*')));
 CREATE UNIQUE INDEX idx_auth_providers_uid ON auth_providers(uid);

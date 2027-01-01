@@ -736,6 +736,11 @@ fn init_config_db_attempt(
                     return locked_placeholder(db, created);
                 }
             };
+            // The uploads of this node carry its IAM mode: a peer in the other
+            // mode sees it in the sync status.
+            if let Err(e) = db.record_iam_mode(config.iam_mode) {
+                warn!("Could not record the IAM mode in the config DB: {e}");
+            }
             // Declarative IAM: the YAML is the source of truth, so reconcile it
             // into the DB AT STARTUP (not just on a `config apply`). Without this
             // a fresh declarative deployment comes up with an empty DB and needs

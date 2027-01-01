@@ -92,6 +92,8 @@ The first request forgets the floor of the instance for its current sync target 
 
 The synced database holds IAM only. The job state of each instance (replication and lifecycle cursors, run history, failure rows, maintenance jobs, the parity cache and the event outbox) is in a separate file, `deltaglider_jobs.db`, which the sync never uploads. An IAM change therefore uploads a file of a few hundred kilobytes, not the job history of the instance. An instance of the next release merges a copy from release 2.2 or 2.3 (config DB schema v29), but an instance of release 2.2 or 2.3 refuses the schema v30 copy that the next release uploads. Upgrade every instance at the same time.
 
+All instances that share a sync bucket must run the same `iam_mode`. Each instance writes its IAM mode into the database that it uploads, and the merge takes the rows of every copy, so the users, the providers and the mapping rules of an instance in the other mode take effect on this instance. When a downloaded copy comes from an instance in the other mode, the Config DB sync card on the System page and `GET /_/api/admin/config/sync` show the problem, the sync counts as unhealthy, and the audit log has the entry `iam_sync_mode_mismatch`.
+
 If you want no writer at all, switch to `iam_mode: declarative` and manage IAM through YAML and GitOps. See [How to manage IAM as code](manage-iam-as-code.md).
 
 ## 4. Force a sync when you can't wait

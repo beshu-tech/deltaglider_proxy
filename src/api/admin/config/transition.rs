@@ -335,6 +335,9 @@ pub(crate) async fn apply_config_transition(
         None => (Vec::new(), None),
     };
     // Nothing below returns Err.
+    if let Some((state, _, _, _)) = admin.filter(|_| old_cfg.iam_mode != new_cfg.iam_mode) {
+        record_iam_mode(state, new_cfg.iam_mode).await;
+    }
     warnings.extend(
         conversions
             .iter()
@@ -1071,6 +1074,19 @@ pub(super) async fn dry_run_lockout(
 /// transaction), (c) the publish of the new config's empty-IAM outcome. A
 /// rebuild elsewhere (user delete, peer sync) takes the same lock, so
 /// neither undoes the other. Fallible only before its first write.
+/// Record a new IAM mode in the live config DB, so this node's uploads carry it,
+/// and forget a mode conflict seen under the old mode.
+async fn record_iam_mode(state: &Arc<AdminState>, mode: crate::config_sections::IamMode) {
+    if let Some(db) = &state.config_db {
+        if let Err(e) = db.lock().await.record_iam_mode(mode) {
+            tracing::warn!("Could not record the IAM mode in the config DB: {e}");
+        }
+    }
+    if let Some(sync) = &state.config_sync {
+        sync.clear_iam_mode_conflict();
+    }
+}
+
 async fn commit_iam(
     state: &Arc<AdminState>,
     old_cfg: &crate::config::Config,
