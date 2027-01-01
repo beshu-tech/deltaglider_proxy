@@ -13,6 +13,16 @@ describe('identifiers in words (R1-71)', () => {
     expect(identifierWords('browser_session_connect')).toBe('Browser session connect');
     expect(identifierWords('apply_config_section:admission')).toBe('Apply config section: admission');
   });
+  test('an acronym of an audit action keeps its capitals, in any place of the name (R61-7)', () => {
+    expect(identifierWords('iam_sync_mode_mismatch')).toBe('IAM sync mode mismatch');
+    expect(identifierWords('iam_sync_held')).toBe('IAM sync held');
+    expect(identifierWords('recover_db')).toBe('Recover DB');
+    expect(identifierWords('s3_credentials_read')).toBe('S3 credentials read');
+    expect(identifierWords('oidc_login_failed')).toBe('OIDC login failed');
+    expect(identifierWords('rotate_oauth_secret')).toBe('Rotate OAuth secret');
+    expect(identifierWords('config_apply:iam_users')).toBe('Config apply: iam_users');
+    expect(identifierWords('user_create')).toBe('User create');
+  });
   test('a request operation reads as what the user did', () => {
     expect(operationWords('put_object')).toBe('Upload object');
     expect(operationWords('get_object')).toBe('Download object');
