@@ -106,6 +106,80 @@ async fn browser_lift_session_stores_s3_creds_config_forbidden_login_as_admin_ok
     assert_eq!(cfg2.status(), StatusCode::OK);
 }
 
+/// Session status consistency: a browser-only session whose user a restore removed is not valid.
+#[tokio::test]
+async fn a_browser_session_of_a_removed_user_is_not_valid() {
+    let server = TestServer::builder()
+        .auth("BSC2", "BSC2SECRET")
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    let zip = admin
+        .get(format!("{ep}/_/api/admin/backup"))
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    let (ak, sk) = create_user(&admin, &ep, "restored-away", readonly_perms()).await;
+    let lift = reqwest::Client::builder()
+        .cookie_store(true)
+        .no_proxy()
+        .build()
+        .unwrap();
+    let resp = lift
+        .post(format!("{ep}/_/api/admin/session/browser-connect"))
+        .json(&json!({
+            "access_key_id": ak,
+            "secret_access_key": sk,
+            "endpoint": ep,
+            "bucket": "",
+            "region": "us-east-1",
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let status = |c: reqwest::Client| {
+        let url = format!("{ep}/_/api/admin/session");
+        async move {
+            let r = c.get(url).send().await.unwrap();
+            assert_eq!(r.status(), StatusCode::OK);
+            r.json::<serde_json::Value>().await.unwrap()
+        }
+    };
+    assert_eq!(status(lift.clone()).await["valid"], true);
+
+    let restore = admin
+        .post(format!("{ep}/_/api/admin/backup?mode=full"))
+        .header("content-type", "application/zip")
+        .body(zip)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        restore.status(),
+        StatusCode::OK,
+        "{:?}",
+        restore.text().await
+    );
+
+    let who: serde_json::Value = lift
+        .get(format!("{ep}/_/api/whoami"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(who.get("user").is_none_or(|u| u.is_null()), "{who}");
+    let s = status(lift).await;
+    assert_eq!(s["valid"], false, "{s}");
+    assert_eq!(s["admin_gui"], false, "{s}");
+}
+
 #[tokio::test]
 async fn open_browser_connect_requires_open_auth_mode() {
     let server = TestServer::builder()

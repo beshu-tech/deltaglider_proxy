@@ -37,6 +37,7 @@ import { useFilePreview } from './browser/useFilePreview';
 import { getBucket, setBucket, hasCredentials, disconnect, initFromSession, getCredentials } from './s3client';
 import { focusPageTitle } from './kit/focus';
 import { clearSessionCredentials } from './sessionApi';
+import { needsSignIn } from './sessionGate';
 import { adminLogout, whoami, checkSession, hasLiveSession, resolveIamIdentity } from './adminApi';
 import type { WhoamiResponse } from './adminApi';
 import { deriveSessionCapabilities, hasSessionToEnd, showsFilesOnlyTip, showsSettingsEntry } from './sessionCapabilities';
@@ -268,11 +269,11 @@ export default function App() {
       const session = await checkSession();
       setSessionValid(session.valid);
       setSessionCaps(deriveSessionCapabilities(session));
-      setNeedsConnect(!(restored || session.valid));
+      setNeedsConnect(needsSignIn(restored, session));
     } catch {
       setSessionValid(false);
       setSessionCaps(deriveSessionCapabilities({ valid: false, admin_gui: false }));
-      setNeedsConnect(!restored);
+      setNeedsConnect(needsSignIn(restored, null));
     }
   }, []);
 

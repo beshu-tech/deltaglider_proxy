@@ -957,7 +957,7 @@ pub async fn logout(State(state): State<Arc<AdminState>>, headers: HeaderMap) ->
     )
 }
 
-/// GET /api/admin/session — check if current session is valid.
+/// GET /api/admin/session — whether the session is live and its user can still act (same rule as the bulk actions).
 pub async fn check_session(
     State(state): State<Arc<AdminState>>,
     crate::api::admin::extract::PeerInfo(connect_info): crate::api::admin::extract::PeerInfo,
@@ -967,7 +967,7 @@ pub async fn check_session(
     let token = extract_session_token(&state.sessions, &headers);
     let valid = token
         .as_ref()
-        .map(|t| state.sessions.validate(t, client_ip))
+        .map(|t| state.sessions.validate(t, client_ip) && session_can_act(&state, t, client_ip))
         .unwrap_or(false);
     let admin_gui = token
         .as_ref()
@@ -976,6 +976,24 @@ pub async fn check_session(
         .unwrap_or(false);
 
     Json(SessionResponse { valid, admin_gui })
+}
+
+/// Whether a live session can still act: an admin session of an enabled admin, or a session that the bulk
+/// actions accept (`non_admin_bulk_session`). While the IAM database is unconfirmed nothing is known, so the store decides.
+fn session_can_act(state: &AdminState, token: &str, client_ip: Option<IpAddr>) -> bool {
+    if admin_gui_session_ok(state, token, client_ip) {
+        return true;
+    }
+    let iam = state.iam_state.load();
+    match state.credential_view(&iam) {
+        Ok(view) => non_admin_bulk_session(
+            state.sessions.auth_method(token, client_ip),
+            view,
+            client_ip,
+        )
+        .is_some(),
+        Err(_) => true,
+    }
 }
 
 /// The S3 keys a password sign-in hands the file browser.
