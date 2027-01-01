@@ -275,7 +275,12 @@ pub fn iam_mode_conflict(
     }
 }
 
+#[path = "upload_coalescer.rs"]
+pub mod upload_coalescer;
+
 pub struct ConfigDbSync {
+    /// The one upload worker of this node ([`upload_coalescer`]).
+    uploads: Arc<upload_coalescer::UploadCoalescer>,
     s3_client: Client,
     bucket: String,
     object_key: String,
@@ -312,6 +317,11 @@ pub struct ConfigDbSync {
 }
 
 impl ConfigDbSync {
+    /// Record a change to upload; `Some` when the caller must run the one worker.
+    pub fn trigger_upload(&self) -> Option<upload_coalescer::UploadWorker> {
+        self.uploads.trigger()
+    }
+
     /// Create a new sync instance from the backend config and sync bucket name.
     ///
     /// Uses the same S3 credentials as the storage backend (DGP_BE_AWS_ACCESS_KEY_ID etc).
@@ -358,6 +368,7 @@ impl ConfigDbSync {
             }
         );
         Ok(Self {
+            uploads: Default::default(),
             s3_client: client,
             bucket: sync_bucket,
             object_key,

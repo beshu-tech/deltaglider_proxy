@@ -351,13 +351,19 @@ pub(crate) fn trigger_config_sync(state: &Arc<AdminState>) {
         tracing::warn!("Config sync blocked — the config DB key does not open the config DB (recovery required)");
         return;
     }
-    if state.config_sync.is_none() {
+    let Some(sync) = state.config_sync.as_ref() else {
         return;
-    }
+    };
+    // A running worker uploads this change after its current upload.
+    let Some(mut worker) = sync.trigger_upload() else {
+        return;
+    };
     let state = Arc::clone(state);
     tokio::spawn(async move {
-        if let SyncPush::Failed(e) = push_config_sync_now(&state).await {
-            tracing::warn!("Config DB S3 sync upload failed: {}", e);
+        while worker.next() {
+            if let SyncPush::Failed(e) = push_config_sync_now(&state).await {
+                tracing::warn!("Config DB S3 sync upload failed: {}", e);
+            }
         }
     });
 }
