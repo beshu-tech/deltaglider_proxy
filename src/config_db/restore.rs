@@ -525,6 +525,12 @@ fn restore_on(
     let (user_uids, _) = uid_ids(conn, "users")?;
     let mut user_id_map: HashMap<i64, i64> = HashMap::new();
     for bu in &backup.users {
+        // A refused user maps to no live row: its links are skipped with it.
+        if crate::iam::types::is_reserved_principal_name(&bu.name)
+            || restore_user_refusal(&bu.auth_source, bu.uid.as_deref(), &bu.access_key_id).is_some()
+        {
+            continue;
+        }
         let live = match &bu.uid {
             // A backup with uids maps a user only onto the same identity.
             Some(u) => user_uids.get(u),
@@ -1500,6 +1506,47 @@ mod tests {
             .restore_iam(&backup, IamRestoreMode::Replace, None, None)
             .is_err());
         assert_eq!(names(&db), ["dana"]);
+    }
+
+    /// A backup user that the restore skips takes its sign-in link with it: the
+    /// link never lands on a live user that holds the same access key.
+    #[test]
+    fn a_skipped_user_restores_no_sign_in_link() {
+        let (_d, db) = open();
+        db.create_user("dana", "AKDANA", "s", true, &[perm()])
+            .unwrap();
+        let mut sso = backup_user(1, "dana-sso", "AKDANA", vec![]);
+        sso.auth_source = "external".into();
+        let backup = IamBackup {
+            version: 2,
+            users: vec![sso],
+            groups: vec![],
+            provider_uids: Default::default(),
+            auth_providers: vec![provider(9, "okta")],
+            mapping_rules: vec![],
+            external_identities: vec![crate::config_db::auth_providers::ExternalIdentity {
+                id: 4,
+                user_id: 1,
+                provider_id: 9,
+                issuer: String::new(),
+                external_sub: "sub-d".into(),
+                email: None,
+                display_name: None,
+                last_login: None,
+                raw_claims: None,
+                created_at: String::new(),
+                email_verified: true,
+            }],
+        };
+        let result = db
+            .restore_iam(&backup, IamRestoreMode::Merge, None, None)
+            .unwrap();
+        let links: i64 = db
+            .conn
+            .query_row("SELECT COUNT(*) FROM external_identities", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(links, 0, "the link of the skipped user was restored");
+        assert_eq!(result.external_identities_skipped, 1);
     }
 
     /// A restore keeps the backup's login time when it is a well-formed time
