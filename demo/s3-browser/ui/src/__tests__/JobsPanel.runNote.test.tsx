@@ -22,8 +22,9 @@ const row: RunEntry = {
   detail: {},
 };
 
+let http: ReturnType<typeof mockFetch>;
 beforeEach(() => {
-  const http = mockFetch();
+  http = mockFetch();
   http.on('GET', '/_/api/admin/jobs/runs', json({ runs: [row] }));
   http.on('GET', '/_/api/admin/jobs/maintenance%3A9/runs', json({ runs: [] }));
   http.on('GET', '/_/api/admin/jobs/maintenance%3A9/failures', json({ failures: [] }));
@@ -45,4 +46,11 @@ test('the drawer of a running job shows no error alert for the note either', asy
   await user.click((await screen.findAllByText(/running/i))[0]);
   await screen.findByRole('tab', { name: 'Runs' });
   expect(screen.queryByText(/retry 1 of 5/)).toBeNull();
+});
+
+test('the row of a stopped job shows the reason that the runs list carries (R61-2)', async () => {
+  const why = 'AccessDenied: the user who started this job is disabled, gone or changed; start the job again as that user';
+  http.on('GET', '/_/api/admin/jobs/runs', json({ runs: [{ ...row, kind: 'delete', status: 'failed', last_error: why }] }));
+  renderWithQuery(<JobsPanel />);
+  expect(await screen.findByText(/the user who started this job is disabled/)).toBeInTheDocument();
 });

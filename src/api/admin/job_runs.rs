@@ -256,12 +256,7 @@ pub async fn list_runs(
     let runs = rows
         .into_iter()
         .take(limit)
-        .filter_map(|r| {
-            let id = r.id;
-            let mut view = run_view(r, &repl_rules, &lc_rules, &blockers)?;
-            view.job.last_error = failures.get(&id).cloned();
-            Some(view)
-        })
+        .filter_map(|r| listed_run(r, &repl_rules, &lc_rules, &blockers, &failures))
         .collect();
     Ok(Json(RunsPage {
         runs,
@@ -284,6 +279,22 @@ fn active_run_failures(
         }
     }
     Ok(out)
+}
+
+/// The entry of the runs list: `run_view` plus the newest failure of an active rule run; a one-off keeps its own note.
+fn listed_run(
+    r: JobRun,
+    repl_rules: &[crate::config_sections::ReplicationRule],
+    lc_rules: &[crate::config_sections::LifecycleRule],
+    blockers: &Blockers,
+    failures: &std::collections::HashMap<i64, String>,
+) -> Option<RunView> {
+    let id = r.id;
+    let mut view = run_view(r, repl_rules, lc_rules, blockers)?;
+    if let Some(last) = failures.get(&id) {
+        view.job.last_error = Some(last.clone());
+    }
+    Some(view)
 }
 
 /// The list entry of one run; `None` for a rule run whose rule is gone.
@@ -426,7 +437,7 @@ mod tests {
         }
     }
 
-    /// A run in progress carries its newest failure; a settled run and a one-off carry none.
+    /// A run in progress carries its newest failure; a settled rule run carries none.
     #[test]
     fn an_active_rule_run_carries_its_newest_failure() {
         use crate::config_db::job_store::FailureInsert;
@@ -464,6 +475,21 @@ mod tests {
             .rule_recent_runs(RuleKind::Replication, "r", 5)
             .unwrap();
         assert!(active_run_failures(&db, &rows).unwrap().is_empty());
+    }
+
+    /// A stopped one-off shows the reason that the proxy stored on it (R61-2).
+    #[test]
+    fn a_stopped_one_off_keeps_its_reason_in_the_runs_list() {
+        use crate::config_db::job_store::RunStatus;
+        let mut r = JobRun::oneoff_for_test("delete", "releases", RunStatus::Failed, "");
+        r.note = Some("AccessDenied: the user who started this job is disabled".into());
+        let none = std::collections::HashMap::new();
+        let v =
+            listed_run(r, &[], &[], &Blockers::default(), &none).expect("a one-off always lists");
+        assert_eq!(
+            v.job.last_error.as_deref(),
+            Some("AccessDenied: the user who started this job is disabled")
+        );
     }
 
     #[test]
