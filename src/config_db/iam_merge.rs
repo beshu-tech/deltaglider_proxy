@@ -1255,21 +1255,6 @@ pub(crate) fn duplicate_key_stand_in(name: &str, access_key_id: &str) -> String 
     )
 }
 
-/// Pure: the name a user takes when another user holds its name:
-/// `<name>-<first 8 hex chars of sha256(access key)>`, then `-2`, `-3`,
-/// ... past names in use. Every node derives the same name from the same key.
-pub(crate) fn access_key_suffixed_name(
-    name: &str,
-    access_key_id: &str,
-    taken: impl Fn(&str) -> bool,
-) -> String {
-    use sha2::{Digest, Sha256};
-    // A hash, not the key's first characters: generated keys all start with
-    // the constant "AK", so a prefix carries almost no entropy.
-    let tag = &hex::encode(Sha256::digest(access_key_id.as_bytes()))[..8];
-    super::users::first_free_user_name(&format!("{name}-{tag}"), taken)
-}
-
 /// Two different users under one uid: both sides created a user uid that the
 /// base does not have, with different access keys (two IdP people with one
 /// display name whose first sign-ins land on two nodes before the v32 upgrade

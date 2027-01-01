@@ -932,48 +932,22 @@ impl ConfigDb {
         })
     }
 
-    /// Create a user with auth_source set to "external" (auto-provisioned via OAuth).
+    /// An external user with a random uid and no link, for tests; a sign-in
+    /// creates its user through [`Self::provision_external_user`].
+    #[cfg(test)]
     pub(super) fn create_external_user(
         &self,
         name: &str,
         access_key_id: &str,
         secret_access_key: &str,
     ) -> Result<crate::iam::IamUser, ConfigDbError> {
-        let tx = self.savepoint()?;
-        let user_id = Self::insert_external_user(&tx, name, access_key_id, secret_access_key)?;
-        tx.commit()?;
-        self.get_user_by_id(user_id)
-    }
-
-    /// The INSERT of [`Self::create_external_user`], inside the caller's
-    /// transaction. Returns the new user id.
-    fn insert_external_user(
-        tx: &rusqlite::Connection,
-        name: &str,
-        access_key_id: &str,
-        secret_access_key: &str,
-    ) -> Result<i64, ConfigDbError> {
         crate::iam::UsableSecret::new(secret_access_key)?;
-        // The IdP controls `name` (many let the user edit it), and user names
-        // are unique: a name in use gets a suffix instead of another user's
-        // `${iam:username}` prefix. The suffix comes from the new access key,
-        // not a counter, so two nodes that provision one name at the same
-        // time pick different names (a counter gives both `name-2`).
-        let taken: std::collections::HashSet<String> = tx
-            .prepare("SELECT name FROM users")?
-            .query_map([], |r| r.get(0))?
-            .collect::<Result<_, _>>()?;
-        let name = if taken.contains(name) {
-            super::iam_merge::access_key_suffixed_name(name, access_key_id, |c| taken.contains(c))
-        } else {
-            name.to_string()
-        };
-        tx.execute(
+        self.conn.execute(
             "INSERT INTO users (name, access_key_id, secret_access_key, enabled, auth_source) \
              VALUES (?1, ?2, ?3, 1, 'external')",
             params![name, access_key_id, secret_access_key],
         )?;
-        Ok(tx.last_insert_rowid())
+        self.get_user_by_id(self.conn.last_insert_rowid())
     }
 
     /// First sign-in of a link key: the user and its link as one unit. The user
@@ -1574,18 +1548,6 @@ mod tests {
             db.load_users().unwrap().is_empty(),
             "an orphan user is left behind"
         );
-    }
-
-    #[test]
-    fn test_create_external_user() {
-        let db = ConfigDb::in_memory("test-pass").unwrap();
-
-        let user = db
-            .create_external_user("alice@company.com", "AKEXT001", "autogen-secret")
-            .unwrap();
-        assert_eq!(user.auth_source, "external");
-        assert_eq!(user.name, "alice@company.com");
-        assert!(user.enabled);
     }
 
     // ── Edge case tests ──

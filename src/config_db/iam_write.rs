@@ -98,6 +98,8 @@ iam_mutators! {
     fn create_group_mapping_rule(&self, req: &CreateMappingRuleRequest) -> Result<GroupMappingRule, ConfigDbError>;
     fn update_group_mapping_rule(&self, row: &CheckedRow<GroupMappingRule>, req: &UpdateMappingRuleRequest) -> Result<GroupMappingRule, ConfigDbError>;
     fn delete_group_mapping_rule(&self, row: &CheckedRow<GroupMappingRule>) -> Result<(), ConfigDbError>;
+    /// Test rows only: a sign-in creates its user through `provision_external_user`.
+    #[cfg(test)]
     fn create_external_user(&self, name: &str, access_key_id: &str, secret_access_key: &str) -> Result<IamUser, ConfigDbError>;
     #[allow(clippy::too_many_arguments)]
     fn provision_external_user(&self, name: &str, access_key_id: &str, secret_access_key: &str, subject: &SignInSubject, email: Option<&str>, display_name: Option<&str>, raw_claims: Option<&serde_json::Value>, email_verified: bool) -> Result<(IamUser, ExternalIdentity), ConfigDbError>;

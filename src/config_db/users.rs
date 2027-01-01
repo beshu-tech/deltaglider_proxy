@@ -300,30 +300,6 @@ mod unique_name_tests {
         assert_eq!(first_free_user_name("dana", t), "dana-3");
     }
 
-    /// OAuth provisioning never creates a second user with a name in use, so
-    /// an IdP display name cannot claim another user's `${iam:username}`.
-    #[test]
-    fn external_user_with_a_taken_name_gets_a_suffix() {
-        let db = ConfigDb::in_memory("testpass").unwrap();
-        db.create_user("dana", "AKLOCAL", "s", true, &[]).unwrap();
-        let first = db.create_external_user("dana", "AKEXT1", "s").unwrap();
-        let second = db.create_external_user("dana", "AKEXT2", "s").unwrap();
-        // The suffix is the first 8 hex chars of sha256(access key id).
-        assert_eq!(first.name, "dana-83ce2e52");
-        assert_eq!(second.name, "dana-50ccb215");
-        // A suffixed name already in use: the counter still makes it unique.
-        db.create_user("ops", "AKOPS", "s", true, &[]).unwrap();
-        db.create_user("ops-95f05dc1", "AKOPSLOCAL", "s", true, &[])
-            .unwrap();
-        let third = db.create_external_user("ops", "AKOPSEXT", "s").unwrap();
-        assert_eq!(third.name, "ops-95f05dc1-2");
-        // An admin create or rename to a taken name is refused by the index.
-        assert!(db.create_user("dana", "AKOTHER", "s", true, &[]).is_err());
-        assert!(db
-            .update_user(&CheckedRow::for_tests(first.id), Some("dana"), None, None)
-            .is_err());
-    }
-
     /// The batch enable/disable (#213) is one transaction: an id that does
     /// not exist refuses the whole change, and no user changes.
     #[test]
