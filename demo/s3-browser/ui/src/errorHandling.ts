@@ -208,11 +208,6 @@ type S3LikeError = {
   $response?: { headers?: Record<string, string> };
 };
 
-/**
- * A failed S3 request as an `ApiError`: the message is the operator-facing
- * text; `status` (0 = no HTTP answer, as in XHR) and `code` carry the facts
- * code decides on, so no caller parses the message.
- */
 /** A job read that no later read can fix: the session ended (401), may not read the job (403) or the job is gone (404). */
 export const isFinalJobRead = (e: unknown): boolean => e instanceof ApiError && (e.status === 401 || e.status === 403 || e.status === 404);
 
@@ -222,6 +217,11 @@ export function isNotFoundError(e: unknown): boolean {
   return (e as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode === 404;
 }
 
+/**
+ * A failed S3 request as an `ApiError`: the message is the operator-facing
+ * text; `status` (0 = no HTTP answer, as in XHR) and `code` carry the facts
+ * code decides on, so no caller parses the message.
+ */
 export function normalizeS3Error(err: unknown, context: string): ApiError {
   if (isNoS3Keys(err)) return err;
   const e = err as S3LikeError;

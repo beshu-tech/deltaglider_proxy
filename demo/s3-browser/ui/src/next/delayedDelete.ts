@@ -33,10 +33,10 @@ export function reportPlan(held: readonly string[], title: string, o: { liveElse
   return { show: all.length > 0 ? all.join('; ') : title, held: [] };
 }
 
-/** Why a request failed: it did not leave (offline), the session ended, the server refused, or no answer came. */
 /** The result line when no end of a delete was seen: the list shows what the server holds. */
 export const DELETE_OUTCOME_UNKNOWN = 'The outcome of the delete is unknown; the list shows what the server holds';
 
+/** Why a request failed: it did not leave (offline), the session ended, the server refused, or no answer came. */
 export type SendFailure = 'offline' | 'expired' | 'refused' | 'unknown';
 
 /** Statuses that do not say whether the server acted: no answer (0) or a gateway's (502, 504). */
