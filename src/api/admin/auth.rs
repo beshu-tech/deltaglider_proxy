@@ -1550,22 +1550,22 @@ fn unauthorized() -> AdminError {
     AdminError::status(StatusCode::UNAUTHORIZED, "sign in to use the admin API")
 }
 
-/// The refusal of a live session that may not use an admin route: an admin
-/// session whose user is no longer an enabled admin gets `not_admin`, any
-/// other session `admin_session_required`.
+/// The refusal of a live session that may not use an admin route: while the IAM database is
+/// unconfirmed, 503 `users_not_loaded` for every session (no right is known, so no 403 is final);
+/// else an admin session whose user is no longer an enabled admin gets `not_admin`, any other
+/// session `admin_session_required`.
 fn admin_route_refusal(state: &AdminState, token: &str, client_ip: Option<IpAddr>) -> AdminError {
+    let iam = state.iam_state.load();
+    let Ok(view) = state.credential_view(&iam) else {
+        return users_not_loaded();
+    };
     let Some(method) = state.sessions.admin_gui_auth_method(token, client_ip) else {
         return admin_session_required();
     };
-    let iam = state.iam_state.load();
-    match state.credential_view(&iam) {
-        Ok(view)
-            if admin_standing(&method, view, client_ip) == AdminStanding::OtherAddressesOnly =>
-        {
-            admin_address_not_allowed()
-        }
-        Ok(_) => not_admin(),
-        Err(_) => users_not_loaded(),
+    if admin_standing(&method, view, client_ip) == AdminStanding::OtherAddressesOnly {
+        admin_address_not_allowed()
+    } else {
+        not_admin()
     }
 }
 
@@ -2182,6 +2182,42 @@ mod tests {
                 .contains("you were not signed in"),
             "{body}"
         );
+    }
+
+    /// A browser-only session on an admin route waits (503 `users_not_loaded`) while the IAM
+    /// database is unconfirmed, as an admin does: its rights are unknown, so no 403 is final.
+    #[tokio::test]
+    async fn a_non_admin_session_waits_for_an_unconfirmed_iam_database() {
+        use crate::coordination::if_match::ProfileCell;
+        use crate::coordination::CoordinationStatus;
+        use crate::iam::user_ref::KeyedRef;
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = AdminState::for_tests(dir.path()).await;
+        let status = CoordinationStatus::with_bucket(ProfileCell::unknown(), false);
+        {
+            let st = Arc::get_mut(&mut state).unwrap();
+            st.iam_state = Arc::new(ArcSwap::from_pointee(IamState::Iam(
+                IamIndex::from_users(vec![]),
+            )));
+            Arc::get_mut(&mut st.s3_state).unwrap().coordination = status.clone();
+        }
+        let token = state.sessions.create_session(
+            None,
+            AuthMethod::IamBrowserLift {
+                user: KeyedRef::for_tests("AKUSER"),
+            },
+            SessionKind::S3BrowserLift,
+        );
+        let refusal = super::admin_route_refusal(&state, &token, None);
+        assert_eq!(refusal.code(), "users_not_loaded");
+        assert_eq!(
+            refusal.status_code(),
+            axum::http::StatusCode::SERVICE_UNAVAILABLE
+        );
+        // Once confirmed, the wrong kind of session is a final 403.
+        status.confirm_iam();
+        let refusal = super::admin_route_refusal(&state, &token, None);
+        assert_eq!(refusal.code(), "admin_session_required");
     }
 
     /// Deny-all has its own mode, and its password sign-in
