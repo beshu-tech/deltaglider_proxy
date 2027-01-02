@@ -1418,10 +1418,14 @@ code, kbd, pre, samp, .ant-typography code,
   margin: 2px 0;
 }
 
-.dg-login-divider span {
+.dg-login-divider-line {
   flex: 1;
   height: 1px;
   background: var(--login-soft-line);
+}
+
+.dg-login-divider-text {
+  white-space: nowrap;
 }
 
 .dg-login-label {

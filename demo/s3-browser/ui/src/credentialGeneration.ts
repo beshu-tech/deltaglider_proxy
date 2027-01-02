@@ -46,3 +46,15 @@ export function typedCredentialError(accessKeyId: string, secret: string): strin
   if (secret.trim() !== '' && [...secret.trim()].length < MIN_TYPED_CHARS) return 'The secret access key must have at least 16 characters.';
   return null;
 }
+
+/** The confirm of a key change: who made the secret, and what happens to the access key ID. */
+export function keyChangeText({ secret, newId, standIn }: { secret: 'generated' | 'typed' | null; newId: boolean; standIn: boolean }): string {
+  const parts: string[] = [];
+  if (secret === 'generated') parts.push('This page made a new random secret key');
+  if (secret === 'typed') parts.push('The new secret key is the one you typed');
+  if (newId) parts.push('The new access key ID takes effect at once, and the old one stops working');
+  else if (secret && standIn) parts.push('The user gets a new access key ID too, because its current key signs nothing');
+  else parts.push('The access key ID stays');
+  if (secret) parts.push(`The old secret key stops working at once. ${newId || standIn ? 'The new keys show one time: save them' : 'The new secret key shows one time: save it'} where you keep your secrets`);
+  return `${parts.join('. ')}.`;
+}

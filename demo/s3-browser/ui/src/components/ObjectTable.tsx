@@ -372,9 +372,8 @@ export default function ObjectTable({
   // container's own height is CONTENT-driven — measuring it feeds back into
   // itself and the body balloons to the full row count. Derive the height
   // from the VIEWPORT instead: window height minus the table's viewport
-  // offset minus the fixed chrome below the body (header row + pagination +
-  // status bar). Content changes can't move that number, only real window /
-  // pane geometry changes can.
+  // offset minus the chrome below the body (header row + pagination + status
+  // bar), each MEASURED: the status bar wraps to three lines on a phone.
   const [bodyHeight, setBodyHeight] = useState(400);
   // Narrow screens: the table is exactly as wide as its container, so no
   // horizontal scrollbar strip shows under the rows.
@@ -383,24 +382,29 @@ export default function ObjectTable({
   const sizeSubline = containerWidth > 0 ? containerWidth < TABLE_MIN_WIDTH : narrowViewport;
   // The pager row renders only when there is more than one page.
   const multiPage = folders.length + objects.length > pageSize;
+  const belowRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = scrollContainerRef.current;
     if (!el) return;
-    // 39 thead + 48 pagination (when shown) + 44 status bar + 9 breathing room.
-    const CHROME_BELOW = (multiPage ? 140 : 92) + reserveBottom;
+    const pager = () => el.querySelector<HTMLElement>('.ant-pagination');
     const measure = () => {
       // Clamp a negative top (window resized while the page is scrolled) so
       // the height stays viewport-bounded instead of growing by the scroll.
       const top = Math.max(0, el.getBoundingClientRect().top);
-      setBodyHeight(Math.max(240, window.innerHeight - top - CHROME_BELOW));
+      const head = el.querySelector<HTMLElement>('.ant-table-header')?.offsetHeight ?? 39;
+      const p = pager();
+      const pagerHeight = p ? outerHeight(p) : 0;
+      // Everything under the scroll area (the truncation banner, the status bar), plus 9 px of breathing room.
+      const below = belowRef.current?.offsetHeight ?? 44;
+      setBodyHeight(Math.max(240, Math.floor(window.innerHeight - top - head - pagerHeight - below - reserveBottom - 9)));
       setContainerWidth(Math.floor(el.clientWidth));
     };
     measure();
     window.addEventListener('resize', measure);
     // Sidebar collapse / banner appearance moves the table without a window
-    // resize — a ResizeObserver on the container's OFFSET parent catches it.
+    // resize; a wrapping status bar or pager changes the chrome: observe them all.
     const ro = new ResizeObserver(measure);
-    if (el.parentElement) ro.observe(el.parentElement);
+    for (const target of [el.parentElement, belowRef.current, pager()]) if (target) ro.observe(target);
     return () => {
       window.removeEventListener('resize', measure);
       ro.disconnect();
@@ -706,6 +710,7 @@ export default function ObjectTable({
         {reserveBottom > 0 && <div aria-hidden="true" style={{ height: reserveBottom }} />}
       </div>
 
+      <div ref={belowRef} style={{ flexShrink: 0 }}>
       {isTruncated && (
         <Alert
           type="warning"
@@ -778,6 +783,13 @@ export default function ObjectTable({
         </label>
         )}
       </div>
+      </div>
     </div>
   );
+}
+
+/** An element's height with its vertical margins. */
+function outerHeight(el: HTMLElement): number {
+  const cs = getComputedStyle(el);
+  return el.offsetHeight + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0);
 }

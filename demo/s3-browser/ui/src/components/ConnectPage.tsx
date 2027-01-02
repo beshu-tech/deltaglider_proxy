@@ -216,9 +216,9 @@ export default function ConnectPage({ onConnect, showError }: Props) {
             <>
               {externalProviders.length > 0 && (
                 <div className="dg-login-divider">
-                  <span />
-                  <Text style={{ color: TEXT_MUTED, fontSize: 11, fontWeight: 700 }}>{SIGN_IN_TEXT.orCredentials}</Text>
-                  <span />
+                  <span className="dg-login-divider-line" />
+                  <Text className="dg-login-divider-text" style={{ color: TEXT_MUTED, fontSize: 11, fontWeight: 700 }}>{SIGN_IN_TEXT.orCredentials}</Text>
+                  <span className="dg-login-divider-line" />
                 </div>
               )}
 

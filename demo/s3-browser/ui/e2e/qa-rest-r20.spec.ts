@@ -85,7 +85,7 @@ test('R20-2 classic Providers: Delete of a provider that a second session delete
   await expect(page.getByText(groupName).first()).toBeVisible();
   expect((await b.delete(`/_/api/admin/ext-auth/providers/${id}`, { headers: { 'If-Match': '*' } })).ok()).toBe(true);
   await page.getByRole('button', { name: /Delete/ }).first().click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete Provider' }).click();
   await expect(page.getByText('This provider no longer exists.')).toBeVisible();
   await expect(page.getByText(groupName)).toHaveCount(0);
   await expect(page.getByText('Allowed users and group assignment')).toHaveCount(0);

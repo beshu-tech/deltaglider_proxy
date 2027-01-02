@@ -159,7 +159,7 @@ test('R20-2 classic Providers: a delete of a provider that is gone drops the pro
   await user.click((await screen.findAllByText('Corp SSO'))[0]);
   await user.click(await screen.findByRole('button', { name: 'Delete' }));
   const dialogs = await screen.findAllByRole('dialog');
-  await user.click(within(dialogs[dialogs.length - 1]).getByRole('button', { name: 'Delete' }));
+  await user.click(within(dialogs[dialogs.length - 1]).getByRole('button', { name: 'Delete Provider' }));
   expect(await screen.findByText('This provider no longer exists.')).toBeInTheDocument();
   await waitFor(() => expect(screen.queryByDisplayValue('*@acme.example')).toBeNull());
   expect(screen.queryByText('Corp SSO')).toBeNull();

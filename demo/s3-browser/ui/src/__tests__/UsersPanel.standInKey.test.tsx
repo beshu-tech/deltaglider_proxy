@@ -27,7 +27,7 @@ test('R63-5 classic: the list tags the stand-in key and the editor says why and 
       <UsersPanel search="?user=1" />
     </NavigationContext.Provider>,
   );
-  expect(await screen.findByText('Key signs nothing')).toBeInTheDocument();
-  expect(screen.getAllByText('Key signs nothing')).toHaveLength(1);
+  // The list tag and the editor's header chip.
+  expect(await screen.findAllByText('Key signs nothing')).toHaveLength(2);
   expect(await screen.findByText(/This access key signs nothing: a config sync gave the same key to another user\. Give the user a new secret key/)).toBeInTheDocument();
 });

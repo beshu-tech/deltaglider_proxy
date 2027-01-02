@@ -2,7 +2,7 @@ import { useState, useId } from 'react';
 import { showText } from '../displayText';
 import { Input, Switch, Button, Space, Divider, Typography } from 'antd';
 import { message } from '../toast';
-import { ThunderboltOutlined, CheckCircleFilled, MinusCircleFilled, CrownFilled } from '@ant-design/icons';
+import { ThunderboltOutlined, CheckCircleFilled, CloseCircleFilled, MinusCircleFilled, CrownFilled } from '@ant-design/icons';
 import { isStaleVersion, type IamUser, type IamPermission, type CreateUserRequest, type UpdateUserRequest } from '../adminApi';
 import { useCreateUser, useUpdateUser, useDeleteUser } from '../queries/users';
 import { useQueryClient } from '@tanstack/react-query';
@@ -34,7 +34,7 @@ import {
 import CredentialsModal from './CredentialsModal';
 import PillButton from './PillButton';
 import { confirmDialog } from '../confirmDialog';
-import { generateId, generateSecret, typedCredentialError } from '../credentialGeneration';
+import { generateId, generateSecret, keyChangeText, typedCredentialError } from '../credentialGeneration';
 import { ApiError } from '../errorHandling';
 import { focusFirstInvalid } from '../kit/focus';
 import { IAM_DIRTY_KEYS, useDirtyFlag, useFormBaseline } from '../useDirtyFlag';
@@ -90,6 +90,10 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
   const [name, setName] = useState(() => user?.name ?? '');
   const [accessKeyId, setAccessKeyId] = useState(() => user?.access_key_id ?? '');
   const [secretKey, setSecretKey] = useState('');
+  // The lightning button made the secret; typing clears it.
+  const [secretGenerated, setSecretGenerated] = useState(false);
+  // The stored row the fields compare against: the save answer replaces it.
+  const [stored, setStored] = useState<IamUser | null>(user);
   const staleRow = useStaleRow('user', user);
   // The version the fields came from: a list refetch must not move it under the edit.
   const [version, setVersion] = useState(() => user?.version ?? '');
@@ -141,7 +145,7 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
     'name',
     name,
     (t) => { setName(t); setServerNameError(null); },
-    (t) => (!isEdit || t.trim() !== user.name ? iamNameError(t.trim()) : null),
+    (t) => (!stored || t.trim() !== stored.name ? iamNameError(t.trim()) : null),
   );
   const nameError = nameField.error ?? serverNameError;
 
@@ -152,8 +156,8 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
     setServerNameError(null);
     setSavedCredentials(null);
     try {
-      if (isEdit) {
-        const akChanged = accessKeyId.trim() && accessKeyId.trim() !== user.access_key_id;
+      if (stored) {
+        const akChanged = accessKeyId.trim() && accessKeyId.trim() !== stored.access_key_id;
         const skChanged = secretKey.trim().length > 0;
         // ONE request for the whole edit: the keys ride on the same PUT, so a
         // refusal of any part (a key that another user has) applies none.
@@ -164,20 +168,25 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
           ...(akChanged ? { access_key_id: accessKeyId.trim() } : {}),
           ...(skChanged ? { secret_access_key: secretKey.trim() } : {}),
         };
-        const rotated = await updateUserMutation.mutateAsync({ row: { id: user.id, version }, patch: req });
+        const rotated = await updateUserMutation.mutateAsync({ row: { id: stored.id, version }, patch: req });
         setVersion(rotated.version);
         staleRow.saved(rotated);
         if (akChanged || skChanged) {
           const browserAk = getCredentials().accessKeyId;
           // Compare against both old AK and new AK to avoid self-lockout when user changes their own AK
-          if ((browserAk === user.access_key_id || browserAk === accessKeyId.trim()) && rotated.secret_access_key) {
+          if ((browserAk === stored.access_key_id || browserAk === accessKeyId.trim()) && rotated.secret_access_key) {
             setCredentials(rotated.access_key_id, rotated.secret_access_key);
           }
           setSavedCredentials({ ak: rotated.access_key_id, sk: rotated.secret_access_key ?? '' });
         }
-        // A secret goes with one save: the next one must not rotate it again.
+        // The form shows the saved row (a stand-in key gets a new ID); a secret goes with one save.
+        const { secret_access_key: _secret, ...row } = rotated;
+        setStored(row);
+        setName(row.name);
+        setAccessKeyId(row.access_key_id);
         setSecretKey('');
-        markClean({ ...values, secretKey: '' });
+        setSecretGenerated(false);
+        markClean({ ...values, name: row.name, accessKeyId: row.access_key_id, secretKey: '' });
         message.success(`User "${name.trim()}" saved`);
         onSaved();
       } else {
@@ -240,10 +249,9 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
     return !presets.some(p => current(rowsToPermissions(permissionsToRows(p.permissions))));
   })();
 
-  const hasKeyChanges = isEdit && (
-    (accessKeyId.trim() && accessKeyId.trim() !== user?.access_key_id) ||
-    secretKey.trim().length > 0
-  );
+  const akTyped = !!stored && !!accessKeyId.trim() && accessKeyId.trim() !== stored.access_key_id;
+  const standIn = !!stored && hasStandInKey(stored);
+  const hasKeyChanges = isEdit && (akTyped || secretKey.trim().length > 0);
 
   // One entry point for the Save button and ⌘S: key changes need a confirm
   // because the new secret is shown only once.
@@ -254,19 +262,20 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
       okText: 'Create user and switch',
     }))) return;
     // The rule shows before the confirm: the server would refuse the press after it.
-    const keyRule = hasKeyChanges ? typedCredentialError(accessKeyId.trim() === user?.access_key_id ? '' : accessKeyId, secretKey) : null;
+    const keyRule = hasKeyChanges ? typedCredentialError(akTyped ? accessKeyId : '', secretKey) : null;
     if (keyRule) {
       setError({ text: keyRule });
       return;
     }
     if (hasKeyChanges && !(await confirmDialog({
       title: 'Update the credentials?',
-      content: secretKey.trim() ? 'The new secret is the one you typed. Save it where you keep your secrets.' : 'The new access key ID takes effect at once, and the old one stops working.',
+      content: keyChangeText({ secret: !secretKey.trim() ? null : secretGenerated ? 'generated' : 'typed', newId: akTyped, standIn }),
       okText: 'Update credentials',
     }))) return;
     await handleSave();
   };
   useApplyHandler(IAM_DIRTY_KEYS.users, () => { if (!saving) void submit(); }, isDirty && !readOnly);
+  const chipColor = !enabled ? colors.TEXT_MUTED : standIn ? colors.ACCENT_RED : colors.ACCENT_GREEN;
 
   return (
     <div className="dg-md-form" style={{ padding: `${SPACE.lg}px`, maxWidth: 600 }}>
@@ -281,13 +290,15 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
               <span style={{
                 display: 'inline-flex', alignItems: 'center', gap: 4,
                 fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 10,
-                background: enabled ? tint(colors.ACCENT_GREEN, 9) : tint(colors.TEXT_MUTED, 6),
-                color: enabled ? colors.ACCENT_GREEN : colors.TEXT_MUTED,
-                border: `1px solid ${enabled ? tint(colors.ACCENT_GREEN, 19) : tint(colors.TEXT_MUTED, 8)}`,
+                background: tint(chipColor, chipColor === colors.TEXT_MUTED ? 6 : 9),
+                color: chipColor,
+                border: `1px solid ${tint(chipColor, chipColor === colors.TEXT_MUTED ? 8 : 19)}`,
               }}>
-                {enabled
-                  ? <><CheckCircleFilled style={{ fontSize: 10 }} /> Active</>
-                  : <><MinusCircleFilled style={{ fontSize: 10 }} /> Disabled</>
+                {!enabled
+                  ? <><MinusCircleFilled style={{ fontSize: 10 }} /> Disabled</>
+                  : standIn
+                    ? <><CloseCircleFilled style={{ fontSize: 10 }} /> Key signs nothing</>
+                    : <><CheckCircleFilled style={{ fontSize: 10 }} /> Active</>
                 }
               </span>
               {user?.permissions.some(p => p.actions.includes('*') && p.resources.includes('*') && p.effect !== 'Deny') && (
@@ -303,9 +314,9 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
             </>
           )}
         </div>
-        {isEdit && user?.access_key_id && (
+        {stored?.access_key_id && (
           <Text style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: colors.TEXT_MUTED, marginTop: 4, display: 'block' }}>
-            {user.access_key_id}
+            {stored.access_key_id}
           </Text>
         )}
       </div>
@@ -341,7 +352,7 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
       <FormField
         label="Access key ID"
         helpText={isEdit || readOnly ? undefined : 'Leave empty to generate one.'}
-        error={user && hasStandInKey(user) && accessKeyId === user.access_key_id ? `${STAND_IN_KEY_TEXT}.` : undefined}
+        error={standIn && !akTyped ? `${STAND_IN_KEY_TEXT}.` : undefined}
         controlId={`${uid}-akid`}
         style={{ marginBottom: SPACE.lg }}
       >
@@ -350,7 +361,7 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
             id={`${uid}-akid`}
             value={accessKeyId}
             onChange={e => setAccessKeyId(e.target.value)}
-            placeholder={isEdit ? user?.access_key_id : 'For example AKCIUPLOADER01'}
+            placeholder={stored ? stored.access_key_id : 'For example AKCIUPLOADER01'}
             disabled={readOnly}
             style={{ ...inputRadius }}
           />
@@ -372,11 +383,11 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
               id={`${uid}-secret`}
               mode={isEdit ? 'blank-keeps' : 'new'}
               value={secretKey}
-              onChange={setSecretKey}
+              onChange={(v) => { setSecretKey(v); setSecretGenerated(false); }}
               placeholder={isEdit ? 'Unchanged' : 'Generated if empty'}
               style={{ ...inputRadius }}
             />
-            <IconButton icon={<ThunderboltOutlined />} onClick={() => setSecretKey(generateSecret())} label="Generate random secret" />
+            <IconButton icon={<ThunderboltOutlined />} onClick={() => { setSecretKey(generateSecret()); setSecretGenerated(true); }} label="Generate random secret" />
           </Space.Compact>
         </FormField>
       )}
@@ -446,7 +457,7 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
                 if (!user) return;
                 // The confirm names the groups and sign-in links that the delete sends.
                 const { lines, confirmed } = await confirmCascade(qc, 'user', user.id);
-                if (!(await confirmDialog({ title: `Delete "${user.name}"?`, content: `${[...lines, 'This cannot be undone'].join('. ')}.`, okText: 'Delete', danger: true }))) return;
+                if (!(await confirmDialog({ title: `Delete "${(stored ?? user).name}"?`, content: `${[...lines, 'This cannot be undone'].join('. ')}.`, okText: 'Delete', danger: true }))) return;
                 await handleDelete(confirmed);
               }}>Delete user</Button>
             )}
@@ -470,3 +481,4 @@ function samePermissions(a: IamPermission[]) {
   const mine = key(a);
   return (b: IamPermission[]) => key(b) === mine;
 }
+

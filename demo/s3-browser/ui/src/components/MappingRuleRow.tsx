@@ -5,7 +5,7 @@ import type { AuthProvider, MappingRule, IamGroup } from '../adminApi';
 import { useColors } from '../ThemeContext';
 import RowActionsMenu from './RowActionsMenu';
 import { sentenceText } from '../next/errorText';
-import { deleteRuleText, MAX_EMAIL_REGEX_CHARS } from '../next/externalAuthView';
+import { deleteRuleText, MATCH_TYPES, MAX_EMAIL_REGEX_CHARS } from '../next/externalAuthView';
 
 const { Text } = Typography;
 
@@ -23,14 +23,6 @@ interface MappingRuleRowProps {
    *  concurrent edit can't be lost when the list resyncs afterwards. */
   disabled?: boolean;
 }
-
-const MATCH_TYPES = [
-  { value: 'email_glob', label: 'Email pattern' },
-  { value: 'email_domain', label: 'Email domain' },
-  { value: 'email_exact', label: 'Email exact' },
-  { value: 'email_regex', label: 'Email regex' },
-  { value: 'claim_value', label: 'Claim value' },
-];
 
 export default function MappingRuleRow({ rule, providers, groups, colors, onUpdate, onDelete, disabled, error }: MappingRuleRowProps) {
   const errorId = useId();
@@ -50,7 +42,8 @@ export default function MappingRuleRow({ rule, providers, groups, colors, onUpda
         value={rule.match_type}
         onChange={v => onUpdate({ match_type: v })}
         options={MATCH_TYPES.map(t => ({ value: t.value, label: t.label }))}
-        style={{ width: 140 }}
+        popupMatchSelectWidth={false}
+        style={{ width: 200, maxWidth: '100%' }}
       />
       {rule.match_type === 'claim_value' && (
         <>

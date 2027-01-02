@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
 import { Button, Checkbox, Typography, Input, Divider } from 'antd';
 import { Alert } from './Alert';
-import { previewText, testFailureReason } from '../next/externalAuthView';
+import { deleteProviderText, previewText, providerLabel, testFailureReason } from '../next/externalAuthView';
 import { message } from '../toast';
 import { PlusOutlined, SearchOutlined, CopyOutlined, SafetyOutlined, CheckCircleOutlined, CloseCircleOutlined, UserOutlined } from '@ant-design/icons';
 import {
@@ -373,6 +373,7 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
               key={`${selectedProvider.id}:${providerForm.round}`}
               onReload={() => void providerForm.reload()}
               provider={selectedProvider}
+              all={providers}
               links={activeLinkCount(identities, selectedProvider)}
               callbackUrl={callbackUrl}
               readOnly={readOnly}
@@ -564,6 +565,8 @@ interface ProviderFormProps {
   /** Mounts the form again with the stored provider (after a refused stale save). */
   onReload?: () => void;
   provider: AuthProvider | null; // null = create mode
+  /** Every provider: the delete confirm says when this one is the last enabled. */
+  all?: AuthProvider[];
   /** Sign-in links of the provider's current issuer (edit mode). */
   links?: number;
   callbackUrl: string;
@@ -584,7 +587,7 @@ interface ProviderFormProps {
   ) => void;
 }
 
-function ProviderForm({ provider, links = 0, callbackUrl, readOnly = false, onSaved, onDeleted, onCancel, onTest, onReload }: ProviderFormProps) {
+function ProviderForm({ provider, all = [], links = 0, callbackUrl, readOnly = false, onSaved, onDeleted, onCancel, onTest, onReload }: ProviderFormProps) {
   const colors = useColors();
   const { cardStyle } = useCardStyles();
   const fid = useId();
@@ -709,9 +712,9 @@ function ProviderForm({ provider, links = 0, callbackUrl, readOnly = false, onSa
     // The confirm names the rules and sign-in links that the delete sends.
     const { lines, confirmed } = await confirmCascade(qc, 'provider', provider.id);
     if (!(await confirmDialog({
-      title: 'Delete this provider?',
-      content: `${['External users linked to it can no longer sign in through this provider', ...lines].join('. ')}.`,
-      okText: 'Delete',
+      title: `Delete Provider ${providerLabel(provider)}?`,
+      content: deleteProviderText(provider, all, lines),
+      okText: 'Delete Provider',
       danger: true,
     }))) return;
     try {
