@@ -517,27 +517,15 @@ pub async fn oauth_callback(
                 identity.email_verified,
                 Some(&identity.raw_claims),
             );
-            // The stored facts give the groups: a failed write signs nobody in.
-            let stored = db.mapped_groups_of(ext_id.user_id).and_then(|m| {
-                mapped_before = m.ids().to_vec();
-                db.update_external_identity(
-                    ext_id.id,
-                    identity.email.as_deref(),
-                    identity.name.as_deref(),
-                    Some(&identity.raw_claims),
-                    identity.email_verified,
-                )
-            });
-            if let Err(e) = stored {
-                tracing::error!(
-                    "Failed to store the sign-in facts of link {}: {e}",
-                    ext_id.id
-                );
-                return callback_failed(
-                    SignInFailure::ServerError,
-                    Some(&pending.provider_name),
-                    &req_headers,
-                );
+            match store_sign_in_facts(&db, &ext_id, &identity) {
+                Ok(before) => mapped_before = before,
+                Err(()) => {
+                    return callback_failed(
+                        SignInFailure::ServerError,
+                        Some(&pending.provider_name),
+                        &req_headers,
+                    )
+                }
             }
             match db.get_user_by_id(ext_id.user_id) {
                 Ok(user) => (user, false),
@@ -697,22 +685,14 @@ pub async fn oauth_callback(
         }
     }
 
-    // A changed fact needs the index built from it: a failed build signs nobody in.
-    if let Err(e) = rebuild_iam_index(&db, &state.iam_state) {
-        tracing::error!(
-            "OAuth callback: IAM index rebuild failed after the sign-in of '{}' (status {})",
-            user.name,
-            e.status_code()
+    if rebuild_after_sign_in(&db, &state.iam_state, &user.name, synced_change).is_err() {
+        drop(db);
+        trigger_config_sync(&state);
+        return callback_failed(
+            SignInFailure::ServerError,
+            Some(&pending.provider_name),
+            &req_headers,
         );
-        if synced_change {
-            drop(db);
-            trigger_config_sync(&state);
-            return callback_failed(
-                SignInFailure::ServerError,
-                Some(&pending.provider_name),
-                &req_headers,
-            );
-        }
     }
     // The binding of the row this transaction found; the session is minted only from it.
     let binding = db.read_binding(user.id).ok().flatten();
@@ -1858,6 +1838,52 @@ fn first_login_allowed(
 }
 
 /// The ids of `a` that `b` does not hold.
+/// Store the facts of a returning sign-in; the mapped groups before them. A failed
+/// read or write signs nobody in, because the stored facts give the groups.
+fn store_sign_in_facts(
+    db: &crate::config_db::ConfigDb,
+    link: &crate::config_db::auth_providers::ExternalIdentity,
+    identity: &crate::iam::external_auth::types::ExternalIdentityInfo,
+) -> Result<Vec<i64>, ()> {
+    let stored = db.mapped_groups_of(link.user_id).and_then(|before| {
+        db.update_external_identity(
+            link.id,
+            identity.email.as_deref(),
+            identity.name.as_deref(),
+            Some(&identity.raw_claims),
+            identity.email_verified,
+        )
+        .map(|_| before.ids().to_vec())
+    });
+    stored.map_err(|e| {
+        tracing::error!("Failed to store the sign-in facts of link {}: {e}", link.id);
+    })
+}
+
+/// Build the index after a sign-in. A failed build is an error only when the
+/// sign-in changed a fact, because the index then lacks it.
+fn rebuild_after_sign_in(
+    db: &crate::config_db::ConfigDb,
+    iam_state: &crate::iam::SharedIamState,
+    user: &str,
+    synced_change: bool,
+) -> Result<(), ()> {
+    match rebuild_iam_index(db, iam_state) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            tracing::error!(
+                "OAuth callback: IAM index rebuild failed after the sign-in of '{user}' (status {})",
+                e.status_code()
+            );
+            if synced_change {
+                Err(())
+            } else {
+                Ok(())
+            }
+        }
+    }
+}
+
 fn without(a: &[i64], b: &[i64]) -> Vec<i64> {
     a.iter().filter(|g| !b.contains(g)).copied().collect()
 }
@@ -2715,6 +2741,85 @@ mod issuer_edit_tests {
         )
         .await
         .status()
+    }
+
+    /// A user `alice` with one link of `corp` that stores `alice@x.io`.
+    fn linked_alice() -> crate::config_db::ConfigDb {
+        let db = crate::config_db::ConfigDb::in_memory("b9").unwrap();
+        let p = db
+            .test_iam()
+            .create_auth_provider(&CreateAuthProviderRequest {
+                name: "corp".parse().unwrap(),
+                provider_type: "oidc".into(),
+                enabled: true,
+                priority: 0,
+                display_name: None,
+                client_id: Some("cid".into()),
+                client_secret: None,
+                issuer_url: Some(A.into()),
+                scopes: "openid".into(),
+                extra_config: None,
+            })
+            .unwrap()
+            .id;
+        let u = db
+            .test_iam()
+            .create_external_user("alice", "AKALICE000000001", "secret")
+            .unwrap();
+        let claims = serde_json::json!({"email": "alice@x.io"});
+        db.create_external_identity(
+            u.id,
+            p,
+            "sub-1",
+            Some("alice@x.io"),
+            None,
+            Some(&claims),
+            true,
+        )
+        .unwrap();
+        db
+    }
+
+    /// B-9: a failed write of the sign-in facts fails the sign-in and keeps the stored facts.
+    #[test]
+    fn a_failed_fact_write_fails_the_sign_in() {
+        let db = linked_alice();
+        db.conn
+            .execute_batch(
+                "CREATE TRIGGER refuse BEFORE UPDATE ON external_identities \
+                 BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+            )
+            .unwrap();
+        let link = db.list_external_identities().unwrap().remove(0);
+        let identity = crate::iam::external_auth::types::ExternalIdentityInfo {
+            subject: "sub-1".into(),
+            email: Some("alice@y.io".into()),
+            email_verified: true,
+            name: None,
+            groups: vec![],
+            raw_claims: serde_json::json!({"email": "alice@y.io"}),
+        };
+        assert!(super::store_sign_in_facts(&db, &link, &identity).is_err());
+        let stored = db.list_external_identities().unwrap().remove(0);
+        assert_eq!(stored.email.as_deref(), Some("alice@x.io"));
+        db.conn.execute_batch("DROP TRIGGER refuse").unwrap();
+        assert!(super::store_sign_in_facts(&db, &link, &identity).is_ok());
+    }
+
+    /// B-9: a failed index build fails a sign-in that changed a fact, and only that one.
+    #[test]
+    fn a_failed_rebuild_fails_a_sign_in_that_changed_a_fact() {
+        let db = linked_alice();
+        let iam: crate::iam::SharedIamState = Arc::new(arc_swap::ArcSwap::from_pointee(
+            crate::iam::IamState::Iam(crate::iam::IamIndex::from_users(vec![])),
+        ));
+        assert!(super::rebuild_after_sign_in(&db, &iam, "alice", true).is_ok());
+        // The index load reads the bindings: without them it fails.
+        db.conn
+            .execute_batch("ALTER TABLE user_bindings RENAME TO user_bindings_gone")
+            .unwrap();
+        assert!(super::rebuild_after_sign_in(&db, &iam, "alice", true).is_err());
+        assert!(super::rebuild_after_sign_in(&db, &iam, "alice", false).is_ok());
     }
 
     /// A provider disable ends the groups of its rules in the live index, with no sign-in.

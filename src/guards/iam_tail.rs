@@ -16,8 +16,8 @@ use syn::visit::{self, Visit};
 const EXCEPTIONS: &[(&str, &str, &str)] = &[
     (
         "src/api/admin/external_auth.rs",
-        "oauth_callback",
-        "a login logs the rebuild error and goes on to the sync",
+        "rebuild_after_sign_in",
+        "a login with no changed fact logs the rebuild error; the callback syncs and fails on a changed one",
     ),
     (
         "src/api/admin/config/transition.rs",
