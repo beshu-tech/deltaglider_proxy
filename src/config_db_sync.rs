@@ -212,6 +212,9 @@ impl From<String> for MergeError {
 /// error (it repeats at every poll).
 const REFUSAL_LOG_EVERY_SECS: i64 = 10 * 60;
 
+/// How long a HEAD of the synced copy stands in for a new one ([`ConfigDbSync::upload_can_land`]).
+const COPY_SEEN_FRESH: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Pure: is the next error log of a refused copy due?
 pub fn refusal_log_due(last: Option<i64>, now: i64) -> bool {
     last.is_none_or(|t| now.saturating_sub(t) >= REFUSAL_LOG_EVERY_SECS)
@@ -276,7 +279,34 @@ pub fn iam_mode_conflict(
 }
 
 #[path = "upload_coalescer.rs"]
-pub mod upload_coalescer;
+mod upload_coalescer;
+
+/// What the upload worker needs, owned: it runs in its own task ([`upload_coalescer::spawn`]).
+pub struct UploadCtx {
+    config_db: Option<Arc<Mutex<ConfigDb>>>,
+    db_key: String,
+    iam_state: SharedIamState,
+    external_auth: Option<Arc<ExternalAuthManager>>,
+    sessions: Option<Arc<crate::session::SessionStore>>,
+}
+
+impl UploadCtx {
+    pub fn new(
+        config_db: &Option<Arc<Mutex<ConfigDb>>>,
+        db_key: &str,
+        iam_state: &SharedIamState,
+        external_auth: &Option<Arc<ExternalAuthManager>>,
+        sessions: Option<&Arc<crate::session::SessionStore>>,
+    ) -> Self {
+        Self {
+            config_db: config_db.clone(),
+            db_key: db_key.to_string(),
+            iam_state: iam_state.clone(),
+            external_auth: external_auth.clone(),
+            sessions: sessions.cloned(),
+        }
+    }
+}
 
 pub struct ConfigDbSync {
     /// The one upload worker of this node ([`upload_coalescer`]).
@@ -294,6 +324,10 @@ pub struct ConfigDbSync {
     needs_upload: AtomicBool,
     /// Wakes the periodic sync when an upload is parked ([`run_poll_loop`]).
     park_wake: tokio::sync::Notify,
+    /// The parked upload waits for a deleted copy: the poll checks the bucket soon.
+    waiting_for_copy: AtomicBool,
+    /// The last HEAD of the copy: present or not, and when.
+    copy_seen: parking_lot::Mutex<Option<(bool, std::time::Instant)>>,
     /// Serialises this node's own uploads. Two concurrent same-node uploads
     /// (e.g. create-user X then create-user Y in quick succession) each
     /// tokio::spawn `upload_with_reconcile`; without this, they read the DB
@@ -319,9 +353,11 @@ pub struct ConfigDbSync {
 }
 
 impl ConfigDbSync {
-    /// Record a change to upload; `Some` when the caller must run the one worker.
-    pub fn trigger_upload(&self) -> Option<upload_coalescer::UploadWorker> {
-        self.uploads.trigger()
+    /// Record a change to upload; the one upload worker ([`upload_coalescer::spawn`]) uploads it.
+    pub fn request_upload(self: &Arc<Self>, ctx: UploadCtx, context: &'static str) {
+        if let Some(worker) = self.uploads.trigger() {
+            upload_coalescer::spawn(self, worker, ctx, context);
+        }
     }
 
     /// Create a new sync instance from the backend config and sync bucket name.
@@ -381,6 +417,8 @@ impl ConfigDbSync {
             db_keys,
             needs_upload: AtomicBool::new(pending.is_some()),
             park_wake: tokio::sync::Notify::new(),
+            waiting_for_copy: AtomicBool::new(false),
+            copy_seen: parking_lot::Mutex::new(None),
             upload_lock: tokio::sync::Mutex::new(()),
             health: parking_lot::Mutex::new(SyncHealth::default()),
             status: Default::default(),
@@ -511,11 +549,26 @@ impl ConfigDbSync {
 
     /// Can an upload land now? No while the copy is gone and `put_condition` asks for it.
     async fn upload_can_land(&self) -> bool {
-        match self.copy_exists().await {
+        // A HEAD of the last seconds (the pull of this round) answers with no new request.
+        let seen = match *self.copy_seen.lock() {
+            Some((present, at)) if at.elapsed() < COPY_SEEN_FRESH => Some(present),
+            _ => None,
+        };
+        let present = match seen {
+            Some(present) => Ok(present),
+            None => self.copy_exists().await,
+        };
+        let can_land = match present {
             Ok(false) => matches!(self.put_condition().await, Ok(PutCondition::Create(_))),
             // Present, or unknown: the upload itself reports the error.
             Ok(true) | Err(_) => true,
-        }
+        };
+        self.waiting_for_copy.store(!can_land, Ordering::SeqCst);
+        can_land
+    }
+
+    fn note_copy(&self, present: bool) {
+        *self.copy_seen.lock() = Some((present, std::time::Instant::now()));
     }
 
     /// Is the synced object in the bucket? (One HEAD.)
@@ -529,8 +582,14 @@ impl ConfigDbSync {
             .send()
             .await
         {
-            Ok(_) => Ok(true),
-            Err(e) if head_error_is_absent(&e) => Ok(false),
+            Ok(_) => {
+                self.note_copy(true);
+                Ok(true)
+            }
+            Err(e) if head_error_is_absent(&e) => {
+                self.note_copy(false);
+                Ok(false)
+            }
             Err(e) => Err(describe_sdk_error(&e)),
         }
     }
@@ -852,9 +911,13 @@ impl ConfigDbSync {
             .await;
 
         let remote_etag = match head_result {
-            Ok(head) => head.e_tag().map(|s| s.to_string()),
+            Ok(head) => {
+                self.note_copy(true);
+                head.e_tag().map(|s| s.to_string())
+            }
             Err(e) => {
                 if head_error_is_absent(&e) {
+                    self.note_copy(false);
                     debug!(
                         "Config DB not found in S3 (bucket={}) — using local copy",
                         self.bucket
@@ -1155,6 +1218,7 @@ impl ConfigDbSync {
                         let text = if expected_etag.is_some()
                             && crate::coordination::cas::if_match_target_gone(&signal)
                         {
+                            self.waiting_for_copy.store(true, Ordering::SeqCst);
                             copy_gone_text(
                                 &self.bucket,
                                 &self.object_key,
@@ -1175,6 +1239,7 @@ impl ConfigDbSync {
         }
         // The current copy is this node's own now: no copy of the other IAM mode.
         self.clear_iam_mode_conflict();
+        self.waiting_for_copy.store(false, Ordering::SeqCst);
 
         info!(
             "Config DB uploaded to S3 (bucket={}, size={} bytes)",
@@ -2062,7 +2127,10 @@ pub async fn upload_with_reconcile(
                     last_err = UploadError::Conflict;
                 } else {
                     last_err = UploadError::Other(match sync.copy_exists().await {
-                        Ok(false) => copy_gone_text(&sync.bucket, &sync.object_key, None),
+                        Ok(false) => {
+                            sync.waiting_for_copy.store(true, Ordering::SeqCst);
+                            copy_gone_text(&sync.bucket, &sync.object_key, None)
+                        }
                         Ok(true) => format!(
                             "The synced copy '{}' in the sync bucket '{}' is not merged yet. This \
                              instance writes no copy until it merges one; the next poll tries \
@@ -2129,8 +2197,8 @@ pub enum PollWait {
     Backoff(std::time::Duration),
 }
 
-/// THE wait of the periodic sync (pure): the 5-minute tick once `settled` (IAM confirmed,
-/// no parked upload), else 5 s doubling to 60 s (`rounds` = unsettled rounds, from 1).
+/// THE wait of the periodic sync (pure): the 5-minute tick once `settled` (IAM confirmed, no
+/// park that waits for a deleted copy), else 5 s doubling to 60 s (`rounds` = unsettled rounds).
 pub fn poll_wait(settled: bool, rounds: u32) -> PollWait {
     if settled {
         PollWait::Tick
@@ -2146,7 +2214,7 @@ pub fn poll_wait(settled: bool, rounds: u32) -> PollWait {
 /// revocation or mutation must not wait for the next admin action). A pull
 /// that ends well confirms the IAM database in the process status.
 pub async fn poll_round(
-    sync: &ConfigDbSync,
+    sync: &Arc<ConfigDbSync>,
     config_db: &Option<Arc<Mutex<ConfigDb>>>,
     db_key: &str,
     iam_state: &SharedIamState,
@@ -2190,24 +2258,22 @@ pub enum Flush {
     NotOwed,
     /// The synced copy is gone and only a first copy could be created: the park stays.
     CopyGone,
-    /// The running worker uploads it after its current upload.
-    Queued,
-    /// This call ran the worker; the result of its last upload.
-    Ran(Result<(), UploadError>),
+    /// The worker run that uploads the parked change ended; `Err` = the push error after it.
+    Ran(Result<(), String>),
 }
 
-/// THE flush of a parked upload: through the node's one upload worker
-/// ([`ConfigDbSync::trigger_upload`]), never a second writer. The park stays
-/// until an upload succeeds.
+/// THE flush of a parked upload: through the node's one upload worker, which runs
+/// in its own task; this waits for the end of the run that uploads the change, and a
+/// dropped wait cancels nothing. The park stays until an upload succeeds.
 #[allow(clippy::too_many_arguments)]
 pub async fn flush_owed_upload(
-    sync: &ConfigDbSync,
+    sync: &Arc<ConfigDbSync>,
     config_db: &Option<Arc<Mutex<ConfigDb>>>,
     db_key: &str,
     iam_state: &SharedIamState,
     external_auth: &Option<Arc<ExternalAuthManager>>,
     sessions: Option<&Arc<crate::session::SessionStore>>,
-    context: &str,
+    context: &'static str,
 ) -> Flush {
     if !sync.has_pending_upload() {
         return Flush::NotOwed;
@@ -2217,54 +2283,16 @@ pub async fn flush_owed_upload(
         sync.record_push(Err(copy_gone_text(&sync.bucket, &sync.object_key, None)));
         return Flush::CopyGone;
     }
-    match sync.trigger_upload() {
-        None => Flush::Queued,
-        Some(worker) => Flush::Ran(
-            run_upload_worker(
-                worker,
-                sync,
-                config_db,
-                db_key,
-                iam_state,
-                external_auth,
-                sessions,
-                context,
-            )
-            .await,
-        ),
+    let (worker, end) = sync.uploads.trigger_with_end();
+    if let Some(worker) = worker {
+        let ctx = UploadCtx::new(config_db, db_key, iam_state, external_auth, sessions);
+        upload_coalescer::spawn(sync, worker, ctx, context);
     }
-}
-
-/// THE loop of the one upload worker: one upload per batch of recorded changes.
-/// Returns the result of the last upload.
-#[allow(clippy::too_many_arguments)]
-pub async fn run_upload_worker(
-    mut worker: upload_coalescer::UploadWorker,
-    sync: &ConfigDbSync,
-    config_db: &Option<Arc<Mutex<ConfigDb>>>,
-    db_key: &str,
-    iam_state: &SharedIamState,
-    external_auth: &Option<Arc<ExternalAuthManager>>,
-    sessions: Option<&Arc<crate::session::SessionStore>>,
-    context: &str,
-) -> Result<(), UploadError> {
-    let mut last = Ok(());
-    while worker.upload_again() {
-        last = upload_with_reconcile(
-            sync,
-            config_db,
-            db_key,
-            iam_state,
-            external_auth,
-            sessions,
-            context,
-        )
-        .await;
-        if let Err(e) = &last {
-            warn!("Config DB S3 sync ({context}): upload failed: {e}");
-        }
-    }
-    last
+    end.wait().await;
+    Flush::Ran(match sync.status().push_error {
+        Some(e) => Err(e),
+        None => Ok(()),
+    })
 }
 
 /// THE periodic sync: for ever, wait ([`poll_wait`]), then one round
@@ -2286,7 +2314,10 @@ pub async fn run_poll_loop(
     tick.tick().await;
     let mut rounds: u32 = 0;
     loop {
-        let settled = sync.iam_confirmed() && !sync.has_pending_upload();
+        // A park polls soon only while it waits for a deleted copy to come back.
+        let waits_for_copy =
+            sync.has_pending_upload() && sync.waiting_for_copy.load(Ordering::SeqCst);
+        let settled = sync.iam_confirmed() && !waits_for_copy;
         rounds = if settled { 0 } else { rounds.saturating_add(1) };
         match poll_wait(settled, rounds) {
             PollWait::Tick => {
@@ -2726,6 +2757,7 @@ mod tests {
         .await
         .unwrap()
         .with_status(status.clone());
+        let sync = Arc::new(sync);
         let sessions = Arc::new(crate::session::SessionStore::new());
         let key = "k".repeat(40);
         let round = || poll_round(&sync, &None, &key, &iam, &None, Some(&sessions));
@@ -3537,6 +3569,10 @@ mod tests {
         let res =
             upload_with_reconcile(&sync, &Some(db.clone()), "pw", &iam, &None, None, "test").await;
         assert!(res.is_err(), "the dead endpoint must fail the upload");
+        assert!(
+            !sync.waiting_for_copy.load(Ordering::SeqCst),
+            "a park for another reason keeps the 5-minute tick"
+        );
         drop(sync);
 
         let restarted = ConfigDbSync::new(
@@ -4160,7 +4196,7 @@ mod tests {
         let keys = crate::config_db::ConfigDbKeys::primary_only(&key);
         let (db, _) = open_live_db(&db_path, &keys, true, &lock).unwrap();
         let db = Some(Arc::new(Mutex::new(db)));
-        let sync = new_sync().await;
+        let sync = Arc::new(new_sync().await);
         assert!(sync.has_pending_upload());
         let iam: SharedIamState = Arc::new(arc_swap::ArcSwap::from_pointee(IamState::Disabled));
         poll_round(&sync, &db, &key, &iam, &None, None).await;
@@ -4442,14 +4478,14 @@ mod tests {
         endpoint: &str,
         dir: &std::path::Path,
         key: &str,
-    ) -> (ConfigDbSync, Option<Arc<Mutex<ConfigDb>>>) {
+    ) -> (Arc<ConfigDbSync>, Option<Arc<Mutex<ConfigDb>>>) {
         let db_path = dir.join("deltaglider_config.db");
         let db = ConfigDb::open_or_create(&db_path, key).unwrap();
         let jobs = Arc::new(Mutex::new(
             crate::config_db::JobsDb::in_memory(key).unwrap(),
         ));
         let sync = fake_sync(endpoint, "b", &db_path, key, &jobs).await;
-        (sync, Some(Arc::new(Mutex::new(db))))
+        (Arc::new(sync), Some(Arc::new(Mutex::new(db))))
     }
 
     /// A node whose live file records `mode` (`None`: records none), on bucket `bucket`.
@@ -4459,7 +4495,7 @@ mod tests {
         key: &str,
         bucket: &str,
         mode: Option<crate::config_sections::IamMode>,
-    ) -> (ConfigDbSync, Option<Arc<Mutex<ConfigDb>>>) {
+    ) -> (Arc<ConfigDbSync>, Option<Arc<Mutex<ConfigDb>>>) {
         let db_path = dir.join("deltaglider_config.db");
         let db = ConfigDb::open_or_create(&db_path, key).unwrap();
         if let Some(mode) = mode {
@@ -4469,7 +4505,7 @@ mod tests {
             crate::config_db::JobsDb::in_memory(key).unwrap(),
         ));
         let sync = fake_sync(endpoint, bucket, &db_path, key, &jobs).await;
-        (sync, Some(Arc::new(Mutex::new(db))))
+        (Arc::new(sync), Some(Arc::new(Mutex::new(db))))
     }
 
     fn mode_alarms_on(bucket: &str) -> usize {
@@ -4485,7 +4521,7 @@ mod tests {
         writer: Option<crate::config_sections::IamMode>,
         reader: Option<crate::config_sections::IamMode>,
     ) -> (
-        ConfigDbSync,
+        Arc<ConfigDbSync>,
         Option<Arc<Mutex<ConfigDb>>>,
         tempfile::TempDir,
     ) {
@@ -4627,6 +4663,62 @@ mod tests {
         assert_eq!(mode_alarms_on(bucket), alarms + 1);
     }
 
+    /// A dropped wait for a flush (Sync Now client gone) never loses a change queued on its worker.
+    #[tokio::test]
+    async fn a_dropped_flush_wait_keeps_a_queued_change() {
+        let bucket = "review-drop";
+        let (endpoint, _fake) = crate::storage::fake_s3::start().await;
+        let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let key = "k".repeat(40);
+        let iam: SharedIamState = Arc::new(arc_swap::ArcSwap::from_pointee(IamState::Disabled));
+        let (sync_a, db_a) = mode_node(&endpoint, dir_a.path(), &key, bucket, None).await;
+        let (sync_b, db_b) = mode_node(&endpoint, dir_b.path(), &key, bucket, None).await;
+        add_user(&db_a, "first").await;
+        upload_with_reconcile(&sync_a, &db_a, &key, &iam, &None, None, "a")
+            .await
+            .unwrap();
+        poll_round(&sync_b, &db_b, &key, &iam, &None, None).await;
+        // A parked upload, then Sync Now starts the worker (in the request future).
+        {
+            let _g = sync_a.upload_lock.lock().await;
+            sync_a.mark_needs_upload().await;
+        }
+        let g = sync_a.upload_lock.lock().await;
+        let (s, d, k, i) = (sync_a.clone(), db_a.clone(), key.clone(), iam.clone());
+        let f = tokio::spawn(async move {
+            flush_owed_upload(&s, &d, &k, &i, &None, None, "sync-now endpoint").await
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        add_user(&db_a, "m1").await;
+        assert!(
+            sync_a.uploads.trigger().is_none(),
+            "queued on the running worker"
+        );
+        drop(g);
+        let g2 = sync_a.upload_lock.lock().await; // FIFO: iteration 1 ran first
+        assert!(!sync_a.has_pending_upload(), "iteration 1 cleared the park");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        add_user(&db_a, "m2-late").await;
+        assert!(
+            sync_a.uploads.trigger().is_none(),
+            "queued on the running worker"
+        );
+        f.abort(); // the client disconnects: the handler future is dropped
+        let _ = f.await;
+        drop(g2);
+        for _ in 0..3 {
+            poll_round(&sync_a, &db_a, &key, &iam, &None, None).await;
+        }
+        poll_round(&sync_b, &db_b, &key, &iam, &None, None).await;
+        let names = local_names(&db_b).await;
+        assert!(names.contains(&"m1".to_string()), "{names:?}");
+        assert!(
+            names.contains(&"m2-late".to_string()),
+            "m2-late never uploaded; peer has {names:?}, park={}",
+            sync_a.has_pending_upload()
+        );
+    }
+
     #[test]
     fn the_iam_mode_conflict_table() {
         use crate::config_sections::IamMode::{Declarative, Gui};
@@ -4703,9 +4795,19 @@ mod tests {
             crate::config_db::JobsDb::in_memory(&key).unwrap(),
         ));
         let db_path = dir.path().join("deltaglider_config.db");
-        let restarted = fake_sync(&endpoint, "b", &db_path, &key, &jobs).await;
+        let restarted = Arc::new(fake_sync(&endpoint, "b", &db_path, &key, &jobs).await);
+        let before = fake.requests().len();
         poll_round(&restarted, &db, &key, &iam, &None, None).await;
+        assert_eq!(
+            fake.requests()[before..],
+            ["HEAD /b/k.db".to_string()],
+            "one HEAD per round while the copy is gone, no PUT"
+        );
         assert!(restarted.has_pending_upload(), "still parked");
+        assert!(
+            restarted.waiting_for_copy.load(Ordering::SeqCst),
+            "the fast poll"
+        );
         let error = restarted.status().push_error.unwrap_or_default();
         assert!(error.contains("put the deleted object back"), "{error}");
         // While the copy is gone, a flush sends no PUT of the DB.
@@ -4836,7 +4938,7 @@ mod tests {
         drop(sync);
         assert_eq!(fake.remove_prefix("b/k.db"), 1);
 
-        let restarted = fake_sync(&endpoint, "b", &db_path, &key, &jobs).await;
+        let restarted = Arc::new(fake_sync(&endpoint, "b", &db_path, &key, &jobs).await);
         restarted.reset_generation_floor().await.unwrap();
         assert!(
             !sync_base_path(&db_path).exists(),
@@ -4915,7 +5017,7 @@ mod tests {
         let old_copy = bucket_bytes(&sync).await;
         drop(sync);
 
-        let moved = fake_sync(&endpoint, "c", &db_path, &key, &jobs).await;
+        let moved = Arc::new(fake_sync(&endpoint, "c", &db_path, &key, &jobs).await);
         moved.seed_generation_floor(&db).await;
         add_user(&db, "zed").await;
         for step in ["first upload", "upload after a floor reset"] {

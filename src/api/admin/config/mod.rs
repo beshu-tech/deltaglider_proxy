@@ -1016,6 +1016,8 @@ pub async fn sync_now(
     if let Err(e) = &outcome {
         tracing::warn!("sync-now failed: {e}");
     }
+    // The pull's own error: a reconcile inside the flush may record another one.
+    let pull_error = sync.status().pull_error;
     // A bucket that cannot be read takes no upload either; the poll retries.
     let flush = if state.config_db_mismatch || outcome.is_err() {
         crate::config_db_sync::Flush::NotOwed
@@ -1031,13 +1033,13 @@ pub async fn sync_now(
         )
         .await
     };
-    let status = sync.status();
-    let (code, mut body) = sync_now_reply(outcome, status.pull_error);
-    if let (
-        crate::config_db_sync::Flush::Ran(Err(_)) | crate::config_db_sync::Flush::CopyGone,
-        Some(e),
-    ) = (flush, status.push_error)
-    {
+    let (code, mut body) = sync_now_reply(outcome, pull_error);
+    let push_error = match flush {
+        crate::config_db_sync::Flush::Ran(Err(e)) => Some(e),
+        crate::config_db_sync::Flush::CopyGone => sync.status().push_error,
+        _ => None,
+    };
+    if let Some(e) = push_error {
         body.status = format!("{}. The parked change was not uploaded: {e}", body.status);
     }
     Ok((code, Json(body)))

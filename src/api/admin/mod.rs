@@ -355,23 +355,14 @@ pub(crate) fn trigger_config_sync(state: &Arc<AdminState>) {
         return;
     };
     // A running worker uploads this change after its current upload.
-    let Some(worker) = sync.trigger_upload() else {
-        return;
-    };
-    let (state, sync) = (Arc::clone(state), Arc::clone(sync));
-    tokio::spawn(async move {
-        let _ = crate::config_db_sync::run_upload_worker(
-            worker,
-            &sync,
-            &state.config_db,
-            sync.db_key(),
-            &state.iam_state,
-            &state.external_auth,
-            Some(&state.sessions),
-            "admin push",
-        )
-        .await;
-    });
+    let ctx = crate::config_db_sync::UploadCtx::new(
+        &state.config_db,
+        sync.db_key(),
+        &state.iam_state,
+        &state.external_auth,
+        Some(&state.sessions),
+    );
+    sync.request_upload(ctx, "admin push");
 }
 
 /// Run a synchronous operation against the locked config DB.

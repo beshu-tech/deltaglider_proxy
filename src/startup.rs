@@ -2036,7 +2036,7 @@ pub async fn init_config_sync(
             Flush::CopyGone => {
                 warn!("Config DB S3 sync: the synced copy is gone; the parked upload waits for it")
             }
-            Flush::NotOwed | Flush::Queued => {}
+            Flush::NotOwed => {}
         }
         return Some(sync);
     }
@@ -2081,7 +2081,7 @@ pub async fn init_config_sync(
         Flush::Ran(Err(e)) => {
             warn!("Config DB S3 sync: re-encrypt upload failed (stays parked): {e}")
         }
-        Flush::NotOwed | Flush::Queued | Flush::CopyGone => {}
+        Flush::NotOwed | Flush::CopyGone => {}
     }
 
     Some(sync)
