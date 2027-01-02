@@ -1803,11 +1803,11 @@ where
 {
     use aws_sdk_s3::error::ProvideErrorMetadata;
     let aws_sdk_s3::error::SdkError::ServiceError(svc) = e else {
-        return format!(
-            "{} ({})",
-            aws_sdk_s3::error::DisplayErrorContext(e),
-            sdk_error_signal(e)
+        tracing::debug!(
+            "store request failed: {}",
+            aws_sdk_s3::error::DisplayErrorContext(e)
         );
+        return transport_failure_text(e).to_string();
     };
     let raw = svc.raw();
     let header = |name: &str| {
@@ -1837,6 +1837,22 @@ where
         text += &format!(" (request id {id})");
     }
     text
+}
+
+/// A request that got no S3 answer, in one plain sentence (the SDK detail goes to the debug log).
+fn transport_failure_text<E>(e: &aws_sdk_s3::error::SdkError<E>) -> &'static str {
+    use aws_sdk_s3::error::SdkError;
+    match e {
+        SdkError::TimeoutError(_) => "the store did not answer in time",
+        SdkError::DispatchFailure(d) if d.is_timeout() => "the store did not answer in time",
+        SdkError::DispatchFailure(d) if d.is_io() => {
+            "the store does not answer: the connection to it failed"
+        }
+        SdkError::DispatchFailure(_) => "the request did not reach the store",
+        SdkError::ResponseError(_) => "the store sent an answer that is not valid S3",
+        SdkError::ConstructionFailure(_) => "the proxy could not build the request",
+        _ => "the request to the store failed",
+    }
 }
 
 /// One line of store text, at most [`STORE_MESSAGE_MAX`] characters (`…` when cut).
@@ -3112,7 +3128,7 @@ mod tests {
                 // The text names the step, the bucket and the cause, not only "service error".
                 assert!(
                     e.starts_with("Upload of the config DB to the sync bucket 'coord' failed: ")
-                        && e.contains("transport code="),
+                        && e.contains("the store"),
                     "{e}"
                 );
             }
@@ -5243,6 +5259,40 @@ mod tests {
             resp.headers_mut().insert(*k, *v);
         }
         aws_sdk_s3::error::SdkError::service_error(inner, resp)
+    }
+
+    /// A request with no S3 answer reads as one plain sentence, never the SDK debug text.
+    #[test]
+    fn a_request_with_no_store_answer_is_one_plain_sentence() {
+        use aws_sdk_s3::error::SdkError;
+        use aws_sdk_s3::operation::put_object::PutObjectError;
+        use aws_smithy_runtime_api::client::result::ConnectorError;
+        use aws_smithy_runtime_api::http::Response;
+        let refused: SdkError<PutObjectError, Response> = SdkError::dispatch_failure(
+            ConnectorError::io("client error (Connect): Connection refused".into()),
+        );
+        assert_eq!(
+            describe_sdk_error(&refused),
+            "the store does not answer: the connection to it failed"
+        );
+        let slow: SdkError<PutObjectError, Response> =
+            SdkError::dispatch_failure(ConnectorError::timeout("read timed out".into()));
+        assert_eq!(
+            describe_sdk_error(&slow),
+            "the store did not answer in time"
+        );
+        let slow: SdkError<PutObjectError, Response> = SdkError::timeout_error("operation timeout");
+        assert_eq!(
+            describe_sdk_error(&slow),
+            "the store did not answer in time"
+        );
+        for e in [&refused, &slow] {
+            let text = describe_sdk_error(e);
+            assert!(
+                !text.contains("DispatchFailure") && !text.contains("code="),
+                "{text}"
+            );
+        }
     }
 
     /// A store error reads as status, code, message, region hint and request id; the raw

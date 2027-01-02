@@ -1347,7 +1347,6 @@ impl EncryptionWitness {
     /// manifest", a node with a lagging plaintext config would witness
     /// nothing and write plaintext.
     async fn fetch_capped(&self, key: &str) -> Result<Option<(Vec<u8>, Option<String>)>, String> {
-        use super::cas::sdk_error_signal;
         let client = self.client()?;
         let date = super::server_clock::ServerDate::default();
         let sent_at = unix_ms();
@@ -1380,7 +1379,10 @@ impl EncryptionWitness {
                 Ok(Some((body, etag)))
             }
             Err(e) if e.as_service_error().is_some_and(|se| se.is_no_such_key()) => Ok(None),
-            Err(e) => Err(format!("GET {key}: {}", sdk_error_signal(&e))),
+            Err(e) => Err(format!(
+                "GET {key}: {}",
+                crate::config_db_sync::describe_sdk_error(&e)
+            )),
         }
     }
 
