@@ -960,7 +960,7 @@ impl ConfigDb {
     }
 
     /// First sign-in of a link key: the user and its link as one unit. The user
-    /// takes `ext_uid` of the key and `ext_name(display, email, uid)`, so every node makes
+    /// takes `ext_uid` of the key and `ext_name(display, verified email, uid)`, so every node makes
     /// the same row. A row that already holds the uid is the person's row: an
     /// external row with no link is linked again (re-attach); any other holder,
     /// and a name that another row holds, refuses (`Refused`).
@@ -999,7 +999,8 @@ impl ConfigDb {
                 &tx,
                 &uid,
                 display,
-                email,
+                // An unverified email is not part of a name.
+                email.filter(|_| email_verified),
                 access_key_id,
                 secret_access_key,
             )?,
@@ -1042,12 +1043,12 @@ impl ConfigDb {
         tx: &rusqlite::Connection,
         uid: &str,
         display: &str,
-        email: Option<&str>,
+        verified_email: Option<&str>,
         access_key_id: &str,
         secret_access_key: &str,
     ) -> Result<i64, ConfigDbError> {
         crate::iam::UsableSecret::new(secret_access_key)?;
-        let name = super::iam_merge::ext_name(display, email, uid);
+        let name = super::iam_merge::ext_name(display, verified_email, uid);
         let taken: bool = tx.query_row(
             "SELECT count(*) > 0 FROM users WHERE name = ?1",
             params![name],
@@ -1558,6 +1559,36 @@ mod tests {
             db.load_users().unwrap().is_empty(),
             "an orphan user is left behind"
         );
+    }
+
+    /// A first sign-in takes the email for the name only when the email is verified.
+    #[test]
+    fn only_a_verified_email_names_a_signed_in_user() {
+        let db = ConfigDb::in_memory("test-pass").unwrap();
+        let provider = db.create_auth_provider(&make_provider_req("okta")).unwrap();
+        let sign_in = |sub: &str, key: &str, verified: bool| {
+            db.provision_external_user(
+                "日本",
+                key,
+                &"s".repeat(40),
+                &SignInSubject {
+                    provider_id: provider.id,
+                    issuer: IssuerId::parse("https://issuer.example.com"),
+                    sub: sub.into(),
+                },
+                Some("taro@example.jp"),
+                None,
+                None,
+                verified,
+            )
+            .unwrap()
+            .0
+            .name
+        };
+        let verified = sign_in("sub-v", "AKVERIFIED00001", true);
+        assert!(verified.starts_with("taro-"), "{verified}");
+        let unverified = sign_in("sub-u", "AKUNVERIFIED001", false);
+        assert!(unverified.starts_with("user-"), "{unverified}");
     }
 
     // ── Edge case tests ──

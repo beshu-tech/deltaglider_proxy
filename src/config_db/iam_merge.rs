@@ -249,18 +249,19 @@ pub(crate) fn ext_uid(provider_uid: &str, issuer: &str, sub: &str) -> String {
 }
 
 /// Pure: the name of the user that a sign-in creates: the display name, else the
-/// local part of `email`, else `user`, as a safe head (see [`safe_name_head`]),
-/// then `-` + 12 hex of sha256(uid). A function of the identity that passes the IAM name rule.
-pub(crate) fn ext_name(display: &str, email: Option<&str>, uid: &str) -> String {
+/// local part of `verified_email`, else `user`, as a safe head (see [`safe_name_head`];
+/// a head with no letter or digit, such as `..`, does not count), then `-` + 12 hex of sha256(uid). A function of
+/// the identity that passes the IAM name rule.
+pub(crate) fn ext_name(display: &str, verified_email: Option<&str>, uid: &str) -> String {
     use sha2::{Digest, Sha256};
     let suffix = format!("-{}", &hex::encode(Sha256::digest(uid.as_bytes()))[..12]);
     let keep = crate::names::NAME_MAX_LEN.saturating_sub(suffix.chars().count());
-    let local = email.map(|e| e.rsplit_once('@').map_or(e, |(l, _)| l));
+    let local = verified_email.map(|e| e.rsplit_once('@').map_or(e, |(l, _)| l));
     let head = [Some(display), local]
         .into_iter()
         .flatten()
         .map(|h| safe_name_head(h, keep))
-        .find(|h| !h.is_empty())
+        .find(|h| h.chars().any(|c| c.is_ascii_alphanumeric()))
         .unwrap_or_else(|| "user".to_string());
     format!("{head}{suffix}")
 }
@@ -2084,7 +2085,12 @@ mod tests {
             ("$$", "user"),
             ("", "user"),
             ("日本", "user"),
-            ("..", ".."),
+            ("..", "user"),
+            (".", "user"),
+            (". . .", "user"),
+            ("...", "user"),
+            ("a.", "a."),
+            ("_@+", "user"),
         ] {
             let name = ext_name(display, None, uid);
             assert_eq!(name, format!("{head}{tag}"), "display {display:?}");
@@ -2117,6 +2123,8 @@ mod tests {
             ("日本", Some("José@example.com"), "Jose"),
             ("日本", Some("日本@example.jp"), "user"),
             ("日本", None, "user"),
+            ("..", Some("dots@example.com"), "dots"),
+            ("日本", Some("..@example.com"), "user"),
             ("Ana", Some("other@example.com"), "Ana"),
         ] {
             let name = ext_name(display, email, uid);
