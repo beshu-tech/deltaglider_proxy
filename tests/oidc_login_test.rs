@@ -894,6 +894,7 @@ async fn an_oidc_admin_cannot_disable_their_own_user() {
         .await
         .unwrap();
     assert_eq!(r.status(), 201);
+    let provider = r.json::<Value>().await.unwrap()["id"].as_i64().unwrap();
     let r = admin
         .post(format!("{ep}/_/api/admin/groups"))
         .json(
@@ -1036,6 +1037,36 @@ async fn an_oidc_admin_cannot_disable_their_own_user() {
         assert_eq!(status, 409, "{method}: {v}");
         assert_eq!(v["error"], "own_identity", "{method}: {v}");
     }
+    // A provider disable ends the rule groups in the live index.
+    let r = admin
+        .put(format!("{ep}/_/api/admin/ext-auth/providers/{provider}"))
+        .header("if-match", "*")
+        .json(&json!({ "enabled": false }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200, "{}", r.text().await.unwrap_or_default());
+    let users: Value = admin
+        .get(format!("{ep}/_/api/admin/users"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let row = users
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["id"] == alice)
+        .unwrap();
+    assert_eq!(row["mapped_group_ids"], json!([]), "{row}");
+    let r = browser
+        .get(format!("{ep}/_/api/admin/users"))
+        .send()
+        .await
+        .unwrap();
+    assert!(r.status() == 401 || r.status() == 403, "{}", r.status());
 }
 
 /// A login that no mapping rule admits, end to end: no session, no user row,
