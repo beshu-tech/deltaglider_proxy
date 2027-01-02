@@ -2196,9 +2196,9 @@ mod tests {
         let status = CoordinationStatus::with_bucket(ProfileCell::unknown(), false);
         {
             let st = Arc::get_mut(&mut state).unwrap();
-            st.iam_state = Arc::new(ArcSwap::from_pointee(IamState::Iam(
-                IamIndex::from_users(vec![]),
-            )));
+            st.iam_state = Arc::new(ArcSwap::from_pointee(IamState::Iam(IamIndex::from_users(
+                vec![],
+            ))));
             Arc::get_mut(&mut st.s3_state).unwrap().coordination = status.clone();
         }
         let token = state.sessions.create_session(
