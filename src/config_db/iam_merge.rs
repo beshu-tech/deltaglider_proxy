@@ -818,7 +818,7 @@ fn merge_table(
     out
 }
 
-/// A membership an admin made (`origin = 'admin'`); a row without the column counts as one.
+/// The JSON form of one SQLite value.
 fn json_value(v: &Value) -> serde_json::Value {
     match v {
         Value::Null => serde_json::Value::Null,

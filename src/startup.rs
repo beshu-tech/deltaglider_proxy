@@ -789,10 +789,7 @@ fn init_config_db_attempt(
                 };
                 match startup_declarative_action(
                     yaml.is_empty(),
-                    // Count only LOCAL (authored-state) user deletes — a
-                    // reconstructable OAuth-provisioned external user being
-                    // culled is benign + by-design (login rebuilds it) and must
-                    // not refuse-to-start / crash-loop a declarative+OAuth deploy.
+                    // Local deletes and external users with a stored grant refuse the start.
                     diff.local_user_delete_count(),
                     diff.groups_to_delete.len(),
                     diff.providers_to_delete.len(),
