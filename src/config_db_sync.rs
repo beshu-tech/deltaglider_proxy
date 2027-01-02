@@ -1160,6 +1160,8 @@ impl ConfigDbSync {
         if let Some(etag) = put_result.e_tag() {
             *self.last_etag.write().await = Some(etag.to_string());
         }
+        // The current copy is this node's own now: no copy of the other IAM mode.
+        self.clear_iam_mode_conflict();
 
         info!(
             "Config DB uploaded to S3 (bucket={}, size={} bytes)",
@@ -4473,6 +4475,64 @@ mod tests {
         assert!(sync.status().iam_mode_conflict.is_none());
         assert!(sync.status().healthy);
         assert_eq!(mode_alarms_on(bucket), 0);
+    }
+
+    /// R61-4: the alarm shows while a copy of the other mode is current, clears when
+    /// this node's own upload replaces it, and comes back with the next such copy.
+    #[tokio::test]
+    async fn the_mode_alarm_follows_the_current_copy() {
+        use crate::config_sections::IamMode;
+        let bucket = "mode-own-upload";
+        let (endpoint, _fake) = crate::storage::fake_s3::start().await;
+        let (dir_g, dir_d) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let key = "k".repeat(40);
+        let iam: SharedIamState = Arc::new(arc_swap::ArcSwap::from_pointee(IamState::Disabled));
+        let (sync_g, db_g) =
+            mode_node(&endpoint, dir_g.path(), &key, bucket, Some(IamMode::Gui)).await;
+        let (sync_d, db_d) = mode_node(
+            &endpoint,
+            dir_d.path(),
+            &key,
+            bucket,
+            Some(IamMode::Declarative),
+        )
+        .await;
+        add_user(&db_g, "gui-u").await;
+        upload_with_reconcile(&sync_g, &db_g, &key, &iam, &None, None, "gui")
+            .await
+            .unwrap();
+        poll_round(&sync_d, &db_d, &key, &iam, &None, None).await;
+        assert!(sync_d.status().iam_mode_conflict.is_some(), "a GUI copy");
+
+        // Its own upload replaces the GUI copy: the alarm clears, also after a poll.
+        add_user(&db_d, "decl-a").await;
+        upload_with_reconcile(&sync_d, &db_d, &key, &iam, &None, None, "decl")
+            .await
+            .unwrap();
+        let status = sync_d.status();
+        assert!(status.iam_mode_conflict.is_none(), "{status:?}");
+        assert!(status.healthy, "{status:?}");
+        poll_round(&sync_d, &db_d, &key, &iam, &None, None).await;
+        assert!(sync_d.status().iam_mode_conflict.is_none());
+
+        // A GUI node writes again: the alarm is back, audited for that copy.
+        poll_round(&sync_g, &db_g, &key, &iam, &None, None).await;
+        assert!(
+            sync_g.status().iam_mode_conflict.is_some(),
+            "a declarative copy"
+        );
+        let alarms = mode_alarms_on(bucket);
+        add_user(&db_g, "gui-v").await;
+        upload_with_reconcile(&sync_g, &db_g, &key, &iam, &None, None, "gui")
+            .await
+            .unwrap();
+        assert!(sync_g.status().iam_mode_conflict.is_none(), "its own copy");
+        poll_round(&sync_d, &db_d, &key, &iam, &None, None).await;
+        assert!(
+            sync_d.status().iam_mode_conflict.is_some(),
+            "a new GUI copy"
+        );
+        assert_eq!(mode_alarms_on(bucket), alarms + 1);
     }
 
     #[test]
