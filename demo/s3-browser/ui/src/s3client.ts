@@ -946,6 +946,10 @@ export function connectionFailure(err: unknown): { error: string; requestId?: st
   if (status === 403) {
     return { error: 'The server refused these credentials.', requestId };
   }
+  // `iam_unconfirmed` in api/auth.rs: the users are still loading; the words of the SSO sign-in.
+  if (status === 503 && /credential store is not ready/i.test(String(e?.message ?? ''))) {
+    return { error: 'The proxy is not ready to sign you in yet. Try again in a few seconds.', requestId };
+  }
   if (!status && (err instanceof TypeError || /Failed to fetch|NetworkError|Load failed/i.test(String(e?.message ?? '')))) {
     return { error: 'Could not reach the server. Check the network connection, then try again.', requestId };
   }

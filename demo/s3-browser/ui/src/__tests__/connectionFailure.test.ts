@@ -28,3 +28,9 @@ test('other failures keep the server message, without the request id', () => {
   assert.doesNotMatch(r.error, /request-id/);
   assert.equal(r.requestId, '4657c220-aaaa');
 });
+
+test('R63-7 users still loading: the words of the SSO sign-in, without the code or the status', () => {
+  const r = connectionFailure(s3err('ServiceUnavailable', 503, 'The credential store is not ready yet; retry later.'));
+  assert.equal(r.error, 'The proxy is not ready to sign you in yet. Try again in a few seconds.');
+  assert.equal(r.requestId, '4657c220-aaaa');
+});
