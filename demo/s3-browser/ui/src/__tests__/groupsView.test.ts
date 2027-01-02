@@ -32,10 +32,10 @@ describe('the Groups list', () => {
   });
 
   test('the filter matches the name or the description; members sort by count, then by name', () => {
-    expect(visibleGroups([OPS, ENG, ADMINS], 'release', { column: 'name', order: 'ascend' }).map((g) => g.name)).toEqual(['engineering']);
-    expect(visibleGroups([OPS, ENG, ADMINS], '', { column: 'name', order: 'ascend' }).map((g) => g.name)).toEqual(['admins', 'engineering', 'ops']);
-    expect(visibleGroups([OPS, ENG, ADMINS], '', { column: 'members', order: 'ascend' }).map((g) => g.name)).toEqual(['admins', 'ops', 'engineering']);
-    expect(visibleGroups([OPS, ENG, ADMINS], '', { column: 'members', order: 'descend' }).map((g) => g.name)).toEqual(['engineering', 'ops', 'admins']);
+    expect(visibleGroups([OPS, ENG, ADMINS], 'release', { column: 'name', order: 'ascend' }, []).map((g) => g.name)).toEqual(['engineering']);
+    expect(visibleGroups([OPS, ENG, ADMINS], '', { column: 'name', order: 'ascend' }, []).map((g) => g.name)).toEqual(['admins', 'engineering', 'ops']);
+    expect(visibleGroups([OPS, ENG, ADMINS], '', { column: 'members', order: 'ascend' }, []).map((g) => g.name)).toEqual(['admins', 'ops', 'engineering']);
+    expect(visibleGroups([OPS, ENG, ADMINS], '', { column: 'members', order: 'descend' }, []).map((g) => g.name)).toEqual(['engineering', 'ops', 'admins']);
   });
 
   test('the rules of a group in a few words', () => {
@@ -94,4 +94,12 @@ test('R55-2 Delete Group names the members it counts, three then "and N more"; n
   expect(deleteGroupText(group(9, 'x', { member_ids: [1, 2, 3, 4, 5] }), [], users)).toBe('Its 5 members lose the rules of this group: u1, u2, u3 and 2 more. This cannot be undone');
   expect(deleteGroupText(group(9, 'x', { member_ids: [8] }), [], users)).toBe('Its 1 member loses the rules of this group: user 8. This cannot be undone');
   expect(deleteGroupText(group(9, 'x', { member_ids: [1, 2] }))).toBe('Its 2 members lose the rules of this group. This cannot be undone');
+});
+
+describe('members from a mapping rule count', () => {
+  const SSO = group(9, 'sso-ro');
+  const mapped = [user(11, 'alice', { mapped_group_ids: [9] }), user(12, 'bob', { mapped_group_ids: [9] })];
+  test('the Members sort counts them', () => {
+    expect(visibleGroups([SSO, OPS], '', { column: 'members', order: 'descend' }, mapped).map((g) => g.name)).toEqual(['sso-ro', 'ops']);
+  });
 });

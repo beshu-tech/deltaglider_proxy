@@ -546,6 +546,7 @@ export function UsersSelectionBar({ selected, onSelectedChange, onSessionExpired
         <AddToGroupDialog
           title={bulkGroupTitle(chosen.length)}
           groups={groups.data ?? []}
+          users={users.data ?? []}
           note={(g) => {
             const plan = bulkGroupPlan(chosen, g);
             return { text: bulkGroupSentence(plan, g), blocked: plan.joining.length === 0 };
@@ -821,12 +822,12 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
           <PropertyRow
             key={g.id}
             label={g.name}
-            below={groupSubtitle(g)}
+            below={groupSubtitle(g, users.data ?? [])}
             action={readOnly ? undefined : <IconButton label={`Remove From ${g.name}`} icon="dash" onPress={() => void removeFromGroup(g)} />}
           />
         ))}
         {mapped.map((g) => (
-          <PropertyRow key={`rule-${g.id}`} label={g.name} below={`${groupSubtitle(g)} · From a mapping rule`} />
+          <PropertyRow key={`rule-${g.id}`} label={g.name} below={`${groupSubtitle(g, users.data ?? [])} · From a mapping rule`} />
         ))}
         {!readOnly && (
           <ActionRow icon="add" label="Add to Group…" onPress={() => setAdding(true)} isDisabled={others.length === 0} describedBy={others.length === 0 ? groupNote : undefined} />
@@ -876,6 +877,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
         <AddToGroupDialog
           title={`Add ${user.name} to a Group`}
           groups={others}
+          users={users.data ?? []}
           note={() => ({ text: 'The user gets the rules of the group at once' })}
           onCancel={() => setAdding(false)}
           onAdd={(g) => addToGroup(g, true)}

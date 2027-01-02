@@ -573,9 +573,11 @@ export function PermissionRuleDialog({ subject, edit, merge, save, reread, onCan
 }
 
 /** Add to Group: one group for one user or a selection. `note` says what the choice changes. */
-export function AddToGroupDialog({ title, groups, note, onAdd, onCancel }: {
+export function AddToGroupDialog({ title, groups, users, note, onAdd, onCancel }: {
   title: string;
   groups: IamGroup[];
+  /** Read for the member counts. */
+  users: IamUser[];
   /** The caption for the chosen group; a `blocked` note also turns the action off. */
   note: (group: IamGroup) => { text: string; blocked?: boolean };
   /** Adds; resolves to null when done (the caller closes the dialog), else to what went wrong. */
@@ -612,7 +614,7 @@ export function AddToGroupDialog({ title, groups, note, onAdd, onCancel }: {
             setError(null);
           }}
           autoFocus
-          options={groups.map((g) => ({ value: String(g.id), label: g.name, subtitle: groupSubtitle(g) }))}
+          options={groups.map((g) => ({ value: String(g.id), label: g.name, subtitle: groupSubtitle(g, users) }))}
         />
         {caption && <p className="kit-group__caption" aria-live="polite">{caption.text}</p>}
       </section>

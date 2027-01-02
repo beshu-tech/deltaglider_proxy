@@ -5,6 +5,9 @@ import { rowsToPermissions, type PermissionRow } from './permissionRows';
 import { useColors } from '../ThemeContext';
 import PillButton from './PillButton';
 import { tint } from '../themeVars';
+import { useUsers } from '../queries/users';
+import { memberCount } from '../next/usersView';
+import { pluralize } from '../utils';
 
 const { Text } = Typography;
 
@@ -22,9 +25,13 @@ interface PermissionSummarySectionProps {
  */
 export default function PermissionSummarySection({ user, permissions, userGroups, onNavigateToGroup }: PermissionSummarySectionProps) {
   const colors = useColors();
+  const users = useUsers().data ?? [];
 
-  const memberGroups = userGroups.filter(g => g.member_ids.includes(user.id));
-  const inheritedPerms = memberGroups.flatMap(g => g.permissions.map(p => ({ ...p, _group: g.name, _groupId: g.id })));
+  const memberGroups = userGroups.filter(g => g.member_ids.includes(user.id) || (user.group_ids ?? []).includes(g.id));
+  // Read-only: a mapping rule gives these at sign-in; no admin can remove them here.
+  const mappedGroups = userGroups.filter(g => (user.mapped_group_ids ?? []).includes(g.id) && !memberGroups.includes(g));
+  const allGroups = [...memberGroups, ...mappedGroups];
+  const inheritedPerms = allGroups.flatMap(g => g.permissions.map(p => ({ ...p, _group: g.name, _groupId: g.id })));
   const directPerms = rowsToPermissions(permissions);
   const allPerms = [...directPerms, ...inheritedPerms.map(p => ({ id: p.id, effect: p.effect, actions: p.actions, resources: p.resources, conditions: p.conditions }))];
 
@@ -33,22 +40,22 @@ export default function PermissionSummarySection({ user, permissions, userGroups
       <Divider style={{ margin: '16px 0 12px' }}>Groups &amp; Inherited Access</Divider>
 
       {/* Group memberships — clickable */}
-      {memberGroups.length > 0 ? (
+      {allGroups.length > 0 ? (
         <div style={{ marginBottom: 16 }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-            {memberGroups.map(g => (
+            {allGroups.map(g => (
               onNavigateToGroup ? (
                 <PillButton key={g.id} onClick={() => onNavigateToGroup(g.id)} title={`Open group ${showText(g.name)}`}>
                   {showText(g.name)}
                   <span style={{ marginLeft: 4, fontSize: 11 }}>
-                    {g.permissions.length} rule{g.permissions.length !== 1 ? 's' : ''} · {g.member_ids.length} member{g.member_ids.length !== 1 ? 's' : ''}
+                    {g.permissions.length} rule{g.permissions.length !== 1 ? 's' : ''} · {pluralize(memberCount(g, users), 'member')}{mappedGroups.includes(g) ? ' · From a mapping rule' : ''}
                   </span>
                 </PillButton>
               ) : (
                 <Tag key={g.id} color="blue" style={{ borderRadius: 8, fontSize: 12, padding: '4px 12px', margin: 0 }}>
                   {showText(g.name)}
                   <span style={{ marginLeft: 4, fontSize: 11 }}>
-                    {g.permissions.length} rule{g.permissions.length !== 1 ? 's' : ''} · {g.member_ids.length} member{g.member_ids.length !== 1 ? 's' : ''}
+                    {g.permissions.length} rule{g.permissions.length !== 1 ? 's' : ''} · {pluralize(memberCount(g, users), 'member')}{mappedGroups.includes(g) ? ' · From a mapping rule' : ''}
                   </span>
                 </Tag>
               )
@@ -62,7 +69,7 @@ export default function PermissionSummarySection({ user, permissions, userGroups
       )}
 
       {/* Inherited permissions — per group */}
-      {memberGroups.map(g => {
+      {allGroups.map(g => {
         if (g.permissions.length === 0) return null;
         return (
           <div key={g.id} style={{ marginBottom: 12 }}>
@@ -77,7 +84,7 @@ export default function PermissionSummarySection({ user, permissions, userGroups
               }}
             >
               <Text style={{ fontSize: 12, fontWeight: 600, color: colors.ACCENT_BLUE }}>
-                From {showText(g.name)}
+                From {showText(g.name)}{mappedGroups.includes(g) ? ' (from a mapping rule)' : ''}
               </Text>
               <span aria-hidden="true" style={{ fontSize: 11, color: colors.TEXT_MUTED }}>↗</span>
             </button>

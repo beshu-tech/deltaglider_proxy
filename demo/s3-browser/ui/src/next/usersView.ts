@@ -66,9 +66,16 @@ export function groupsOf(user: Pick<IamUser, 'id' | 'group_ids'>, groups: IamGro
   return groups.filter((g) => ids.has(g.id) || g.member_ids.includes(user.id)).sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** The members of a group: listed by the group, by the user, or given by a mapping rule. */
+export function memberCount(group: Pick<IamGroup, 'id' | 'member_ids'>, users: readonly Pick<IamUser, 'id' | 'group_ids' | 'mapped_group_ids'>[]): number {
+  const ids = new Set(group.member_ids);
+  for (const u of users) if ((u.group_ids ?? []).includes(group.id) || (u.mapped_group_ids ?? []).includes(group.id)) ids.add(u.id);
+  return ids.size;
+}
+
 /** "3 rules · 2 members" under a group row. */
-export function groupSubtitle(group: IamGroup): string {
-  return `${plural(group.permissions.length, 'rule')} · ${plural(group.member_ids.length, 'member')}`;
+export function groupSubtitle(group: IamGroup, users: readonly IamUser[]): string {
+  return `${plural(group.permissions.length, 'rule')} · ${plural(memberCount(group, users), 'member')}`;
 }
 
 export type UserColumn = 'name' | 'status';

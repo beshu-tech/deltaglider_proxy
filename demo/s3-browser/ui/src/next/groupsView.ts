@@ -6,7 +6,7 @@ import { filterItems, DENIED_LABEL } from '../masterDetailFilter';
 import { accessState } from '../accessState';
 import { iamNameError } from '../userName';
 import { FULL_ACCESS_PRESET } from '../userPresets';
-import { fieldSentence, grantsFullAdmin } from './usersView';
+import { fieldSentence, grantsFullAdmin, memberCount } from './usersView';
 import { quantity as plural } from '../utils';
 import { listed } from './deleteCascade';
 
@@ -29,10 +29,10 @@ export function groupSortValue(sort: TableSort<GroupColumn>): string {
 }
 
 /** The rows to show: filtered by name or description, then sorted (members: by count, then by name). */
-export function visibleGroups(groups: IamGroup[], q: string, sort: TableSort<GroupColumn>): IamGroup[] {
+export function visibleGroups(groups: IamGroup[], q: string, sort: TableSort<GroupColumn>, users: readonly IamUser[]): IamGroup[] {
   const shown = filterItems(groups, q.trim(), (g) => [g.name, g.description]);
   const byName = (a: IamGroup, b: IamGroup) => a.name.localeCompare(b.name);
-  const cmp = sort.column === 'members' ? (a: IamGroup, b: IamGroup) => a.member_ids.length - b.member_ids.length || byName(a, b) : byName;
+  const cmp = sort.column === 'members' ? (a: IamGroup, b: IamGroup) => memberCount(a, users) - memberCount(b, users) || byName(a, b) : byName;
   const sorted = [...shown].sort(cmp);
   return sort.order === 'descend' ? sorted.reverse() : sorted;
 }

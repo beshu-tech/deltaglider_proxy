@@ -34,6 +34,7 @@ import {
   withRuleAt,
   withRule,
   type NewUserForm,
+  groupSubtitle,
 } from '../next/usersView';
 
 const user = (name: string, extra: Partial<IamUser> = {}): IamUser => ({
@@ -246,4 +247,10 @@ describe('bulk add to a group', () => {
     expect(bulkEnableToast(2, false)).toBe('2 users disabled');
     expect(bulkEnableToast(1, true)).toBe('1 user enabled');
   });
+});
+
+test('a group subtitle counts the members that a mapping rule gives it', () => {
+  const sso: IamGroup = { id: 9, name: 'sso-ro', description: '', permissions: [], member_ids: [2], created_at: '', version: 'g9' };
+  const u = (id: number, over: Partial<IamUser>): IamUser => ({ id, name: `u${id}`, access_key_id: `AK${id}`, enabled: true, created_at: '', permissions: [], group_ids: [], version: 'v', ...over });
+  expect(groupSubtitle(sso, [u(1, { mapped_group_ids: [9] }), u(2, {}), u(3, { group_ids: [9], mapped_group_ids: [9] })])).toBe('0 rules · 3 members');
 });

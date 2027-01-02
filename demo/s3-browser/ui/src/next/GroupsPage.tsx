@@ -52,7 +52,7 @@ import { leafCaption, settingsHref } from './settingsNav';
 import { PermissionRuleDialog } from './UserDialogs';
 import { useRowDialog } from './rowDialog';
 import { useInstantSetting, usePageWrites } from './useSettingWrite';
-import { ruleActionsText, ruleIndex, sameRules, sqliteUtc, withoutRule, withRule, withRuleAt, type RuleRow } from './usersView';
+import { memberCount, ruleActionsText, ruleIndex, sameRules, sqliteUtc, withoutRule, withRule, withRuleAt, type RuleRow } from './usersView';
 import { WriteBanner } from './WriteBanner';
 import TruncatedName from '../components/TruncatedName';
 
@@ -130,6 +130,8 @@ export function GroupsList({ search, navigate, onSessionExpired, creating, onCre
   const toast = useToast();
   const qc = useQueryClient();
   const groups = useGroups();
+  const users = useUsers();
+  const userList = useMemo(() => users.data ?? [], [users.data]);
   const { iamMode, readOnly, loadError } = useIamMode(onSessionExpired);
   useSessionExpiredOn(groups.error, onSessionExpired);
   const phone = useIsNarrow(BREAKPOINT.phone);
@@ -139,7 +141,7 @@ export function GroupsList({ search, navigate, onSessionExpired, creating, onCre
   const copyGroup = useCloneGroup();
   const { q, sort } = parseGroupsQuery(search);
   const all = useMemo(() => groups.data ?? [], [groups.data]);
-  const rows = useMemo(() => visibleGroups(all, q, sort), [all, q, sort]);
+  const rows = useMemo(() => visibleGroups(all, q, sort, userList), [all, q, sort, userList]);
 
   const setQuery = (next: { q?: string; sort?: typeof sort }) =>
     navigate(withParams(LIST_HREF, { q: (next.q ?? q) || null, sort: groupSortValue(next.sort ?? sort) || null }), { replace: true });
@@ -194,7 +196,7 @@ export function GroupsList({ search, navigate, onSessionExpired, creating, onCre
           },
           { id: 'rules' as const, label: 'Rules', render: (g: IamGroup) => <span className="next-quiet">{rulesSummary(g.permissions)}</span> },
         ]),
-    { id: 'members', label: 'Members', sortable: true, align: 'end', render: (g) => g.member_ids.length },
+    { id: 'members', label: 'Members', sortable: true, align: 'end', render: (g) => memberCount(g, userList) },
     ...(readOnly
       ? []
       : [
@@ -431,7 +433,9 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
   const members = membersOf(group, userList).filter((u) => !hidden.has(u.id));
   const shownMembers = filterItems(members, memberQ.trim(), (u) => [u.name]);
   const others = nonMembersOf(group, userList);
-  const mapped = filterItems(mappedMembersOf(group, userList), memberQ.trim(), (u) => [u.name]);
+  const allMapped = mappedMembersOf(group, userList);
+  const mapped = filterItems(allMapped, memberQ.trim(), (u) => [u.name]);
+  const anyMember = members.length + allMapped.length > 0;
   const subject = `Members of ${group.name}`;
   const done = () => refetchIam(qc);
   const target = permissionsTarget(qc, 'group', group.id);
@@ -564,7 +568,7 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
         {!readOnly && <ActionRow icon="add" label="Add Permission Rule…" onPress={() => ruleDialog.open({ edit: null })} />}
       </BoxedGroup>
 
-      {members.length > 0 && <FilterField label="Filter members" value={memberQ} onChange={setMemberQ} />}
+      {anyMember && <FilterField label="Filter members" value={memberQ} onChange={setMemberQ} />}
       <BoxedGroup
         level={2}
         title="Members"
@@ -579,8 +583,8 @@ export function GroupDetail({ name, navigate, onSessionExpired }: PageProps & { 
           )
         }
       >
-        {members.length === 0 && <EmptyRow>No members</EmptyRow>}
-        {members.length > 0 && shownMembers.length === 0 && <EmptyRow>{`No member matches “${memberQ.trim()}”`}</EmptyRow>}
+        {!anyMember && <EmptyRow>No members</EmptyRow>}
+        {anyMember && shownMembers.length === 0 && mapped.length === 0 && <EmptyRow>{`No member matches “${memberQ.trim()}”`}</EmptyRow>}
         {shownMembers.map((u) => (
           <PropertyRow
             key={u.id}
