@@ -553,8 +553,9 @@ impl ConfigDbSync {
             .ok_or(UploadError::NoCopyKnown)
     }
 
-    /// Can an upload land now? No while the copy is gone and `put_condition` asks for it.
-    async fn upload_can_land(&self) -> bool {
+    /// Can an upload land now? `Err(why)` while the copy is gone and `put_condition` asks for
+    /// it or cannot answer; then the poll checks the bucket soon ([`poll_wait`]).
+    async fn upload_can_land(&self) -> Result<(), String> {
         // A HEAD of the last seconds (the pull of this round) answers with no new request.
         let seen = match *self.copy_seen.lock() {
             Some((present, at)) if at.elapsed() < COPY_SEEN_FRESH => Some(present),
@@ -564,18 +565,21 @@ impl ConfigDbSync {
             Some(present) => Ok(present),
             None => self.copy_exists().await,
         };
-        let can_land = match present {
+        let landing = match present {
             Ok(false) => match self.put_condition().await {
-                Ok(PutCondition::Create(_)) => true,
-                Ok(PutCondition::Replace(_)) | Err(UploadError::NoCopyKnown) => false,
-                // The sync record could not be read: the upload reports that, on the normal tick.
-                Err(_) => true,
+                Ok(PutCondition::Create(_)) => Ok(()),
+                Ok(PutCondition::Replace(_)) | Err(UploadError::NoCopyKnown) => {
+                    Err(copy_gone_text(&self.bucket, &self.object_key, None))
+                }
+                // The copy is gone and the sync record cannot be read: its own text, no PUT.
+                Err(e) => Err(e.to_string()),
             },
             // Present, or unknown: the upload itself reports the error.
-            Ok(true) | Err(_) => true,
+            Ok(true) | Err(_) => Ok(()),
         };
-        self.waiting_for_copy.store(!can_land, Ordering::SeqCst);
-        can_land
+        self.waiting_for_copy
+            .store(landing.is_err(), Ordering::SeqCst);
+        landing
     }
 
     fn note_copy(&self, present: bool) {
@@ -2318,7 +2322,7 @@ pub async fn poll_round(
 pub enum Flush {
     /// No upload is parked.
     NotOwed,
-    /// The synced copy is gone and only a first copy could be created: the park stays.
+    /// The synced copy is gone and no upload can land (the push error says why): the park stays.
     CopyGone,
     /// The worker run that uploads the parked change ended; `Err` = the push error after it.
     Ran(Result<(), String>),
@@ -2341,8 +2345,8 @@ pub async fn flush_owed_upload(
         return Flush::NotOwed;
     }
     // While the copy is gone, a PUT of the whole DB can only fail: send none.
-    if !sync.upload_can_land().await {
-        sync.record_push(Err(copy_gone_text(&sync.bucket, &sync.object_key, None)));
+    if let Err(why) = sync.upload_can_land().await {
+        sync.record_push(Err(why));
         return Flush::CopyGone;
     }
     let (worker, end) = sync.uploads.trigger_with_end();
@@ -4816,6 +4820,52 @@ mod tests {
         );
         assert!(sync.has_pending_upload());
         assert!(sync.waiting_for_copy.load(Ordering::SeqCst));
+    }
+
+    /// The copy is gone and the sync record cannot be read: that error, no PUT, and the poll checks soon.
+    #[tokio::test]
+    async fn an_unreadable_sync_record_with_the_copy_gone_reports_itself_and_polls_soon() {
+        let bucket = "record-error";
+        let (endpoint, fake) = crate::storage::fake_s3::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let key = "k".repeat(40);
+        let iam: SharedIamState = Arc::new(arc_swap::ArcSwap::from_pointee(IamState::Disabled));
+        let (sync, db) = mode_node(&endpoint, dir.path(), &key, bucket, None).await;
+        add_user(&db, "first").await;
+        upload_with_reconcile(&sync, &db, &key, &iam, &None, None, "a")
+            .await
+            .unwrap();
+        assert_eq!(fake.remove_prefix(&format!("{bucket}/k.db")), 1);
+        *sync.last_etag.write().await = None;
+        sync.jobs_db
+            .as_ref()
+            .unwrap()
+            .lock()
+            .await
+            .conn
+            .execute_batch("DROP TABLE sync_floors")
+            .unwrap();
+        add_user(&db, "x").await;
+        {
+            let _g = sync.upload_lock.lock().await;
+            sync.mark_needs_upload().await;
+        }
+        let before = fake.requests().len();
+        let r = flush_owed_upload(&sync, &db, &key, &iam, &None, None, "t").await;
+        assert!(matches!(r, Flush::CopyGone), "{r:?}");
+        let err = sync.status().push_error.expect("a push error");
+        assert!(err.contains("the sync record could not be read"), "{err}");
+        assert!(!err.contains("is not in the sync bucket"), "{err}");
+        let puts = fake.requests()[before..]
+            .iter()
+            .filter(|r| r.starts_with("PUT "))
+            .count();
+        assert_eq!(puts, 0);
+        assert!(sync.has_pending_upload());
+        assert!(
+            sync.waiting_for_copy.load(Ordering::SeqCst),
+            "the poll checks the bucket soon"
+        );
     }
 
     /// A flush that waits on a run that panics reports the failure; the park is written first.
