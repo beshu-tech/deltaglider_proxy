@@ -121,11 +121,26 @@ pub const VALID_MATCH_TYPES: &[&str] = &[
     "claim_value",
 ];
 
+/// The longest `email_regex` pattern, in characters (the admin UI shows the same limit).
+pub const MAX_EMAIL_REGEX_CHARS: usize = 256;
+
 /// THE check of a mapping rule (admin API, YAML, backup restore, kept-aside restore): a known
-/// `match_type`, an `email_regex` that compiles, and a `match_field` that is stored.
+/// `match_type`, a `claim_value` rule with a claim name and a value, an `email_regex` that
+/// compiles and is at most [`MAX_EMAIL_REGEX_CHARS`] long, and a `match_field` that is stored.
 pub fn check_rule(match_type: &str, match_field: &str, match_value: &str) -> Result<(), String> {
     if !VALID_MATCH_TYPES.contains(&match_type) {
         return Err(format!("invalid match_type: {match_type}"));
+    }
+    if match_type == "claim_value" && match_field.trim().is_empty() {
+        return Err("a claim_value rule needs match_field, the name of the claim".into());
+    }
+    if match_type == "claim_value" && match_value.trim().is_empty() {
+        return Err("a claim_value rule needs match_value, the value of the claim".into());
+    }
+    if match_type == "email_regex" && match_value.chars().count() > MAX_EMAIL_REGEX_CHARS {
+        return Err(format!(
+            "the email_regex pattern is longer than {MAX_EMAIL_REGEX_CHARS} characters"
+        ));
     }
     if match_type == "email_regex" && compile_email_regex(match_value).is_err() {
         return Err(format!("invalid email_regex pattern: {match_value}"));
@@ -373,6 +388,23 @@ mod tests {
             group_id,
             created_at: String::new(),
         }
+    }
+
+    /// A claim rule needs a claim name and a value, and a regex has a length limit: THE rule check.
+    #[test]
+    fn a_rule_that_can_never_match_or_a_huge_regex_is_refused() {
+        for (field, value) in [("", "ops"), ("  ", "ops"), ("role", ""), ("role", " ")] {
+            assert!(
+                check_rule("claim_value", field, value).is_err(),
+                "{field:?} {value:?}"
+            );
+        }
+        assert!(check_rule("claim_value", "role", "ops").is_ok());
+        let at_limit = format!(".*@{}", "a".repeat(MAX_EMAIL_REGEX_CHARS - 3));
+        assert!(check_rule("email_regex", "email", &at_limit).is_ok());
+        let over = format!("{at_limit}b");
+        let e = check_rule("email_regex", "email", &over).unwrap_err();
+        assert!(e.contains("256 characters"), "{e}");
     }
 
     /// A rule on a claim that the link does not store is refused by THE rule check.
