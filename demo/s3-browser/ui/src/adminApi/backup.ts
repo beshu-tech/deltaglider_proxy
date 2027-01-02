@@ -43,6 +43,8 @@ export interface ImportBackupResult {
   /** Mapping rules inserted, and skipped (group or provider not imported, or an equal rule exists). */
   rules_created?: number;
   rules_skipped?: number;
+  /** Backup rows skipped because another row holds their name or key, or they cannot be restored: one sentence each, with the reason. */
+  other_identities?: string[];
   /** Users imported under a new name because another user had theirs: `"old -> new"`. */
   users_renamed?: string[];
   /** Users imported disabled because the backup holds no usable secret for them. */

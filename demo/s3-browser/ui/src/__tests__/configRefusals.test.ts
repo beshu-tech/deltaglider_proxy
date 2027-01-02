@@ -155,5 +155,5 @@ test('an IAM restore names the deleted entries only when there are some', () => 
   expect(loud).toContain('3 users and 1 group that the backup does not hold were deleted.');
   expect(loud).toContain('The config, backends, bucket policies and secrets of the backup are restored.');
   expect(restoreSummaryLines(base, 'iam-only').join('\n')).not.toContain('of the backup are restored');
-  expect(quiet).toContain('Every IAM session on this node ended');
+  expect(quiet).toContain('Every session of an IAM user or an OIDC sign-in on this node ended');
 });

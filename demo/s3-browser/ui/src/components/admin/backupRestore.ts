@@ -33,7 +33,7 @@ export const RESTORE_MODES: { mode: ImportBackupMode; label: string; help: strin
 
 /** What every restore of users costs on this node; shown before and after it. */
 const RESTORE_ENDS_SESSIONS =
-  'A restore of users ends every IAM session on this node, yours too, and stops every delete, copy and move job on this node. Sign in again and start the jobs again.';
+  'A restore of users ends every session of an IAM user or an OIDC sign-in on this node, and stops every delete, copy and move job on this node. A session that signed in with the admin password stays. Sign in again and start the jobs again.';
 
 /** How an IAM-writing restore treats the users and groups that exist now. */
 export const RESTORE_IAM_MODES: { iam: ImportIamMode; label: string; help: string }[] = [
@@ -102,7 +102,7 @@ function restoreDidLines(result: ImportBackupResult, mode: ImportBackupMode): st
       ? ` ${plural(deletedUsers, 'user', 'users')} and ${plural(deletedGroups, 'group', 'groups')} that the backup does not hold were deleted.`
       : '';
   lines.push(imported + deleted);
-  lines.push('Every IAM session on this node ended, and every delete, copy and move job on this node stopped. Sign in again and start the jobs again.');
+  lines.push('Every session of an IAM user or an OIDC sign-in on this node ended, and every delete, copy and move job on this node stopped. A session that signed in with the admin password stays. Sign in again and start the jobs again.');
   return lines;
 }
 
@@ -110,13 +110,15 @@ function restoreDidLines(result: ImportBackupResult, mode: ImportBackupMode): st
  * Pure: the paragraphs of the "Backup restored" dialog. What the restore did
  * depends on its `mode`: a Config only restore never touches users, so it
  * says what it kept. Users that the
- * restore renamed (their name was taken), users it imported disabled (no
+ * restore skipped (with the reason), renamed (their name was taken), imported disabled (no
  * usable secret), policy rules it kept
  * contained (a condition the proxy cannot evaluate) and a kept bootstrap
  * password are named, because the operator must check them.
  */
 export function restoreSummaryLines(result: ImportBackupResult, mode: ImportBackupMode): string[] {
   const lines = restoreDidLines(result, mode);
+  // Each entry is a sentence that names the skipped row and the reason.
+  for (const why of result.other_identities ?? []) lines.push(`${why.charAt(0).toUpperCase()}${why.slice(1)}${/[.!?]$/.test(why) ? '' : '.'}`);
   const renamed = result.users_renamed ?? [];
   if (renamed.length > 0) {
     lines.push(

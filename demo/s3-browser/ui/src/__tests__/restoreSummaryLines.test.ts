@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { RESTORE_NODE_SETTINGS, restoredNothing, restoreSummaryLines } from '../components/admin/backupRestore';
+import { RESTORE_IAM_MODES, RESTORE_NODE_SETTINGS, restoredNothing, restoreSummaryLines } from '../components/admin/backupRestore';
 
 const none = { users_created: 0, users_skipped: 0, groups_created: 0, groups_skipped: 0, memberships_created: 0, restored: { config: true, secrets: true, users: true } };
 
@@ -53,4 +53,20 @@ test('R38-9: a result that restored nothing does not say the page reloads to sho
   const nothing = { ...none, restored: { config: false, secrets: false, users: false } };
   for (const mode of ['iam-only', 'full'] as const) expect(restoreSummaryLines(nothing, mode).join(' '), mode).not.toMatch(/reload/);
   expect(restoreSummaryLines(none, 'full').join(' ')).toContain('The page reloads to show the restored state.');
+});
+
+test('the result names each backup entry that the restore skipped, with the reason', () => {
+  const why = 'user frank-0a1b2c3d4e5f in the backup is skipped: a user that a sign-in created needs its sign-in uid; the person signs in again';
+  const lines = restoreSummaryLines({ ...none, users_skipped: 1, other_identities: [why] }, 'full');
+  expect(lines).toContain('User frank-0a1b2c3d4e5f in the backup is skipped: a user that a sign-in created needs its sign-in uid; the person signs in again.');
+});
+
+test('a user restore says that a session of the admin password stays, not that every session ends', () => {
+  const text = restoreSummaryLines(none, 'full').join(' ');
+  expect(text).not.toMatch(/Every IAM session on this node ended/);
+  expect(text).toContain('A session that signed in with the admin password stays.');
+  for (const m of RESTORE_IAM_MODES) {
+    expect(m.help, m.iam).not.toMatch(/yours too/);
+    expect(m.help, m.iam).toContain('A session that signed in with the admin password stays.');
+  }
 });
