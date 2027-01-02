@@ -98,7 +98,8 @@ pub(crate) fn group_name_error(name: &str) -> Option<String> {
     iam_name_error("group", name)
 }
 
-fn is_user_name_char(c: char) -> bool {
+/// One character that [`iam_name_error`] accepts.
+pub(crate) fn is_user_name_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '+' | '=' | ',' | '.' | '@' | '_' | '-')
 }
 

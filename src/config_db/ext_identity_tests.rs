@@ -78,7 +78,7 @@ fn a_sign_in_name_is_a_function_of_the_identity() {
     assert_eq!(user_of(&a, "sub-1"), user_of(&b, "sub-1"));
     assert_eq!(user_of(&a, "sub-2"), user_of(&b, "sub-2"));
     assert_ne!(user_of(&a, "sub-1").1, user_of(&a, "sub-2").1);
-    assert!(user_of(&a, "sub-1").1.starts_with("John Smith-"));
+    assert!(user_of(&a, "sub-1").1.starts_with("John-Smith-"));
 }
 
 /// One person signs in first on two nodes: the merge holds one user with one link.

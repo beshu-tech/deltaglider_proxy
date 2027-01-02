@@ -248,13 +248,30 @@ pub(crate) fn ext_uid(provider_uid: &str, issuer: &str, sub: &str) -> String {
     format!("e-{}", &n[2..])
 }
 
-/// Pure: the name of the user that a sign-in creates: the display name, cut to
-/// fit, then `-` + 12 hex of sha256(uid). A function of the identity.
+/// Pure: the name of the user that a sign-in creates: the display name with
+/// each character outside the IAM name rule as `-` (runs collapsed, ends
+/// trimmed, `user` when nothing is left), cut to fit, then `-` + 12 hex of
+/// sha256(uid). A function of the identity that passes the IAM name rule.
 pub(crate) fn ext_name(head: &str, uid: &str) -> String {
     use sha2::{Digest, Sha256};
     let suffix = format!("-{}", &hex::encode(Sha256::digest(uid.as_bytes()))[..12]);
     let keep = crate::names::NAME_MAX_LEN.saturating_sub(suffix.chars().count());
-    let head: String = head.chars().take(keep).collect();
+    let mut safe = String::with_capacity(head.len());
+    for c in head.chars() {
+        let c = if crate::api::admin::users::is_user_name_char(c) {
+            c
+        } else {
+            '-'
+        };
+        if !(c == '-' && safe.ends_with('-')) {
+            safe.push(c);
+        }
+    }
+    let safe: String = safe.trim_matches('-').chars().take(keep).collect();
+    let head = match safe.trim_end_matches('-') {
+        "" | "." | ".." => "user",
+        h => h,
+    };
     format!("{head}{suffix}")
 }
 
@@ -2008,6 +2025,36 @@ mod tests {
     use std::path::PathBuf;
 
     const PASS: &str = "shared-key";
+
+    #[test]
+    fn ext_name_passes_the_iam_name_rule_for_any_display_name() {
+        let uid = "e-0123456789abcdef0123456789abcdef";
+        let tag = &ext_name("x", uid)[1..];
+        for (display, head) in [
+            ("a b c", "a-b-c"),
+            ("<b>x</b>", "b-x-b"),
+            ("  Jane   Doe ", "Jane-Doe"),
+            ("jane.doe@example.com", "jane.doe@example.com"),
+            ("$$", "user"),
+            ("", "user"),
+            ("日本", "user"),
+        ] {
+            let name = ext_name(display, uid);
+            assert_eq!(name, format!("{head}{tag}"), "display {display:?}");
+            assert_eq!(
+                crate::api::admin::users::user_name_error(&name),
+                None,
+                "{name}"
+            );
+        }
+        let long = ext_name(&"ab ".repeat(40), uid);
+        assert_eq!(
+            crate::api::admin::users::user_name_error(&long),
+            None,
+            "{long}"
+        );
+        assert!(long.ends_with(tag));
+    }
 
     fn perm(resource: &str) -> Permission {
         Permission {
