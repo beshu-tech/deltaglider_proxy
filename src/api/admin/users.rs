@@ -878,7 +878,8 @@ fn plan_bulk_enable(
 /// Pure but for the random secret: does this edit rotate the keys, and to
 /// what? It does when a secret is given, or an access key id that differs
 /// from the current one. A missing secret is generated, as `rotate-keys`
-/// does; the access key id keeps its current value when only a secret comes.
+/// does; the access key id keeps its current value when only a secret comes,
+/// except a stand-in key, which a generated one replaces.
 /// 400 for an access key id of an unusable format.
 fn plan_key_rotation(
     current_access_key_id: &str,
@@ -889,13 +890,19 @@ fn plan_key_rotation(
     if !changes_key && secret_access_key.is_none() {
         return Ok(None);
     }
-    let new_key = access_key_id.unwrap_or(current_access_key_id);
+    // A stand-in key signs nothing: a rotation that keeps it gets a new access key id.
+    let new_key = match access_key_id.unwrap_or(current_access_key_id) {
+        k if k == current_access_key_id && iam::keygen::is_stand_in_key(k) => {
+            iam::generate_access_key_id()
+        }
+        k => k.to_string(),
+    };
     let secret = secret_access_key
         .map(str::to_string)
         .unwrap_or_else(iam::generate_secret_access_key);
-    check_new_keys(new_key, &secret, Some(current_access_key_id))?;
+    check_new_keys(&new_key, &secret, Some(current_access_key_id))?;
     Ok(Some(KeyRotation {
-        access_key_id: new_key.to_string(),
+        access_key_id: new_key,
         secret_access_key: secret,
         old_access_key_id: current_access_key_id.to_string(),
     }))
@@ -1219,6 +1226,21 @@ mod tests {
         for bad in ["", "HAS SPACE", "AKé"] {
             assert!(plan(Some(bad), Some("s")).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_rotation_replaces_a_stand_in_key() {
+        let stand_in = "DISABLED-DUPLICATE-0123456789abcdef";
+        for ak in [None, Some(stand_in)] {
+            let r = plan_key_rotation(stand_in, ak, Some("given-secret-0001"))
+                .unwrap()
+                .unwrap();
+            assert!(!iam::keygen::is_stand_in_key(&r.access_key_id), "{ak:?}");
+            assert!(iam::keygen::access_key_id_is_valid_new(&r.access_key_id));
+            assert_eq!(r.old_access_key_id, stand_in);
+        }
+        // No key part: no rotation, the stand-in stays until an admin rotates.
+        assert_eq!(plan_key_rotation(stand_in, None, None).unwrap(), None);
     }
 
     fn perm(effect: &str, actions: &[&str], resources: &[&str], ip: Option<&str>) -> Permission {
