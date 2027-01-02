@@ -46,4 +46,6 @@ test('the Objects list names the keys that select and the key that undoes a dele
   expect(rows).toContainEqual({ keys: ['Space'], what: 'Select or Deselect the Row' });
   expect(rows).toContainEqual({ keys: ['Shift', '↑ ↓'], what: 'Extend the Selection' });
   expect(rows).toContainEqual({ keys: ['Ctrl', 'Z'], what: 'Undo a Delete' });
+  // R65-3: the action bar is the last tab stop, so the list names the key that reaches it.
+  expect(rows).toContainEqual({ keys: ['A'], what: 'Go to the Actions for the Selection' });
 });

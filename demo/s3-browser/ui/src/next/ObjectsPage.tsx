@@ -88,6 +88,7 @@ import { pageHeading } from '../pageTitle';
 import TruncatedName from '../components/TruncatedName';
 import { showText } from '../displayText';
 import { NextProxyDownNotice } from './ProxyDownNotice';
+import { isActionBarKey } from './shortcuts';
 
 declare module 'react-aria-components' {
   interface RouterConfig {
@@ -471,6 +472,14 @@ export default function ObjectsPage({
       if (isTextEntry(e.target)) return;
       // A menu, a dialog or an AntD layer handles its own Esc.
       if (document.querySelector('.kit-popover, .kit-scrim, .ant-modal-root .ant-modal') !== null) return;
+      if (selectionMode && isActionBarKey(e)) {
+        const first = document.querySelector<HTMLElement>('.kit-actionbar button:not([disabled]):not([aria-disabled="true"])') ?? document.querySelector<HTMLElement>('.kit-actionbar button');
+        if (first) {
+          e.preventDefault();
+          first.focus();
+        }
+        return;
+      }
       if (e.key === '/' && folderActions && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         // The search view has its own field: `/` goes there.

@@ -754,6 +754,7 @@ test('Objects screen: every key the shortcuts dialog lists works', async ({ page
     'Select or Deselect the Row',
     'Extend the Selection',
     'Select All Rows',
+    'Go to the Actions for the Selection',
     'Undo a Delete',
     'Leave Selection, Close Details, or Go Up',
   ]);
@@ -808,6 +809,9 @@ test('Objects screen: every key the shortcuts dialog lists works', async ({ page
   await expect.poll(cursor).toBe(keys[2]);
   await page.keyboard.press('Space');
   await expect(page.getByText('3 Selected')).toBeVisible();
+  // A moves focus to the actions of the selection.
+  await page.keyboard.press('a');
+  await expect(page.getByRole('toolbar', { name: 'Actions for Selection' }).getByRole('button', { name: 'Download' })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(page.getByText('3 Selected')).toBeHidden();
   // Ctrl+Z undoes a delete while its toast shows (the job answers are stubbed, so no object goes).

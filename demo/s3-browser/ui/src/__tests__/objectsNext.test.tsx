@@ -271,6 +271,26 @@ test('Esc on a checked row box leaves selection mode (a box is not a text field)
   expect(clearSelection).toHaveBeenCalled();
 });
 
+// R65-3: the action bar is the last tab stop, so a key moves focus to it.
+test('the A key moves focus from a row to the actions of the selection', async () => {
+  show(DELETER, false, { objects: THREE, selectedKeys: new Set([objectRowKey('b.txt')]) });
+  await screen.findByRole('checkbox', { name: 'Select b.txt' });
+  const user = userEvent.setup();
+  act(() => nameOf('b.txt').focus());
+  await user.keyboard('a');
+  const bar = screen.getByRole('toolbar', { name: 'Actions for Selection' });
+  await vi.waitFor(() => expect(bar.contains(document.activeElement)).toBe(true));
+  expect(document.activeElement).toBe(within(bar).getByRole('button', { name: 'Download' }));
+});
+
+test('the A key does nothing when no row is selected', async () => {
+  show(DELETER, false, { objects: THREE });
+  await screen.findByRole('button', { name: 'b.txt Menu' });
+  act(() => nameOf('b.txt').focus());
+  await userEvent.setup().keyboard('a');
+  expect(document.activeElement).toBe(nameOf('b.txt'));
+});
+
 const started = (body: Partial<{ not_before: number }> = { not_before: 2_000_000_000 }) => json({ job_id: 7, id: 'maintenance:7', ...body }, 202);
 const deleteStarts = () => http.calls.filter((c: RecordedRequest) => c.method === 'POST' && c.path === '/_/api/admin/jobs');
 const cancels = () => http.calls.filter((c: RecordedRequest) => c.path === '/_/api/admin/objects/jobs/7/cancel');
