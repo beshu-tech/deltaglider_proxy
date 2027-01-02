@@ -128,7 +128,10 @@ where
             super::SyncPush::Uploaded => (true, true),
             // Failed pushes are queued (mark_needs_upload) — the poll flush
             // still delivers, so a convergence bound exists.
-            super::SyncPush::Failed(_) => (false, true),
+            super::SyncPush::Failed(e) => {
+                tracing::warn!("revoke: config sync push failed (parked for the poll): {e}");
+                (false, true)
+            }
             // No sync path at all: disabled, or blocked by a mismatch
             // incident (nothing flushes until recovery) — no bound.
             super::SyncPush::Disabled | super::SyncPush::BlockedMismatch => (false, false),

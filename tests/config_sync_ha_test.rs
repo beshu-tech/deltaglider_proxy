@@ -931,26 +931,63 @@ async fn ha_concurrent_creates_on_two_nodes_both_survive() {
     }
 }
 
-/// R60-2: MinIO answers 404 to `If-Match` on a deleted synced copy. The node writes no
-/// new copy and says why; after the object is put back, its parked change lands.
-#[tokio::test]
-async fn ha_node_waits_for_a_deleted_synced_copy_to_come_back() {
-    skip_unless_minio!();
+/// A node whose synced copy was deleted, and the copy's last version.
+struct ParkedNode {
+    server: TestServer,
+    admin: reqwest::Client,
+    sync_key: String,
+    last_version: bytes::Bytes,
+    names: Vec<String>,
+}
 
-    let sync_key = unique_config_sync_object_key();
-    let build = |key: &'static str, secret: &'static str| {
-        TestServer::builder()
-            .auth(key, secret)
-            .s3_endpoint(&minio_endpoint_url())
+impl ParkedNode {
+    async fn sync_status(&self) -> serde_json::Value {
+        self.admin
+            .get(format!(
+                "{}/_/api/admin/config/sync",
+                self.server.endpoint()
+            ))
+            .send()
+            .await
+            .unwrap()
+            .json::<serde_json::Value>()
+            .await
+            .unwrap()
+    }
+
+    /// The operator puts the deleted object back.
+    async fn put_back(&self) {
+        common::minio_client()
+            .await
+            .put_object()
             .bucket(MINIO_BUCKET)
-            .config_sync_bucket(MINIO_BUCKET)
-            .config_sync_object_key(&sync_key)
-            .build()
-    };
-    let a = build("HAKEY-GONE-A", "HASECRET-GONE-A-1234567890").await;
-    let admin_a = admin_http_client(&a.endpoint()).await;
-    let first = unique_user_name("gone-1");
-    create_user(&admin_a, &a.endpoint(), &first).await;
+            .key(&self.sync_key)
+            .body(self.last_version.clone().into())
+            .send()
+            .await
+            .unwrap();
+    }
+}
+
+fn gone_node(sync_key: &str, key: &'static str, secret: &'static str) -> common::TestServerBuilder {
+    TestServer::builder()
+        .auth(key, secret)
+        .s3_endpoint(&minio_endpoint_url())
+        .bucket(MINIO_BUCKET)
+        .config_sync_bucket(MINIO_BUCKET)
+        .config_sync_object_key(sync_key)
+}
+
+/// R60-2: MinIO answers 404 to `If-Match` on a deleted synced copy. The node writes no
+/// new copy and parks its change, and says why.
+async fn park_behind_a_deleted_copy(prefix: &str) -> ParkedNode {
+    let sync_key = unique_config_sync_object_key();
+    let server = gone_node(&sync_key, "HAKEY-GONE-A", "HASECRET-GONE-A-1234567890")
+        .build()
+        .await;
+    let admin = admin_http_client(&server.endpoint()).await;
+    let first = unique_user_name(&format!("{prefix}-1"));
+    create_user(&admin, &server.endpoint(), &first).await;
     wait_for_sync_object(&sync_key).await;
     let s3 = common::minio_client().await;
     let last_version = s3
@@ -972,21 +1009,18 @@ async fn ha_node_waits_for_a_deleted_synced_copy_to_come_back() {
         .await
         .unwrap();
 
-    let second = unique_user_name("gone-2");
-    create_user(&admin_a, &a.endpoint(), &second).await;
-    let sync_status = || async {
-        admin_a
-            .get(format!("{}/_/api/admin/config/sync", a.endpoint()))
-            .send()
-            .await
-            .unwrap()
-            .json::<serde_json::Value>()
-            .await
-            .unwrap()
+    let second = unique_user_name(&format!("{prefix}-2"));
+    create_user(&admin, &server.endpoint(), &second).await;
+    let node = ParkedNode {
+        server,
+        admin,
+        sync_key,
+        last_version,
+        names: vec![first, second],
     };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let status = loop {
-        let status = sync_status().await;
+        let status = node.sync_status().await;
         if status["push_error"].is_string() || std::time::Instant::now() >= deadline {
             break status;
         }
@@ -997,39 +1031,78 @@ async fn ha_node_waits_for_a_deleted_synced_copy_to_come_back() {
         error.contains("is not in the sync bucket") && error.contains("HTTP 404 NoSuchKey"),
         "{status}"
     );
+    assert_eq!(status["pending_upload"], true, "{status}");
     assert!(
         s3.head_object()
             .bucket(MINIO_BUCKET)
-            .key(&sync_key)
+            .key(&node.sync_key)
             .send()
             .await
             .is_err(),
         "no new copy"
     );
+    node
+}
 
-    // The operator puts the object back; the parked change lands at the next upload.
-    s3.put_object()
-        .bucket(MINIO_BUCKET)
-        .key(&sync_key)
-        .body(last_version.into())
+/// R61-6: after the object is put back, Sync Now lands the parked change before it answers.
+#[tokio::test]
+async fn ha_node_waits_for_a_deleted_synced_copy_to_come_back() {
+    skip_unless_minio!();
+
+    let mut node = park_behind_a_deleted_copy("gone").await;
+    node.put_back().await;
+    let r = node
+        .admin
+        .post(format!(
+            "{}/_/api/admin/config/sync-now",
+            node.server.endpoint()
+        ))
         .send()
         .await
         .unwrap();
+    assert!(r.status().is_success(), "{}", r.text().await.unwrap());
+    let status = node.sync_status().await;
+    assert_eq!(status["pending_upload"], false, "{status}");
+    assert!(status["push_error"].is_null(), "{status}");
+    assert_eq!(status["healthy"], true, "{status}");
+
     let third = unique_user_name("gone-3");
-    create_user(&admin_a, &a.endpoint(), &third).await;
+    create_user(&node.admin, &node.server.endpoint(), &third).await;
+    node.names.push(third);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while !sync_status().await["push_error"].is_null() {
+    while !node.sync_status().await["push_error"].is_null() {
         assert!(
             std::time::Instant::now() < deadline,
             "{}",
-            sync_status().await
+            node.sync_status().await
         );
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    let b = build("HAKEY-GONE-B", "HASECRET-GONE-B-1234567890").await;
+    let b = gone_node(&node.sync_key, "HAKEY-GONE-B", "HASECRET-GONE-B-1234567890")
+        .build()
+        .await;
     let admin_b = admin_http_client(&b.endpoint()).await;
     let names = user_names(&admin_b, &b.endpoint()).await;
-    for name in [&first, &second, &third] {
+    for name in &node.names {
         assert!(names.contains(name), "B pulls {name}: {names:?}");
+    }
+}
+
+/// R61-6: a parked node polls soon (not at the 5-minute tick), so the change lands
+/// shortly after the object is put back, with no admin request.
+#[tokio::test]
+async fn ha_parked_change_lands_soon_after_the_copy_is_put_back() {
+    skip_unless_minio!();
+
+    let node = park_behind_a_deleted_copy("back").await;
+    node.put_back().await;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let status = node.sync_status().await;
+        if status["pending_upload"] == false && status["push_error"].is_null() {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{status}");
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
 }

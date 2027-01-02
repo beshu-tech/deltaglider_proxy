@@ -292,6 +292,8 @@ pub struct ConfigDbSync {
     db_keys: crate::config_db::ConfigDbKeys,
     /// Set when an upload exhausted its retries; the periodic poll flushes it.
     needs_upload: AtomicBool,
+    /// Wakes the periodic sync when an upload is parked ([`run_poll_loop`]).
+    park_wake: tokio::sync::Notify,
     /// Serialises this node's own uploads. Two concurrent same-node uploads
     /// (e.g. create-user X then create-user Y in quick succession) each
     /// tokio::spawn `upload_with_reconcile`; without this, they read the DB
@@ -378,6 +380,7 @@ impl ConfigDbSync {
             local_path,
             db_keys,
             needs_upload: AtomicBool::new(pending.is_some()),
+            park_wake: tokio::sync::Notify::new(),
             upload_lock: tokio::sync::Mutex::new(()),
             health: parking_lot::Mutex::new(SyncHealth::default()),
             status: Default::default(),
@@ -506,6 +509,15 @@ impl ConfigDbSync {
             .ok_or(UploadError::NoCopyKnown)
     }
 
+    /// Can an upload land now? No while the copy is gone and `put_condition` asks for it.
+    async fn upload_can_land(&self) -> bool {
+        match self.copy_exists().await {
+            Ok(false) => matches!(self.put_condition().await, Ok(PutCondition::Create(_))),
+            // Present, or unknown: the upload itself reports the error.
+            Ok(true) | Err(_) => true,
+        }
+    }
+
     /// Is the synced object in the bucket? (One HEAD.)
     async fn copy_exists(&self) -> Result<bool, String> {
         crate::storage::BACKEND_HEAD_REQUESTS.inc();
@@ -542,6 +554,7 @@ impl ConfigDbSync {
     /// drop the change: the boot flushes it instead of downloading over it.
     pub async fn mark_needs_upload(&self) {
         self.needs_upload.store(true, Ordering::SeqCst);
+        self.park_wake.notify_one();
         self.publish_health();
         let marker = PendingUpload {
             base_etag: self.last_etag.read().await.clone(),
@@ -561,8 +574,8 @@ impl ConfigDbSync {
         self.needs_upload.load(Ordering::SeqCst)
     }
 
-    /// Consume the pending-upload flag (the poll flush claims the work).
-    pub fn take_needs_upload(&self) -> bool {
+    /// Clear the park: only a successful upload (it carries every change) calls it.
+    fn clear_pending_upload(&self) -> bool {
         let taken = self.needs_upload.swap(false, Ordering::SeqCst);
         if taken {
             let _ = std::fs::remove_file(pending_marker_path(&self.local_path));
@@ -2005,6 +2018,7 @@ pub async fn upload_with_reconcile(
                         sync.raise_generation_floor(generation).await;
                     }
                 }
+                sync.clear_pending_upload();
                 sync.record_push(Ok(()));
                 return Ok(());
             }
@@ -2115,12 +2129,10 @@ pub enum PollWait {
     Backoff(std::time::Duration),
 }
 
-/// THE wait of the periodic sync (pure). While no sync confirmed the IAM
-/// database the S3 API refuses its users, so the next round comes after
-/// 5 s, doubling to 60 s (`rounds` counts the unconfirmed rounds so far,
-/// from 1), not after the 5-minute tick.
-pub fn poll_wait(confirmed: bool, rounds: u32) -> PollWait {
-    if confirmed {
+/// THE wait of the periodic sync (pure): the 5-minute tick once `settled` (IAM confirmed,
+/// no parked upload), else 5 s doubling to 60 s (`rounds` = unsettled rounds, from 1).
+pub fn poll_wait(settled: bool, rounds: u32) -> PollWait {
+    if settled {
         PollWait::Tick
     } else {
         PollWait::Backoff(crate::coordination::atomicity::unknown_recheck_delay(
@@ -2130,9 +2142,9 @@ pub fn poll_wait(confirmed: bool, rounds: u32) -> PollWait {
 }
 
 /// One round of the periodic sync: pull and merge, then flush an upload
-/// that exhausted its retries earlier (a parked revocation or mutation
-/// must not wait for the next admin action). A pull that ends well
-/// confirms the IAM database in the process status.
+/// that exhausted its retries earlier ([`flush_owed_upload`]; a parked
+/// revocation or mutation must not wait for the next admin action). A pull
+/// that ends well confirms the IAM database in the process status.
 pub async fn poll_round(
     sync: &ConfigDbSync,
     config_db: &Option<Arc<Mutex<ConfigDb>>>,
@@ -2159,21 +2171,100 @@ pub async fn poll_round(
             sync.bucket, e
         ),
     }
-    if sync.take_needs_upload() {
-        if let Err(e) = upload_with_reconcile(
+    flush_owed_upload(
+        sync,
+        config_db,
+        db_key,
+        iam_state,
+        external_auth,
+        sessions,
+        "poll flush",
+    )
+    .await;
+}
+
+/// How [`flush_owed_upload`] ended.
+#[derive(Debug)]
+pub enum Flush {
+    /// No upload is parked.
+    NotOwed,
+    /// The synced copy is gone and only a first copy could be created: the park stays.
+    CopyGone,
+    /// The running worker uploads it after its current upload.
+    Queued,
+    /// This call ran the worker; the result of its last upload.
+    Ran(Result<(), UploadError>),
+}
+
+/// THE flush of a parked upload: through the node's one upload worker
+/// ([`ConfigDbSync::trigger_upload`]), never a second writer. The park stays
+/// until an upload succeeds.
+#[allow(clippy::too_many_arguments)]
+pub async fn flush_owed_upload(
+    sync: &ConfigDbSync,
+    config_db: &Option<Arc<Mutex<ConfigDb>>>,
+    db_key: &str,
+    iam_state: &SharedIamState,
+    external_auth: &Option<Arc<ExternalAuthManager>>,
+    sessions: Option<&Arc<crate::session::SessionStore>>,
+    context: &str,
+) -> Flush {
+    if !sync.has_pending_upload() {
+        return Flush::NotOwed;
+    }
+    // While the copy is gone, a PUT of the whole DB can only fail: send none.
+    if !sync.upload_can_land().await {
+        sync.record_push(Err(copy_gone_text(&sync.bucket, &sync.object_key, None)));
+        return Flush::CopyGone;
+    }
+    match sync.trigger_upload() {
+        None => Flush::Queued,
+        Some(worker) => Flush::Ran(
+            run_upload_worker(
+                worker,
+                sync,
+                config_db,
+                db_key,
+                iam_state,
+                external_auth,
+                sessions,
+                context,
+            )
+            .await,
+        ),
+    }
+}
+
+/// THE loop of the one upload worker: one upload per batch of recorded changes.
+/// Returns the result of the last upload.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_upload_worker(
+    mut worker: upload_coalescer::UploadWorker,
+    sync: &ConfigDbSync,
+    config_db: &Option<Arc<Mutex<ConfigDb>>>,
+    db_key: &str,
+    iam_state: &SharedIamState,
+    external_auth: &Option<Arc<ExternalAuthManager>>,
+    sessions: Option<&Arc<crate::session::SessionStore>>,
+    context: &str,
+) -> Result<(), UploadError> {
+    let mut last = Ok(());
+    while worker.upload_again() {
+        last = upload_with_reconcile(
             sync,
             config_db,
             db_key,
             iam_state,
             external_auth,
             sessions,
-            "poll flush",
+            context,
         )
-        .await
-        {
-            warn!("Config DB S3 sync poll: pending upload flush failed: {}", e);
+        .await;
+        if let Err(e) = &last {
+            warn!("Config DB S3 sync ({context}): upload failed: {e}");
         }
     }
+    last
 }
 
 /// THE periodic sync: for ever, wait ([`poll_wait`]), then one round
@@ -2195,14 +2286,15 @@ pub async fn run_poll_loop(
     tick.tick().await;
     let mut rounds: u32 = 0;
     loop {
-        rounds = if sync.iam_confirmed() {
-            0
-        } else {
-            rounds.saturating_add(1)
-        };
-        match poll_wait(sync.iam_confirmed(), rounds) {
+        let settled = sync.iam_confirmed() && !sync.has_pending_upload();
+        rounds = if settled { 0 } else { rounds.saturating_add(1) };
+        match poll_wait(settled, rounds) {
             PollWait::Tick => {
-                tick.tick().await;
+                tokio::select! {
+                    _ = tick.tick() => {}
+                    // A new park ends the tick wait: the backoff polls for the copy.
+                    _ = sync.park_wake.notified() => continue,
+                }
             }
             PollWait::Backoff(wait) => tokio::time::sleep(wait).await,
         }
@@ -3409,7 +3501,7 @@ mod tests {
         assert!(!s.healthy, "a push error and a park stay visible");
         assert!(s.pending_upload);
 
-        assert!(sync.take_needs_upload());
+        assert!(sync.clear_pending_upload());
         sync.record_push(Ok(()));
         let s = sync.status();
         assert!(s.healthy && s.last_push_ok_at.is_some() && s.push_error.is_none());
@@ -3465,8 +3557,8 @@ mod tests {
             Some("\"base\""),
             "the base ETag must come back, or the flush 412s and loses the change"
         );
-        assert!(restarted.take_needs_upload());
-        assert!(!restarted.has_pending_upload(), "take clears the park");
+        assert!(restarted.clear_pending_upload());
+        assert!(!restarted.has_pending_upload(), "an upload clears the park");
         drop(restarted);
         let again = ConfigDbSync::new(
             &dead_s3_backend(),
@@ -3479,7 +3571,7 @@ mod tests {
         .unwrap();
         assert!(
             !again.has_pending_upload(),
-            "a taken park must not come back"
+            "a cleared park must not come back"
         );
     }
 
@@ -4614,6 +4706,13 @@ mod tests {
         let restarted = fake_sync(&endpoint, "b", &db_path, &key, &jobs).await;
         poll_round(&restarted, &db, &key, &iam, &None, None).await;
         assert!(restarted.has_pending_upload(), "still parked");
+        let error = restarted.status().push_error.unwrap_or_default();
+        assert!(error.contains("put the deleted object back"), "{error}");
+        // While the copy is gone, a flush sends no PUT of the DB.
+        assert!(matches!(
+            flush_owed_upload(&restarted, &db, &key, &iam, &None, None, "test").await,
+            Flush::CopyGone
+        ));
         assert_eq!(
             fake.stored_count("b/k.db"),
             0,

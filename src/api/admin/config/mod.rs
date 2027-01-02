@@ -975,9 +975,8 @@ where
 //   - Integration tests need a deterministic barrier (same spirit as
 //     the `iam` counter of /versions — poll instead of sleep).
 //
-// Only pulls (downloads newer state), never pushes. The push side is
-// triggered automatically by every IAM mutation via
-// `trigger_config_sync`.
+// Pulls, then flushes a parked upload through the one upload worker
+// (`flush_owed_upload`); each IAM mutation pushes via `trigger_config_sync`.
 
 #[derive(Serialize)]
 pub struct SyncNowResponse {
@@ -990,7 +989,8 @@ pub struct SyncNowResponse {
 }
 
 /// POST /api/admin/config/sync-now — force an immediate pull from the
-/// config-sync S3 bucket and reopen the IAM database if newer.
+/// config-sync S3 bucket and reopen the IAM database if newer, then upload a
+/// parked change.
 ///
 /// Returns 404 when `config_sync_bucket` is not configured (this
 /// instance isn't part of a sync group). With sync configured: 200 when
@@ -1016,7 +1016,30 @@ pub async fn sync_now(
     if let Err(e) = &outcome {
         tracing::warn!("sync-now failed: {e}");
     }
-    let (code, body) = sync_now_reply(outcome, sync.status().pull_error);
+    // A bucket that cannot be read takes no upload either; the poll retries.
+    let flush = if state.config_db_mismatch || outcome.is_err() {
+        crate::config_db_sync::Flush::NotOwed
+    } else {
+        crate::config_db_sync::flush_owed_upload(
+            sync,
+            &state.config_db,
+            sync.db_key(),
+            &state.iam_state,
+            &state.external_auth,
+            Some(&state.sessions),
+            "sync-now endpoint",
+        )
+        .await
+    };
+    let status = sync.status();
+    let (code, mut body) = sync_now_reply(outcome, status.pull_error);
+    if let (
+        crate::config_db_sync::Flush::Ran(Err(_)) | crate::config_db_sync::Flush::CopyGone,
+        Some(e),
+    ) = (flush, status.push_error)
+    {
+        body.status = format!("{}. The parked change was not uploaded: {e}", body.status);
+    }
     Ok((code, Json(body)))
 }
 

@@ -6,7 +6,7 @@ use deltaglider_proxy::api::handlers::AppState;
 use deltaglider_proxy::background::spawn_supervised;
 use deltaglider_proxy::config::{BackendConfig, Config};
 use deltaglider_proxy::config_db::job_store::RuleKind;
-use deltaglider_proxy::config_db_sync::ConfigDbSync;
+use deltaglider_proxy::config_db_sync::{flush_owed_upload, ConfigDbSync, Flush};
 use deltaglider_proxy::iam::{IamState, SharedIamState};
 use deltaglider_proxy::metrics::Metrics;
 use std::io::IsTerminal;
@@ -2017,8 +2017,8 @@ pub async fn init_config_sync(
 
     // An upload parked before the restart goes FIRST: downloading would merge
     // the remote copy over the local change it carries.
-    if sync.take_needs_upload() {
-        match deltaglider_proxy::config_db_sync::upload_with_reconcile(
+    if sync.has_pending_upload() {
+        match flush_owed_upload(
             &sync,
             config_db,
             db_keys.primary.expose(),
@@ -2029,8 +2029,14 @@ pub async fn init_config_sync(
         )
         .await
         {
-            Ok(()) => info!("Config DB S3 sync: parked upload flushed at startup"),
-            Err(e) => warn!("Config DB S3 sync: parked upload flush failed (stays parked): {e}"),
+            Flush::Ran(Ok(())) => info!("Config DB S3 sync: parked upload flushed at startup"),
+            Flush::Ran(Err(e)) => {
+                warn!("Config DB S3 sync: parked upload flush failed (stays parked): {e}")
+            }
+            Flush::CopyGone => {
+                warn!("Config DB S3 sync: the synced copy is gone; the parked upload waits for it")
+            }
+            Flush::NotOwed | Flush::Queued => {}
         }
         return Some(sync);
     }
@@ -2058,21 +2064,24 @@ pub async fn init_config_sync(
     // A synced copy under an old key (rotation) merged above and
     // queued its re-upload: do it now, not at the first poll tick, so the
     // bucket leaves the old key while the peers still accept it.
-    if sync.take_needs_upload() {
-        match deltaglider_proxy::config_db_sync::upload_with_reconcile(
-            &sync,
-            config_db,
-            db_keys.primary.expose(),
-            iam_state,
-            external_auth,
-            Some(sessions),
-            "startup re-encrypt",
-        )
-        .await
-        {
-            Ok(()) => info!("Config DB S3 sync: synced copy re-encrypted with the config DB key"),
-            Err(e) => warn!("Config DB S3 sync: re-encrypt upload failed (stays parked): {e}"),
+    match flush_owed_upload(
+        &sync,
+        config_db,
+        db_keys.primary.expose(),
+        iam_state,
+        external_auth,
+        Some(sessions),
+        "startup re-encrypt",
+    )
+    .await
+    {
+        Flush::Ran(Ok(())) => {
+            info!("Config DB S3 sync: synced copy re-encrypted with the config DB key")
         }
+        Flush::Ran(Err(e)) => {
+            warn!("Config DB S3 sync: re-encrypt upload failed (stays parked): {e}")
+        }
+        Flush::NotOwed | Flush::Queued | Flush::CopyGone => {}
     }
 
     Some(sync)

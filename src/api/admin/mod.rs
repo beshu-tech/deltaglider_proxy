@@ -355,16 +355,22 @@ pub(crate) fn trigger_config_sync(state: &Arc<AdminState>) {
         return;
     };
     // A running worker uploads this change after its current upload.
-    let Some(mut worker) = sync.trigger_upload() else {
+    let Some(worker) = sync.trigger_upload() else {
         return;
     };
-    let state = Arc::clone(state);
+    let (state, sync) = (Arc::clone(state), Arc::clone(sync));
     tokio::spawn(async move {
-        while worker.upload_again() {
-            if let SyncPush::Failed(e) = push_config_sync_now(&state).await {
-                tracing::warn!("Config DB S3 sync upload failed: {}", e);
-            }
-        }
+        let _ = crate::config_db_sync::run_upload_worker(
+            worker,
+            &sync,
+            &state.config_db,
+            sync.db_key(),
+            &state.iam_state,
+            &state.external_auth,
+            Some(&state.sessions),
+            "admin push",
+        )
+        .await;
     });
 }
 
