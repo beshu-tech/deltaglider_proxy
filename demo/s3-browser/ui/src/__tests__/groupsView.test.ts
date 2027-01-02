@@ -103,3 +103,9 @@ describe('members from a mapping rule count', () => {
     expect(visibleGroups([SSO, OPS], '', { column: 'members', order: 'descend' }, mapped).map((g) => g.name)).toEqual(['sso-ro', 'ops']);
   });
 });
+
+test('R63-1 Delete Group counts and names the members a mapping rule gives', () => {
+  const users = [user(11, 'alice', { mapped_group_ids: [9] }), user(12, 'bob', { mapped_group_ids: [9] }), user(13, 'carol', { group_ids: [9] }), user(14, 'dan')];
+  expect(deleteGroupText(group(9, 'sso-ro'), [], users)).toBe('Its 3 members lose the rules of this group: carol, alice, bob (2 from a sign-in mapping rule). This cannot be undone');
+  expect(deleteGroupText(group(9, 'sso-ro', { member_ids: [14] }), [], users.slice(0, 2).concat(users[3]))).toBe('Its 3 members lose the rules of this group: dan, alice, bob (2 from a sign-in mapping rule). This cannot be undone');
+});

@@ -99,6 +99,8 @@ test('group page: Delete Group after another admin added a member is refused, th
   const user = userEvent.setup();
   const navigate = vi.fn();
   store.group = { ...store.group, member_ids: [] };
+  // The proxy lists a membership on both sides: a group with no members is in no user's group_ids.
+  store.users = [u(3, 'ci-uploader', true, []), DANA, EVE];
   screenOf(<GroupDetail name="engineering" navigate={navigate} onSessionExpired={vi.fn()} />);
   await user.click(await screen.findByRole('button', { name: 'Delete Group…' }));
   const dialog = await screen.findByRole('alertdialog', { name: 'Delete Group engineering?' });

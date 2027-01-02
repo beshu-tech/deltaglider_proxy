@@ -40,8 +40,9 @@ import { IAM_DIRTY_KEYS, confirmDiscardEdits, useDirtyFlag, useFormBaseline } fr
 import { useApplyHandler } from '../useDirtySection';
 import { confirmDialog } from '../confirmDialog';
 import { deleteGroupText } from '../next/groupsView';
+import { memberCount } from '../next/usersView';
 import { confirmCascade, type Confirmed } from '../queries/rowWrites';
-import { numericCompare } from '../utils';
+import { numericCompare, quantity as plural } from '../utils';
 import IconButton from './IconButton';
 
 const { Text, Title } = Typography;
@@ -281,7 +282,7 @@ export default function GroupsPanel({ onSessionExpired, onSavingChange, initialG
           </div>
           <div style={{ marginLeft: 24, marginTop: 2 }}>
             <Text type="secondary" style={{ fontSize: 11 }}>
-              {group.member_ids.length} member{group.member_ids.length !== 1 ? 's' : ''}
+              {plural(memberCount(group, users), 'member')}
               {' · '}
               {groupPermissionSummary(group)}
             </Text>

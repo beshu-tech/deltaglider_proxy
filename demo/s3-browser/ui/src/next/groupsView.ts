@@ -88,11 +88,19 @@ export function renameError(name: string, group: Pick<IamGroup, 'id' | 'name'>, 
   return groups.some((g) => g.id !== group.id && g.name === next) ? 'A group with this name exists' : null;
 }
 
-/** The body of Delete Group: what the members lose (named when `users` is read), then the rows that go with it (`cascadeSentences`). */
-export function deleteGroupText(group: Pick<IamGroup, 'member_ids'>, cascade: readonly string[] = [], users?: readonly Pick<IamUser, 'id' | 'name'>[]): string {
-  const n = group.member_ids.length;
-  const named = users ? `: ${listed(group.member_ids.map((id) => users.find((u) => u.id === id)?.name ?? `user ${id}`))}` : '';
-  const members = n === 0 ? 'The group has no members' : `Its ${plural(n, 'member')} ${n === 1 ? 'loses' : 'lose'} the rules of this group${named}`;
+/** The body of Delete Group: what the members lose (named when `users` is read; a mapping rule's members count), then the rows that go with it (`cascadeSentences`). */
+export function deleteGroupText(
+  group: Pick<IamGroup, 'id' | 'member_ids'>,
+  cascade: readonly string[] = [],
+  users?: readonly Pick<IamUser, 'id' | 'name' | 'group_ids' | 'mapped_group_ids'>[],
+): string {
+  const given = [...new Set([...group.member_ids, ...(users ?? []).filter((u) => (u.group_ids ?? []).includes(group.id)).map((u) => u.id)])];
+  const mapped = (users ?? []).filter((u) => !given.includes(u.id) && (u.mapped_group_ids ?? []).includes(group.id)).map((u) => u.id);
+  const ids = [...given, ...mapped];
+  const n = ids.length;
+  const named = users ? `: ${listed(ids.map((id) => users.find((u) => u.id === id)?.name ?? `user ${id}`))}` : '';
+  const fromRule = mapped.length > 0 ? ` (${mapped.length} from a sign-in mapping rule)` : '';
+  const members = n === 0 ? 'The group has no members' : `Its ${plural(n, 'member')} ${n === 1 ? 'loses' : 'lose'} the rules of this group${named}${fromRule}`;
   return [members, ...cascade, 'This cannot be undone'].join('. ');
 }
 
