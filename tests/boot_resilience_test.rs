@@ -55,6 +55,17 @@ async fn an_unreachable_coordination_bucket_does_not_stop_the_boot() {
     assert_eq!(body["iam_sync"], "unconfirmed", "{body}");
 }
 
+/// A sign-in refused while the IAM database is unconfirmed: 503 with the code and sentence of the wait.
+async fn assert_users_not_loaded(refused: reqwest::Response) {
+    assert_eq!(refused.status().as_u16(), 503);
+    let body: serde_json::Value = refused.json().await.unwrap();
+    assert_eq!(body["error"], "users_not_loaded", "{body}");
+    assert_eq!(
+        body["message"], "The proxy is still loading its users. Try again in a moment.",
+        "{body}"
+    );
+}
+
 /// A node that restarts while the coordination store is down cannot tell
 /// whether its local IAM database is current. It answers `503` to the logins
 /// that the database would judge and is not ready; the operator override
@@ -123,7 +134,7 @@ async fn a_restart_during_a_sync_outage_refuses_iam_logins_until_the_override() 
         .send()
         .await
         .unwrap();
-    assert_eq!(refused.status().as_u16(), 503);
+    assert_users_not_loaded(refused).await;
     let refused = fresh()
         .post(format!("{ep}/_/api/admin/session/browser-connect"))
         .json(&serde_json::json!({
@@ -134,7 +145,7 @@ async fn a_restart_during_a_sync_outage_refuses_iam_logins_until_the_override() 
         .send()
         .await
         .unwrap();
-    assert_eq!(refused.status().as_u16(), 503);
+    assert_users_not_loaded(refused).await;
 
     // The operator accepts the local copy.
     let mut served = outage.to_vec();

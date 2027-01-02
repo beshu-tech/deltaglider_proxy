@@ -1129,9 +1129,9 @@ pub async fn resolve_iam_identity(
     .await?;
 
     let iam_state = state.iam_state.load();
-    let Ok(iam_view) = state.credential_view(&iam_state) else {
-        return Err(StatusCode::SERVICE_UNAVAILABLE.into());
-    };
+    let iam_view = state
+        .credential_view(&iam_state)
+        .map_err(|_| users_not_loaded())?;
     let Some(user) = (match iam_view {
         IamState::Iam(index) => index.get(&body.access_key_id).cloned(),
         _ => None,
@@ -1260,9 +1260,9 @@ pub async fn login_as(
     // access_key_id without any rate limit. The account dimension is
     // the AKID being attempted.
     let iam_state = state.iam_state.load();
-    let Ok(iam_view) = state.credential_view(&iam_state) else {
-        return Err(StatusCode::SERVICE_UNAVAILABLE.into());
-    };
+    let iam_view = state
+        .credential_view(&iam_state)
+        .map_err(|_| users_not_loaded())?;
     let known =
         matches!(iam_view, IamState::Iam(index) if index.get(&body.access_key_id).is_some());
     let guard = crate::rate_limiter::RateLimitGuard::enter_with_account(
@@ -1384,9 +1384,9 @@ pub async fn browser_session_connect(
     let iam_state = state.iam_state.load();
     let access_key_id = body.access_key_id.trim();
     let secret_access_key = body.secret_access_key.as_str();
-    let Ok(iam_view) = state.credential_view(&iam_state) else {
-        return Err(StatusCode::SERVICE_UNAVAILABLE.into());
-    };
+    let iam_view = state
+        .credential_view(&iam_state)
+        .map_err(|_| users_not_loaded())?;
 
     // IAM multi-user only: legacy/bootstrap use the password connect path; open mode is separate.
     let IamState::Iam(index) = iam_view else {
@@ -1565,11 +1565,16 @@ fn admin_route_refusal(state: &AdminState, token: &str, client_ip: Option<IpAddr
             admin_address_not_allowed()
         }
         Ok(_) => not_admin(),
-        Err(_) => AdminError::unavailable_coded(
-            "users_not_loaded",
-            "The proxy is still loading its users. Try again in a moment.",
-        ),
+        Err(_) => users_not_loaded(),
     }
+}
+
+/// 503 `users_not_loaded`: no sync confirmed the IAM database yet, so no IAM user is judged.
+fn users_not_loaded() -> AdminError {
+    AdminError::unavailable_coded(
+        "users_not_loaded",
+        "The proxy is still loading its users. Try again in a moment.",
+    )
 }
 
 /// 403 `{"error": "not_admin"}`: an admin session whose user was demoted or disabled.
