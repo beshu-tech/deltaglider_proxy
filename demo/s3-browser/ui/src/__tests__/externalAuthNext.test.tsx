@@ -127,6 +127,7 @@ test('a rule whose expression the server refuses says so at the Value field, in 
   const dialog = await screen.findByRole('dialog', { name: 'Add Rule' });
   await user.selectOptions(within(dialog).getByRole('combobox', { name: 'Match' }), 'Email regular expression');
   await user.type(within(dialog).getByRole('textbox', { name: 'Value' }), '([[unclosed');
+  await user.selectOptions(within(dialog).getByRole('combobox', { name: 'Group' }), 'engineering');
   await user.click(within(dialog).getByRole('button', { name: 'Add Rule' }));
   const value = within(dialog).getByRole('textbox', { name: 'Value' });
   expect(await within(dialog).findByText('This is not a valid regular expression')).toBeInTheDocument();
@@ -172,6 +173,7 @@ test('rules: Add Rule waits for a group and a value; Edit Rule changes the rule 
   let dialog = await screen.findByRole('dialog', { name: 'Add Rule' });
   expect(within(dialog).getByRole('button', { name: 'Add Rule' })).toBeDisabled();
   await user.type(within(dialog).getByRole('textbox', { name: 'Value' }), '*@new.com');
+  await user.selectOptions(within(dialog).getByRole('combobox', { name: 'Group' }), 'engineering');
   await user.click(within(dialog).getByRole('button', { name: 'Add Rule' }));
   await waitFor(() => expect(http.callsTo('POST', `${API}/mappings`)).toHaveLength(1));
   expect(http.callsTo('POST', `${API}/mappings`)[0].body).toEqual({ match_type: 'email_glob', match_field: 'email', match_value: '*@new.com', group_id: 3, provider_id: null });
@@ -193,6 +195,20 @@ test('rules: Add Rule waits for a group and a value; Edit Rule changes the rule 
   await waitFor(() => expect(http.callsTo('DELETE', `${API}/mappings/7`)).toHaveLength(1));
 });
 
+test('Add Rule starts with no group: a Value alone keeps the button off and names Group', async () => {
+  const user = userEvent.setup();
+  view();
+  await user.click(await screen.findByRole('button', { name: 'Add Rule…' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Add Rule' });
+  expect(within(dialog).getByRole('combobox', { name: 'Group' })).toHaveValue('');
+  await user.type(within(dialog).getByRole('textbox', { name: 'Value' }), '*@new.com');
+  expect(within(dialog).getByRole('button', { name: 'Add Rule' })).toBeDisabled();
+  expect(within(dialog).getByRole('status')).toHaveTextContent('Fill in Group to continue');
+  await user.selectOptions(within(dialog).getByRole('combobox', { name: 'Group' }), 'engineering');
+  expect(within(dialog).getByRole('button', { name: 'Add Rule' })).toBeEnabled();
+  expect(within(dialog).queryByRole('option', { name: 'Choose a group' })).toBeNull();
+});
+
 test('no group: Add Rule is off and says why', async () => {
   http.on('GET', '/_/api/admin/groups', json([]));
   view();
@@ -212,7 +228,7 @@ test('Preview shows the groups; a failed preview is a failure, not "no rule matc
   await user.type(field, 'x');
   await user.click(screen.getByRole('button', { name: 'Check' }));
   await waitFor(() => expect(http.callsTo('POST', `${API}/mappings/preview`)).toHaveLength(2));
-  expect(screen.queryByText('No rule matches this address')).toBeNull();
+  expect(screen.queryByText(/No email rule matches/)).toBeNull();
   expect(screen.queryByText(/This address gets/)).toBeNull();
 });
 

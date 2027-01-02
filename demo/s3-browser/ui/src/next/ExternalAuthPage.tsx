@@ -97,7 +97,9 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
   const providerGoes = useDeleteCascade('provider', providerAsk.state?.action === 'delete' ? providerAsk.state.held.row.id : null);
   const [signInQ, setSignInQ] = useState('');
   const [email, setEmail] = useState('');
-  const [preview, setPreview] = useState<string | null>(null);
+  // The result and the address it is for: it shows only while the field holds that address.
+  const [checked, setChecked] = useState<{ email: string; text: string } | null>(null);
+  const preview = checked && checked.email === email.trim() ? checked.text : null;
   const [checking, setChecking] = useState(false);
   const ruleNote = useId();
 
@@ -212,10 +214,11 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
     if (email.trim() === '' || checking) return;
     setChecking(true);
     try {
-      setPreview(previewText((await previewMapping(email.trim())).group_names));
+      const address = email.trim();
+      setChecked({ email: address, text: previewText((await previewMapping(address)).group_names, ruleList) });
     } catch (e) {
       // A failure is not "no rule matches": it says so.
-      setPreview(null);
+      setChecked(null);
       failed(e, 'The proxy did not run the preview');
     } finally {
       setChecking(false);
@@ -297,15 +300,11 @@ export function ExternalAuthView({ onSessionExpired }: { onSessionExpired: () =>
             {!readOnly && <ActionRow icon="add" label="Add Rule…" onPress={() => ruleDialog.open({ edit: null })} isDisabled={groupList.length === 0} describedBy={groupList.length === 0 ? ruleNote : undefined} />}
           </BoxedGroup>
 
-          <BoxedGroup level={2} title="Preview" caption={preview === null ? 'The groups that the rules give an address. Nothing is saved' : <span role="status">{preview}</span>}>
+          <BoxedGroup level={2} title="Preview" caption={preview === null ? 'The groups that the email rules give an address. Nothing is saved' : <span role="status">{preview}</span>}>
             <EntryRow
               label="Email Address"
               value={email}
-              onChange={(v) => {
-                setEmail(v);
-                // A result never sits next to another address.
-                setPreview(null);
-              }}
+              onChange={setEmail}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') void check();
               }}

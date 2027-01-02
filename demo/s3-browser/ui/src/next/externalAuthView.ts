@@ -233,20 +233,32 @@ export interface RuleForm {
   providerId: string;
 }
 
-export function ruleFormOf(r: MappingRule | null, groups: IamGroup[]): RuleForm {
+/** A new rule starts with no group: the admin chooses one (the first group in the list may be an admin group). */
+export function ruleFormOf(r: MappingRule | null): RuleForm {
   return {
     matchType: (r?.match_type as MatchType) ?? 'email_glob',
     matchField: r?.match_field ?? 'email',
     matchValue: r?.match_value ?? '',
-    groupId: r ? String(r.group_id) : groups[0] ? String(groups[0].id) : '',
+    groupId: r ? String(r.group_id) : '',
     providerId: r?.provider_id == null ? '' : String(r.provider_id),
   };
+}
+
+/** The longest email regular expression, in characters: `MAX_EMAIL_REGEX_CHARS` in `iam/external_auth/mapping.rs`. */
+export const MAX_EMAIL_REGEX_CHARS = 256;
+
+/** Why a rule value cannot be saved, or null (both interfaces). */
+export function ruleValueError(matchType: string, value: string): string | null {
+  if (value.trim() === '') return 'Enter what the rule matches';
+  if (matchType === 'email_regex' && [...value].length > MAX_EMAIL_REGEX_CHARS) return `The expression can have at most ${MAX_EMAIL_REGEX_CHARS} characters`;
+  return null;
 }
 
 export function ruleErrors(f: RuleForm): Partial<Record<'matchField' | 'matchValue' | 'groupId', string>> {
   const out: Partial<Record<'matchField' | 'matchValue' | 'groupId', string>> = {};
   if (f.matchType === 'claim_value' && f.matchField.trim() === '') out.matchField = 'Enter the claim name';
-  if (f.matchValue.trim() === '') out.matchValue = 'Enter what the rule matches';
+  const value = ruleValueError(f.matchType, f.matchValue);
+  if (value) out.matchValue = value;
   if (f.groupId === '') out.groupId = 'Choose a group';
   return out;
 }
@@ -263,14 +275,16 @@ export function ruleRequest(f: RuleForm) {
 }
 
 /** The rule that an Edit saves: `from` with the fields the form changed (the merge row of the dialog). */
-export function ruleRowOf(f: RuleForm, from: MappingRule, groups: IamGroup[]): MappingRule {
-  const [now, was] = [ruleRequest(f), ruleRequest(ruleFormOf(from, groups))];
+export function ruleRowOf(f: RuleForm, from: MappingRule): MappingRule {
+  const [now, was] = [ruleRequest(f), ruleRequest(ruleFormOf(from))];
   const changed = Object.entries(now).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(was[k as keyof typeof was]));
   return { ...from, ...Object.fromEntries(changed) };
 }
 
-export function previewText(groups: string[]): string {
-  return groups.length === 0 ? 'No rule matches this address' : `This address gets ${groups.length === 1 ? 'the group' : 'the groups'} ${groups.join(', ')}`;
+/** The Preview result in words. Preview checks the email rules only, so a claim rule is named as not checked. */
+export function previewText(groups: string[], rules: readonly Pick<MappingRule, 'match_type'>[]): string {
+  const text = groups.length === 0 ? 'No email rule matches this address' : `This address gets ${groups.length === 1 ? 'the group' : 'the groups'} ${groups.join(', ')}`;
+  return rules.some((r) => r.match_type === 'claim_value') ? `${text}. Claim rules are not checked here` : text;
 }
 
 /** A sign-in as a row: who, then the provider and the last sign-in day. */
@@ -294,7 +308,7 @@ export const PROVIDER_FORM: RowForm<AuthProvider, ProviderForm> = {
 };
 
 /** The form of Edit Rule of a mapping rule. A new rule has no row (`{}`). */
-export const ruleForm = (groups: IamGroup[]): RowForm<MappingRule, RuleForm> => ({
-  formOf: (row) => ruleFormOf(row, groups),
-  rowOf: (form, from) => (from ? ruleRowOf(form, from, groups) : ({} as MappingRule)),
-});
+export const RULE_FORM: RowForm<MappingRule, RuleForm> = {
+  formOf: (row) => ruleFormOf(row),
+  rowOf: (form, from) => (from ? ruleRowOf(form, from) : ({} as MappingRule)),
+};

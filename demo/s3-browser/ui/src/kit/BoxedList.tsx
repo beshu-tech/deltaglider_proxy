@@ -340,13 +340,15 @@ export function TextAreaRow({ label, help, value, onChange, onBlur, mono, descri
 }
 
 /** One of 3 or more options as a row: title and subtitle, a native dropdown at the end; `status` is a quiet state before it (Saving, Saved). */
-export function SelectRow<V extends string>({ title, subtitle, value, onChange, options, isDisabled, autoFocus, status }: {
+export function SelectRow<V extends string>({ title, subtitle, value, onChange, options, isDisabled, isRequired, autoFocus, status }: {
   title: string;
   subtitle?: ReactNode;
   value: V;
   onChange: (value: V) => void;
   options: Array<{ value: V; label: string }>;
   isDisabled?: boolean;
+  /** An empty value ('') counts as a field to fill in (the dialog names it). */
+  isRequired?: boolean;
   autoFocus?: boolean;
   status?: ReactNode;
 }) {
@@ -358,7 +360,7 @@ export function SelectRow<V extends string>({ title, subtitle, value, onChange, 
         {subtitle !== undefined && <span className="kit-row__sub">{breakable(subtitle)}</span>}
       </span>
       {status !== undefined && <span className="kit-row__status">{status}</span>}
-      <select id={id} className="kit-select" data-focus-ring="parent" value={value} onChange={(e) => onChange(e.target.value as V)} disabled={isDisabled} autoFocus={autoFocus}>
+      <select id={id} className="kit-select" data-focus-ring="parent" value={value} onChange={(e) => onChange(e.target.value as V)} disabled={isDisabled} aria-required={isRequired || undefined} autoFocus={autoFocus}>
         {options.map((o) => (
           <option key={o.value} value={o.value}>
             {o.label}

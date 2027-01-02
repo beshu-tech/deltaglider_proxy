@@ -29,6 +29,22 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+const chooseGroup = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(screen.getByRole('combobox', { name: 'Assign to group' }));
+  await user.click(await screen.findByTitle('Engineering'));
+};
+
+test('a new rule starts with no group: Save rules refuses it until a group is chosen', async () => {
+  const user = userEvent.setup();
+  renderWithQuery(<AuthenticationPanel />);
+  await user.click(await screen.findByRole('button', { name: /Add rule/ }));
+  await user.type(await screen.findByRole('textbox', { name: 'Match value' }), '*@acme.example');
+  expect(screen.getByText('Choose a group')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Save rules' }));
+  expect(await screen.findByText('Choose a group in every new rule, or remove the rule.')).toBeInTheDocument();
+  expect(http.callsTo('POST', '/_/api/admin/ext-auth/mappings')).toHaveLength(0);
+});
+
 test('Add rule creates nothing on the server until Save rules', async () => {
   http.on('POST', '/_/api/admin/ext-auth/mappings', json({ id: 11, provider_id: null, priority: 0, match_type: 'email_glob', match_field: 'email', match_value: '*@acme.example', group_id: 3, created_at: '' }));
   const user = userEvent.setup();
@@ -42,6 +58,7 @@ test('Add rule creates nothing on the server until Save rules', async () => {
   expect(http.callsTo('POST', '/_/api/admin/ext-auth/mappings')).toHaveLength(0);
 
   await user.type(pattern, '*@acme.example');
+  await chooseGroup(user);
   await user.click(screen.getByRole('button', { name: 'Save rules' }));
   await waitFor(() => expect(http.callsTo('POST', '/_/api/admin/ext-auth/mappings')).toHaveLength(1));
   expect(http.callsTo('POST', '/_/api/admin/ext-auth/mappings')[0].body).toMatchObject({
@@ -81,6 +98,7 @@ test.each(['saved', 'deleted'])('a %s draft leaves nothing to save', async (how)
   renderWithQuery(<AuthenticationPanel />);
   await user.click(await screen.findByRole('button', { name: /Add rule/ }));
   await user.type(await screen.findByRole('textbox', { name: /Match value|Pattern/i }), '*@acme.example');
+  if (how === 'saved') await chooseGroup(user);
   if (how === 'saved') await user.click(screen.getByRole('button', { name: 'Save rules' }));
   else {
     await user.click(screen.getByRole('button', { name: /^More actions for mapping rule/ }));

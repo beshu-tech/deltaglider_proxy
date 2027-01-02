@@ -149,18 +149,31 @@ describe('mapping rules', () => {
     expect(deleteRuleText(rule({ provider_id: 2 }), [ENG], [GOOGLE, refused])).toMatch(/^New people who match only this rule cannot sign in for the first time\./);
   });
   test('the form: errors, and a request with null for all providers and email as the field of an email rule', () => {
-    const f = ruleFormOf(null, [ENG]);
-    expect(f).toMatchObject({ groupId: '3', providerId: '' });
+    const f = { ...ruleFormOf(null), groupId: '3' };
     expect(ruleErrors({ ...f, matchType: 'claim_value', matchField: ' ' })).toEqual({ matchField: 'Enter the claim name', matchValue: 'Enter what the rule matches' });
-    expect(ruleErrors(ruleFormOf(null, []))).toMatchObject({ groupId: 'Choose a group' });
+    expect(ruleErrors(ruleFormOf(null))).toMatchObject({ groupId: 'Choose a group' });
     expect(ruleRequest({ ...f, matchValue: ' *@x.com ', matchField: 'ignored' })).toEqual({ match_type: 'email_glob', match_field: 'email', match_value: '*@x.com', group_id: 3, provider_id: null });
     expect(ruleRequest({ ...f, matchValue: 'v', providerId: '2' }).provider_id).toBe(2);
   });
 });
 
+test('a rule value: a claim rule needs a name and a value, and an expression has the server limit of 256 characters', () => {
+  const f = { matchType: 'email_regex' as const, matchField: 'email', matchValue: '', groupId: '3', providerId: '' };
+  expect(ruleErrors({ ...f, matchValue: 'a'.repeat(256) })).toEqual({});
+  expect(ruleErrors({ ...f, matchValue: 'a'.repeat(257) })).toEqual({ matchValue: 'The expression can have at most 256 characters' });
+  expect(ruleErrors({ ...f, matchType: 'email_glob', matchValue: 'a'.repeat(300) })).toEqual({});
+  expect(ruleErrors({ ...f, matchType: 'claim_value', matchField: 'role', matchValue: ' ' })).toEqual({ matchValue: 'Enter what the rule matches' });
+});
+
+test('R63-6 Preview says that it does not check claim rules when there is one', () => {
+  expect(previewText([], [rule({ match_type: 'claim_value', match_field: 'role', match_value: 'ops' })])).toBe('No email rule matches this address. Claim rules are not checked here');
+  expect(previewText(['a'], [rule(), rule({ match_type: 'claim_value' })])).toBe('This address gets the group a. Claim rules are not checked here');
+  expect(previewText([], [rule()])).toBe('No email rule matches this address');
+});
+
 test('preview and sign-in rows in words', () => {
-  expect(previewText([])).toBe('No rule matches this address');
-  expect(previewText(['a', 'b'])).toBe('This address gets the groups a, b');
+  expect(previewText([], [])).toBe('No email rule matches this address');
+  expect(previewText(['a', 'b'], [])).toBe('This address gets the groups a, b');
   expect(identityRow(ident({ email: 'a@co.com' }), [GOOGLE]).subtitle).toBe('With Google');
   expect(identityRow(ident({ provider_id: 5 }), [GOOGLE])).toEqual({ title: 'sub-1', subtitle: 'With a deleted provider' });
 });

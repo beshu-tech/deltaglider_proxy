@@ -37,6 +37,8 @@ async function pressAddRule() {
   await user.click(await screen.findByRole('button', { name: 'Add Rule…' }));
   const dialog = await screen.findByRole('dialog', { name: 'Add Rule' });
   await user.type(within(dialog).getByRole('textbox', { name: 'Value' }), 'co.com');
+  const group = within(dialog).getByRole('combobox', { name: 'Group' });
+  await user.selectOptions(group, within(group).getAllByRole('option')[1]);
   await user.click(within(dialog).getByRole('button', { name: 'Add Rule' }));
   return dialog;
 }

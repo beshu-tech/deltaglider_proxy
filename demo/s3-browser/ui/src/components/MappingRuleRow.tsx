@@ -5,7 +5,7 @@ import type { AuthProvider, MappingRule, IamGroup } from '../adminApi';
 import { useColors } from '../ThemeContext';
 import RowActionsMenu from './RowActionsMenu';
 import { sentenceText } from '../next/errorText';
-import { deleteRuleText } from '../next/externalAuthView';
+import { deleteRuleText, MAX_EMAIL_REGEX_CHARS } from '../next/externalAuthView';
 
 const { Text } = Typography;
 
@@ -34,7 +34,7 @@ const MATCH_TYPES = [
 
 export default function MappingRuleRow({ rule, providers, groups, colors, onUpdate, onDelete, disabled, error }: MappingRuleRowProps) {
   const errorId = useId();
-  const groupName = groups.find((g) => g.id === rule.group_id)?.name ?? `group #${rule.group_id}`;
+  const groupName = rule.group_id === 0 ? 'no group' : (groups.find((g) => g.id === rule.group_id)?.name ?? `group #${rule.group_id}`);
   const what = rule.match_value ? `"${rule.match_value}" → ${groupName}` : `→ ${groupName}`;
   return (
     <div style={{
@@ -76,7 +76,8 @@ export default function MappingRuleRow({ rule, providers, groups, colors, onUpda
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? errorId : undefined}
         style={{ width: 180 }}
-        title={rule.match_type === 'email_regex' ? 'The pattern must match the whole address.' : undefined}
+        title={rule.match_type === 'email_regex' ? `The pattern must match the whole address, in at most ${MAX_EMAIL_REGEX_CHARS} characters.` : undefined}
+        maxLength={rule.match_type === 'email_regex' ? MAX_EMAIL_REGEX_CHARS : undefined}
         placeholder={
           rule.match_type === 'email_glob' ? '*@company.com' :
           rule.match_type === 'email_domain' ? 'company.com' :
@@ -91,7 +92,8 @@ export default function MappingRuleRow({ rule, providers, groups, colors, onUpda
         size="small"
         showSearch={{ optionFilterProp: 'label' }}
         disabled={disabled}
-        value={String(rule.group_id)}
+        value={rule.group_id === 0 ? undefined : String(rule.group_id)}
+        placeholder="Choose a group"
         onChange={v => onUpdate({ group_id: Number(v) })}
         options={groups.map(g => ({ value: String(g.id), label: g.name }))}
         style={{ width: 140 }}

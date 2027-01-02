@@ -3,7 +3,7 @@ import type { AdmissionBlock, AuthProvider, IamGroup, IamPermission, LifecycleRu
 import { ADMISSION_FORM } from '../next/admissionView';
 import { CONNECTION_FORM, type BackendEntry } from '../next/backendsView';
 import { SECRET_MASK, type Destination } from '../next/deliveryView';
-import { PROVIDER_FORM, ruleForm } from '../next/externalAuthView';
+import { PROVIDER_FORM, RULE_FORM } from '../next/externalAuthView';
 import { RENAME_FORM } from '../next/groupsView';
 import { LIFECYCLE_FORM, REPLICATION_FORM } from '../next/rulesView';
 import { destinationForm } from '../next/secretPrints';
@@ -44,9 +44,8 @@ function expectTheirsKept(out: Awaited<ReturnType<typeof refused<any, unknown>>>
 
 describe('each row dialog family: after a refusal their change stays in the form and in the write', () => {
   test('mapping rule: their group with my value', async () => {
-    const groups = [{ id: 3, name: 'g1' }, { id: 4, name: 'g2' }] as IamGroup[];
     const seed = { id: 7, provider_id: 1, priority: 0, match_type: 'email_glob', match_field: 'email', match_value: '*@co.com', group_id: 3, created_at: '', version: 'r1' } as MappingRule;
-    const out = await refused(ruleForm(groups), seed, (r) => ({ ...r, group_id: 4 }), (f) => ({ ...f, matchValue: 'mine.org' }));
+    const out = await refused(RULE_FORM, seed, (r) => ({ ...r, group_id: 4 }), (f) => ({ ...f, matchValue: 'mine.org' }));
     expectTheirsKept(out, 'group_id');
     expect(out.form).toMatchObject({ groupId: '4', matchValue: 'mine.org', providerId: '1' });
     expect(out.written).toMatchObject({ group_id: 4, match_value: 'mine.org' });
@@ -121,9 +120,8 @@ describe('each row dialog family: after a refusal their change stays in the form
 });
 
 describe('the tick of their value', () => {
-  const groups = [{ id: 3, name: 'g1' }, { id: 4, name: 'g2' }, { id: 5, name: 'g3' }] as IamGroup[];
   const seed = { id: 7, provider_id: 1, priority: 0, match_type: 'email_glob', match_field: 'email', match_value: '*@co.com', group_id: 3, created_at: '', version: 'r1' } as MappingRule;
-  const binding = ruleForm(groups);
+  const binding = RULE_FORM;
 
   test('a third admin who moves the group again makes the tick pending, and the next form shows their new group', async () => {
     const out = await refused(binding, seed, (r) => ({ ...r, group_id: 4 }), (f) => ({ ...f, matchValue: 'mine.org' }));

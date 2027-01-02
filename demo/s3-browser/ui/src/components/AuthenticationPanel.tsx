@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
 import { Button, Checkbox, Typography, Input, Divider } from 'antd';
 import { Alert } from './Alert';
-import { testFailureReason } from '../next/externalAuthView';
+import { previewText, testFailureReason } from '../next/externalAuthView';
 import { message } from '../toast';
 import { PlusOutlined, SearchOutlined, CopyOutlined, SafetyOutlined, CheckCircleOutlined, CloseCircleOutlined, UserOutlined } from '@ant-design/icons';
 import {
@@ -124,7 +124,9 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
 
   // Mapping preview
   const [previewEmail, setPreviewEmail] = useState('');
-  const [previewGroups, setPreviewGroups] = useState<string[]>([]);
+  // The result and the address it is for: it shows only after Check, while the field holds that address.
+  const [previewResult, setPreviewResult] = useState<{ email: string; text: string } | null>(null);
+  const previewShown = previewResult && previewResult.email === previewEmail.trim() ? previewResult.text : null;
 
 
   const handleTest = async (
@@ -146,14 +148,14 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
   };
 
   const handlePreview = async () => {
-    if (!previewEmail) return;
+    const address = previewEmail.trim();
+    if (!address) return;
     try {
-      const result = await previewMapping(previewEmail);
-      setPreviewGroups(result.group_names);
+      const result = await previewMapping(address);
+      setPreviewResult({ email: address, text: previewText(result.group_names, rules) });
     } catch (e) {
-      // Don't masquerade a request failure as "no matching rules" (an empty
-      // group list) — surface it so the operator can tell the two apart.
-      setPreviewGroups([]);
+      // A request failure is not "no matching rules": it says so.
+      setPreviewResult(null);
       message.error(plainError(e, 'The proxy could not run the preview.').text);
     }
   };
@@ -215,6 +217,14 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
   const saveRules = async () => {
     if (mergedRules.some((r) => r.id < 0 && !r.match_value.trim())) {
       message.error('Type a pattern in every new rule, or remove the rule.');
+      return;
+    }
+    if (mergedRules.some((r) => r.match_type === 'claim_value' && !r.match_field.trim())) {
+      message.error('Type a claim name in every claim rule.');
+      return;
+    }
+    if (mergedRules.some((r) => r.id < 0 && r.group_id === 0)) {
+      message.error('Choose a group in every new rule, or remove the rule.');
       return;
     }
     setRulesSaving(true);
@@ -392,8 +402,7 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
             disabled={rulesSaving}
             onClick={() => {
               if (groups.length === 0) { message.warning('Create a group first'); return; }
-              // A local draft, saved with Save rules. It starts empty; the
-              // placeholder shows the syntax hint.
+              // A local draft, saved with Save rules: no pattern and no group (0) until the admin chooses.
               setDraftRules((prev) => [
                 ...prev,
                 {
@@ -403,7 +412,7 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
                   match_type: 'email_glob',
                   match_field: 'email',
                   match_value: '',
-                  group_id: groups[0].id,
+                  group_id: 0,
                   created_at: '',
                   version: '',
                 },
@@ -488,25 +497,15 @@ export default function AuthenticationPanel({ onSessionExpired }: Props) {
             prefix={<SearchOutlined style={{ color: colors.TEXT_MUTED }} />}
             placeholder="Test email address..."
             value={previewEmail}
-            onChange={e => {
-              setPreviewEmail(e.target.value);
-              // Clear the previous result so a stale match can't sit next to a
-              // newly-typed email until the operator hits Check again.
-              setPreviewGroups([]);
-            }}
+            onChange={e => setPreviewEmail(e.target.value)}
             onPressEnter={handlePreview}
             style={{ flex: 1 }}
           />
           <Button onClick={handlePreview} disabled={!previewEmail}>Check</Button>
         </div>
-        {previewGroups.length > 0 && (
-          <div style={{ marginTop: SPACE.xs, fontSize: 13, color: colors.TEXT_SECONDARY }}>
-            Would be assigned to: <strong>{previewGroups.join(', ')}</strong>
-          </div>
-        )}
-        {previewEmail && previewGroups.length === 0 && (
-          <div style={{ marginTop: SPACE.xs, fontSize: 13, color: colors.TEXT_MUTED }}>
-            No matching groups for this email.
+        {previewShown !== null && (
+          <div role="status" style={{ marginTop: SPACE.xs, fontSize: 13, color: colors.TEXT_SECONDARY }}>
+            {previewShown}.
           </div>
         )}
       </div>

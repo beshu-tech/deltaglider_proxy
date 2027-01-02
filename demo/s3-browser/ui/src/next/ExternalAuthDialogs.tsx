@@ -21,7 +21,8 @@ import {
   providerErrors,
   providerTestForm,
   ruleErrors,
-  ruleForm,
+  MAX_EMAIL_REGEX_CHARS,
+  RULE_FORM,
   secretWillClear,
   testResultText,
   type ProviderForm,
@@ -196,7 +197,7 @@ export function RuleDialog({ edit, groups, providers, save, reread, onClose, onS
 }) {
   const dialogError = useDialogError(onSessionExpired, onClose);
   const held = edit ? (edit.base?.row ?? edit.origin.row) : null;
-  const { form, setForm, draft: row, ticks } = useRowForm(edit, ruleForm(groups));
+  const { form, setForm, draft: row, ticks } = useRowForm(edit, RULE_FORM);
   const { touch, shown } = useTouched<RuleField>();
   const run = useSubmit();
   const busy = run.busy;
@@ -233,8 +234,8 @@ export function RuleDialog({ edit, groups, providers, save, reread, onClose, onS
       <BoxedGroup intro="A person who matches may sign in and gets the group">
         <SelectRow title="Match" value={form.matchType} onChange={set('matchType')} options={MATCH_TYPES} autoFocus />
         {claim && <EntryRow label="Claim Name" help={bad(shown('matchField', errors.matchField))} mono isRequired value={form.matchField} onChange={set('matchField')} onBlur={() => touch('matchField')} isInvalid={Boolean(shown('matchField', errors.matchField))} />}
-        <EntryRow label="Value" help={bad(shown('matchValue', errors.matchValue) ?? refusedValue ?? undefined) ?? (form.matchType === 'email_regex' ? 'The expression must match the whole address' : undefined)} mono isRequired value={form.matchValue} onChange={set('matchValue')} onBlur={() => touch('matchValue')} placeholder={matchPlaceholder(form.matchType)} isInvalid={Boolean(shown('matchValue', errors.matchValue) ?? refusedValue)} />
-        <SelectRow title="Group" subtitle={bad(shown('groupId', errors.groupId))} value={form.groupId} onChange={set('groupId')} options={groups.map((g) => ({ value: String(g.id), label: g.name }))} />
+        <EntryRow label="Value" help={bad(shown('matchValue', errors.matchValue) ?? refusedValue ?? undefined) ?? (form.matchType === 'email_regex' ? `The expression must match the whole address, in at most ${MAX_EMAIL_REGEX_CHARS} characters` : undefined)} mono isRequired value={form.matchValue} onChange={set('matchValue')} onBlur={() => touch('matchValue')} placeholder={matchPlaceholder(form.matchType)} isInvalid={Boolean(shown('matchValue', errors.matchValue) ?? refusedValue)} />
+        <SelectRow title="Group" subtitle={bad(shown('groupId', errors.groupId))} value={form.groupId} onChange={set('groupId')} isRequired options={[...(form.groupId === '' ? [{ value: '', label: 'Choose a group' }] : []), ...groups.map((g) => ({ value: String(g.id), label: g.name }))]} />
         <SelectRow title="Provider" value={form.providerId} onChange={set('providerId')} options={[{ value: '', label: 'All providers' }, ...providers.map((p) => ({ value: String(p.id), label: p.display_name || p.name }))]} />
       </BoxedGroup>
       {draft && <MergeParts ticks={ticks} reread={() => reread(draft)} onText={setError} />}

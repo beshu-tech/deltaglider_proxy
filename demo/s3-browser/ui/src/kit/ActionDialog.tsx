@@ -52,7 +52,7 @@ export type ActionDialogProps = ActionDialogBase &
  */
 /** The required fields that are still empty, by the name the user reads (a repeated label gets its group title). */
 function emptyRequired(form: HTMLFormElement): string[] {
-  const fields = [...form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input[aria-required="true"], textarea[aria-required="true"]')];
+  const fields = [...form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('input[aria-required="true"], textarea[aria-required="true"], select[aria-required="true"]')];
   const named = fields.map((f) => ({
     empty: f.value.trim() === '',
     label: f.labels?.[0]?.textContent?.trim() ?? '',
