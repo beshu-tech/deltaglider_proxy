@@ -312,4 +312,16 @@ mod tests {
         );
         assert!(!may_cancel(&session, None, Some(legacy_user)));
     }
+
+    /// A row that parses as a current-format principal is never read as an older row too.
+    #[test]
+    fn a_current_format_row_with_old_fields_is_not_a_users() {
+        let open_row = r#"{"principal":{"type":"open","access_key_id":"AK","user_id":7}}"#;
+        assert_eq!(stored_principal(open_row), Some(Principal::Open));
+        assert!(
+            legacy_principal(open_row).is_some(),
+            "it also reads as an older row"
+        );
+        assert!(!may_cancel(&user(7, 1), Some("AK"), Some(open_row)));
+    }
 }
