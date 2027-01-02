@@ -300,15 +300,17 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
         const summary = userPermissionSummary(user, inherited, presetNameOf(user.permissions, presets));
         return (
           <>
-            {/* Row 1: status dot + name + badges + actions */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <div aria-hidden="true" style={{
-                width: 8, height: 8, borderRadius: '50%',
-                background: user.enabled ? colors.ACCENT_GREEN : colors.TEXT_MUTED,
-                flexShrink: 0,
-              }} />
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <TruncatedName text={user.name} style={{ fontSize: 14, fontWeight: 600, fontFamily: 'var(--font-ui)', color: colors.TEXT_PRIMARY }} />
+            {/* Row 1: status dot + name + badges; badges wrap below a name that needs the width */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <div data-user-name="" style={{ display: 'flex', alignItems: 'center', gap: 8, flex: '1 1 auto', minWidth: 0, maxWidth: '100%' }}>
+                <div aria-hidden="true" style={{
+                  width: 8, height: 8, borderRadius: '50%',
+                  background: user.enabled ? colors.ACCENT_GREEN : colors.TEXT_MUTED,
+                  flexShrink: 0,
+                }} />
+                <div style={{ minWidth: 0 }}>
+                  <TruncatedName text={user.name} style={{ fontSize: 14, fontWeight: 600, fontFamily: 'var(--font-ui)', color: colors.TEXT_PRIMARY }} />
+                </div>
               </div>
               {!user.enabled && !user.needs_new_secret && (
                 <span style={{
