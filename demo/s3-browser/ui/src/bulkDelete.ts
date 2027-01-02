@@ -101,14 +101,16 @@ export interface DeleteJobApi {
 
 /** Reads of a started delete job before the browser stops following it (about 10 minutes). */
 const FOLLOW_LOOKS = 600;
-/** Failed reads in a row (a gateway error, no answer) before the outcome counts as unknown. */
-const FOLLOW_MAX_FAILED_READS = 5;
+/** How long reads may keep failing (a gateway error, no answer) before the outcome counts as unknown. */
+const FOLLOW_FAILURE_WINDOW_MS = 60_000;
+/** The longest pause between two reads while they fail. */
+const FOLLOW_MAX_BACKOFF_MS = 10_000;
 
 /**
  * Follow a started delete job to its end and say how it ended, with the same
  * sentence as the next UI (`resultTitle`): the count that failed, then why.
- * A 401, 403 or 404 on a read, or a run of failed reads, ends the follow with the
- * "outcome is unknown" warning. Null when the looks ran out: the list shows what the server holds.
+ * A 401, 403 or 404 on a read ends the follow with the "outcome is unknown" warning at once;
+ * other failed reads wait longer each time, and the warning comes after about a minute of them. Null when the looks ran out: the list shows what the server holds.
  */
 export async function followDeleteJob(
   jobId: number,
@@ -117,14 +119,19 @@ export async function followDeleteJob(
   { pollMs = 1000, looks = FOLLOW_LOOKS }: { pollMs?: number; looks?: number } = {},
 ): Promise<{ type: 'success' | 'warning'; text: string } | null> {
   let failedReads = 0;
+  let failingMs = 0;
   for (let look = 0; look < looks; look++) {
-    await api.wait(pollMs);
+    const pause = failedReads === 0 ? pollMs : Math.min(pollMs * 2 ** failedReads, FOLLOW_MAX_BACKOFF_MS);
+    await api.wait(pause);
+    if (failedReads > 0) failingMs += pause;
     let view: BulkJob;
     try {
       view = await api.get(jobId);
       failedReads = 0;
+      failingMs = 0;
     } catch (e) {
-      if (isFinalJobRead(e) || ++failedReads >= FOLLOW_MAX_FAILED_READS) return { type: 'warning', text: DELETE_OUTCOME_UNKNOWN };
+      failedReads++;
+      if (isFinalJobRead(e) || failingMs >= FOLLOW_FAILURE_WINDOW_MS) return { type: 'warning', text: DELETE_OUTCOME_UNKNOWN };
       continue;
     }
     if (!settled(view.job.status)) continue;

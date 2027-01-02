@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import { bulkDeleteConfirm, deleteJobMessage, followDeleteJob } from '../bulkDelete';
 import type { BulkJob } from '../adminApi/bulkObjects';
 import { ApiError } from '../errorHandling';
@@ -117,6 +117,52 @@ test('transient read errors are retried a few times, then the outcome is unknown
   const end = await followDeleteJob(5, 700, f.api, { looks: 600 });
   assert.ok(f.reads() > 1 && f.reads() <= 10, `reads: ${f.reads()}`);
   assert.equal(end?.type, 'warning');
+});
+
+// R65-3: a gateway error or a lost connection is followed with a backoff for about a minute, not five seconds.
+for (const [name, error] of [['a 503', new ApiError('x', 503)], ['no answer', new ApiError('x', 0)]] as const) {
+  test(`${name} on the status read is followed for a minute before the outcome is unknown`, async () => {
+    vi.useFakeTimers();
+    try {
+      let reads = 0;
+      const timed = {
+        get: async (): Promise<BulkJob> => {
+          reads++;
+          throw error;
+        },
+        wait: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)),
+      };
+      let end: Awaited<ReturnType<typeof followDeleteJob>> | undefined;
+      void followDeleteJob(5, 700, timed).then((e) => (end = e));
+      await vi.advanceTimersByTimeAsync(30_000);
+      assert.equal(end, undefined, 'still following after 30 s');
+      assert.ok(reads > 2, `reads: ${reads}`);
+      await vi.advanceTimersByTimeAsync(45_000);
+      assert.deepEqual(end, { type: 'warning', text: 'The outcome of the delete is unknown; the list shows what the server holds' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+}
+
+test('a job that answers again after 40 s of gateway errors is followed to its end', async () => {
+  vi.useFakeTimers();
+  try {
+    let now = 0;
+    const timed = {
+      get: async (): Promise<BulkJob> => {
+        if (now < 40_000) throw new ApiError('x', 502);
+        return view({ objects_done: 2 });
+      },
+      wait: (ms: number) => new Promise<void>((r) => setTimeout(() => ((now += ms), r()), ms)),
+    };
+    let end: Awaited<ReturnType<typeof followDeleteJob>> | undefined;
+    void followDeleteJob(5, 2, timed).then((e) => (end = e));
+    await vi.advanceTimersByTimeAsync(60_000);
+    assert.deepEqual(end, { type: 'success', text: '2 objects deleted' });
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test('a transient error between good reads does not end the follow', async () => {
