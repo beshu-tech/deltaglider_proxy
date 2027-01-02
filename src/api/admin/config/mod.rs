@@ -1033,16 +1033,23 @@ pub async fn sync_now(
         )
         .await
     };
-    let (code, mut body) = sync_now_reply(outcome, pull_error);
-    let push_error = match flush {
-        crate::config_db_sync::Flush::Ran(Err(e)) => Some(e),
-        crate::config_db_sync::Flush::CopyGone => sync.status().push_error,
-        _ => None,
+    let push = match flush {
+        crate::config_db_sync::Flush::Ran(r) => Some(r),
+        crate::config_db_sync::Flush::CopyGone => sync.status().push_error.map(Err),
+        crate::config_db_sync::Flush::NotOwed => None,
     };
-    if let Some(e) = push_error {
-        body.status = format!("{}. The parked change was not uploaded: {e}", body.status);
-    }
+    let (code, mut body) = sync_now_reply(outcome, pull_error);
+    body.status = with_push(body.status, push);
     Ok((code, Json(body)))
+}
+
+/// Pure: the sync-now status with what happened to a parked change (`None`: none was parked).
+fn with_push(status: String, push: Option<Result<(), String>>) -> String {
+    match push {
+        None => status,
+        Some(Ok(())) => format!("{status}. The parked change was uploaded to the sync bucket"),
+        Some(Err(e)) => format!("{status}. The parked change was not uploaded: {e}"),
+    }
 }
 
 /// Pure: the sync-now answer from the pull result and the pull error that
@@ -1082,7 +1089,7 @@ fn sync_now_reply(
             StatusCode::OK,
             SyncNowResponse {
                 downloaded: false,
-                status: "Local copy is current (ETag unchanged)".to_string(),
+                status: "No newer synced copy to download".to_string(),
             },
         ),
     }
@@ -1212,8 +1219,25 @@ mod sync_status_shape_tests {
 
 #[cfg(test)]
 mod sync_now_reply_tests {
-    use super::sync_now_reply;
+    use super::{sync_now_reply, with_push};
     use axum::http::StatusCode;
+
+    #[test]
+    fn the_answer_names_the_upload_of_a_parked_change() {
+        let (_, body) = sync_now_reply(Ok(None), None);
+        assert_eq!(
+            with_push(body.status.clone(), None),
+            "No newer synced copy to download"
+        );
+        assert_eq!(
+            with_push(body.status.clone(), Some(Ok(()))),
+            "No newer synced copy to download. The parked change was uploaded to the sync bucket"
+        );
+        assert_eq!(
+            with_push(body.status, Some(Err("boom".into()))),
+            "No newer synced copy to download. The parked change was not uploaded: boom"
+        );
+    }
 
     #[test]
     fn a_refused_or_failed_merge_is_a_conflict() {

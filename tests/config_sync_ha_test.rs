@@ -1060,7 +1060,14 @@ async fn ha_node_waits_for_a_deleted_synced_copy_to_come_back() {
         .send()
         .await
         .unwrap();
-    assert!(r.status().is_success(), "{}", r.text().await.unwrap());
+    assert!(r.status().is_success());
+    let answer: serde_json::Value = r.json().await.unwrap();
+    let said = answer["status"].as_str().unwrap_or_default();
+    assert!(
+        said.ends_with("The parked change was uploaded to the sync bucket"),
+        "{answer}"
+    );
+    assert!(!said.contains("ETag unchanged"), "{answer}");
     let status = node.sync_status().await;
     assert_eq!(status["pending_upload"], false, "{status}");
     assert!(status["push_error"].is_null(), "{status}");
