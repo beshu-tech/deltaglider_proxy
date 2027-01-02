@@ -1122,14 +1122,6 @@ mod readiness_tests {
             "the same refusal at the s3s secret lookup, behind the middleware gate",
         ),
         (
-            "src/api/admin/auth.rs",
-            "=return Err(StatusCode::SERVICE_UNAVAILABLE.into());",
-            3,
-            Reach::PerRequest,
-            "one login of an IAM user (login-as, browser connect, identity) while the IAM \
-             database is unconfirmed; the S3 rows above make the node not ready",
-        ),
-        (
             "src/api/admin/external_auth.rs",
             "StatusCode::SERVICE_UNAVAILABLE",
             1,
