@@ -2308,6 +2308,8 @@ test.describe('Credentials and External Authentication', () => {
           const dialog = p.getByRole('dialog', { name: 'Add Rule' });
           const field = dialog.getByRole('textbox', { name: 'Value' });
           await field.fill(`*@${run}.render-check.invalid`);
+          // A rule needs an explicit group: Add Rule stays off until one is chosen.
+          await dialog.getByRole('combobox', { name: 'Group' }).selectOption({ label: GROUP });
           return { dialog, press: dialog.getByRole('button', { name: 'Add Rule' }), field };
         },
       },
