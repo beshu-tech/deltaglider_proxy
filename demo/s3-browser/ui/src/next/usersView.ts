@@ -66,6 +66,21 @@ export function groupsOf(user: Pick<IamUser, 'id' | 'group_ids'>, groups: IamGro
   return groups.filter((g) => ids.has(g.id) || g.member_ids.includes(user.id)).sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** The prefix of a stand-in key (`STAND_IN_KEY_PREFIX` in `iam/keygen.rs`): a config sync gave this user's key to another user. */
+const STAND_IN_KEY_PREFIX = 'DISABLED-DUPLICATE-';
+
+/** The user's access key is a stand-in: it signs nothing until a rotation gives a new one. */
+export const hasStandInKey = (user: Pick<IamUser, 'access_key_id'>): boolean => user.access_key_id.startsWith(STAND_IN_KEY_PREFIX);
+
+/** Why a stand-in key signs nothing, and the fix. Both interfaces show it. */
+export const STAND_IN_KEY_TEXT =
+  'This access key signs nothing: a config sync gave the same key to another user. Give the user a new secret key, and the proxy gives it a new access key ID too';
+
+/** The Groups column: the groups an admin gave, then the ones a mapping rule gives, marked as such. */
+export function groupsColumnText(user: Pick<IamUser, 'id' | 'group_ids' | 'mapped_group_ids'>, groups: IamGroup[]): string {
+  return [...groupsOf(user, groups).map((g) => g.name), ...mappedGroupsOf(user, groups).map((g) => `${g.name} (mapping rule)`)].join(', ');
+}
+
 /** The members of a group: listed by the group, by the user, or given by a mapping rule. */
 export function memberCount(group: Pick<IamGroup, 'id' | 'member_ids'>, users: readonly Pick<IamUser, 'id' | 'group_ids' | 'mapped_group_ids'>[]): number {
   const ids = new Set(group.member_ids);

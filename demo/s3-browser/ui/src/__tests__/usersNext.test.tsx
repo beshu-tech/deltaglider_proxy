@@ -624,3 +624,46 @@ test('on a phone the status sits under the name, not in a column of its own (R3-
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: before });
   }
 });
+
+test('R63-3 the list: the Groups column names the groups a mapping rule gives', async () => {
+  http.on('GET', '/_/api/admin/users', json([CI, { ...DANA, enabled: true, mapped_group_ids: [2] }]));
+  screenOf(<UsersList search="" navigate={navigate} onSessionExpired={vi.fn()} creating={false} onCreatingChange={vi.fn()} />);
+  const row = (await screen.findByRole('link', { name: 'dana' })).closest('tr') as HTMLElement;
+  expect(row).toHaveTextContent('Ops (mapping rule)');
+});
+
+const STAND_IN = { ...DANA, id: 5, name: 'dup-a', enabled: true, access_key_id: 'DISABLED-DUPLICATE-1a5e0123456789ab', version: 's1' };
+
+test('R63-5 a user with a stand-in key: the list and the user page say that its key signs nothing', async () => {
+  http.on('GET', '/_/api/admin/users', json([CI, STAND_IN]));
+  screenOf(<UsersList search="" navigate={navigate} onSessionExpired={vi.fn()} creating={false} onCreatingChange={vi.fn()} />);
+  const row = (await screen.findByRole('link', { name: 'dup-a' })).closest('tr') as HTMLElement;
+  expect(row).toHaveTextContent('Key signs nothing');
+  expect(row).not.toHaveTextContent('Enabled');
+  expect(screen.getByRole('link', { name: 'ci-uploader' }).closest('tr')).not.toHaveTextContent('Key signs nothing');
+});
+
+test('R63-5 the user page of a stand-in key says why and that a rotation fixes it', async () => {
+  http.on('GET', '/_/api/admin/users', json([CI, STAND_IN]));
+  screenOf(<UserDetail name="dup-a" navigate={navigate} onSessionExpired={vi.fn()} />);
+  expect(await screen.findByText(/This access key signs nothing: a config sync gave the same key to another user\. Give the user a new secret key, and the proxy gives it a new access key ID too/)).toBeInTheDocument();
+});
+
+test('R63-10 Rotate says what happens to the access key ID, and the result names a new one', async () => {
+  const user = userEvent.setup();
+  http.on('GET', '/_/api/admin/users', json([CI, STAND_IN]));
+  http.on('PUT', '/_/api/admin/users/5', json({ ...STAND_IN, access_key_id: 'AKNEWKEY00000000001', version: 's2', secret_access_key: 'fresh-secret' }));
+  screenOf(<UserDetail name="dup-a" navigate={navigate} onSessionExpired={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: 'Rotate Secret Key…' }));
+  expect(screen.getByRole('alertdialog')).toHaveTextContent('The user gets a new access key ID and a new secret key');
+  await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Rotate Secret Key' }));
+  const done = await screen.findByRole('dialog', { name: 'Keys Rotated' });
+  expect(done).toHaveTextContent('The access key ID is new too');
+});
+
+test('R63-10 a normal rotation says that the access key ID stays', async () => {
+  const user = userEvent.setup();
+  screenOf(<UserDetail name="ci-uploader" navigate={navigate} onSessionExpired={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: 'Rotate Secret Key…' }));
+  expect(screen.getByRole('alertdialog')).toHaveTextContent('The access key ID stays');
+});

@@ -64,6 +64,9 @@ import {
   bulkGroupSentence,
   bulkGroupTitle,
   bulkGroupToast,
+  groupsColumnText,
+  hasStandInKey,
+  STAND_IN_KEY_TEXT,
   groupsOf,
   groupSubtitle,
   mappedGroupsOf,
@@ -96,6 +99,8 @@ const userHref = (name: string) => settingsHref({ page: 'user', name });
 function userStatus(u: IamUser) {
   return u.needs_new_secret ? (
     <StatusText tone="bad">Needs a new secret</StatusText>
+  ) : hasStandInKey(u) ? (
+    <StatusText tone="bad">Key signs nothing</StatusText>
   ) : u.enabled ? (
     <StatusText tone="ok">Enabled</StatusText>
   ) : (
@@ -293,7 +298,7 @@ export function UsersList({ search, navigate, onSessionExpired, creating, onCrea
       ? []
       : [
           { id: 'access' as const, label: 'Access', render: (u: IamUser) => <span className="next-quiet">{showText(accessSummary(u, presets))}</span> },
-          { id: 'groups' as const, label: 'Groups', render: (u: IamUser) => <span className="next-quiet">{showText(groupsOf(u, groupList).map((g) => g.name).join(', ') || NO_VALUE)}</span> },
+          { id: 'groups' as const, label: 'Groups', render: (u: IamUser) => <span className="next-quiet">{showText(groupsColumnText(u, groupList) || NO_VALUE)}</span> },
         ]),
     // On a phone the status goes under the name too: a third column left the name "D… …ak".
     ...(phone ? [] : [{ id: 'status' as const, label: 'Status', sortable: true, render: userStatus }]),
@@ -584,7 +589,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   const ruleEdit = ruleDialog.state;
   const editedRule = ruleEdit?.edit ?? null;
   const [adding, setAdding] = useState(false);
-  const [rotating, setRotating] = useState<'confirm' | CreatedKeys | null>(null);
+  const [rotating, setRotating] = useState<'confirm' | (CreatedKeys & { newId: boolean }) | null>(null);
   const deleting = useHeldRow<IamUser>(laneFor(qc, 'user'));
   const userGoes = useDeleteUserWords(deleting.state?.held.row.id ?? null);
   const signedInKey = useSignedInKey();
@@ -732,7 +737,8 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
       // The key this browser signs with: sign with the new secret (as the classic form does).
       if (rotated.secret_access_key && getCredentials().accessKeyId === user.access_key_id) setCredentials(rotated.access_key_id, rotated.secret_access_key);
       await refresh();
-      setRotating(keysOf(rotated, { notes: ['The old secret key no longer works'] }));
+      const newId = rotated.access_key_id !== user.access_key_id;
+      setRotating({ ...keysOf(rotated, { notes: newId ? ['The access key ID is new too', 'The old keys no longer work'] : ['The old secret key no longer works'] }), newId });
       return null;
     } catch (e) {
       if (isStaleVersion(e)) void refresh();
@@ -749,6 +755,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
   };
 
   const created = sqliteUtc(user.created_at);
+  const standIn = hasStandInKey(user);
   return (
     <>
       <IamReadOnlyBanner subject="users" iamMode={iamMode} loadError={loadError} />
@@ -765,7 +772,7 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
         </p>
       </header>
 
-      <BoxedGroup level={2} title="Account">
+      <BoxedGroup level={2} title="Account" caption={standIn ? <StatusText tone="bad">{STAND_IN_KEY_TEXT}</StatusText> : undefined}>
         <SwitchRow
           title="Enabled"
           subtitle={own && enabled.value ? OWN_USER_REASON.disable : 'A disabled user keeps its keys, and all its requests are denied'}
@@ -893,10 +900,14 @@ export function UserDetail({ name, navigate, onSessionExpired }: PageProps & { n
         onCancel={() => setRotating(null)}
         onAction={rotate}
       >
-        <p>The current secret key stops working at once. Clients that use it need the new one, which shows one time</p>
+        <p>
+          {standIn
+            ? 'The user gets a new access key ID and a new secret key, because its current key signs nothing. Clients need both, which show one time'
+            : 'The current secret key stops working at once. The access key ID stays. Clients that use it need the new secret key, which shows one time'}
+        </p>
       </Dialog>
       {rotating !== null && typeof rotating === 'object' && (
-        <SecretDialog title="Secret Key Rotated" keys={rotating} onClose={() => setRotating(null)} />
+        <SecretDialog title={rotating.newId ? 'Keys Rotated' : 'Secret Key Rotated'} keys={rotating} onClose={() => setRotating(null)} />
       )}
       <HeldDialog
         held={deleting}

@@ -43,6 +43,7 @@ import { firstUserSwitchText } from '../firstUser';
 import { userPresets } from '../userPresets';
 import { useApplyHandler } from '../useDirtySection';
 import { tint } from '../themeVars';
+import { hasStandInKey, STAND_IN_KEY_TEXT } from '../next/usersView';
 import IconButton from './IconButton';
 
 const { Text, Title } = Typography;
@@ -340,6 +341,7 @@ export default function UserForm({ user, readOnly = false, onSaved, onDeleted, o
       <FormField
         label="Access key ID"
         helpText={isEdit || readOnly ? undefined : 'Leave empty to generate one.'}
+        error={user && hasStandInKey(user) && accessKeyId === user.access_key_id ? `${STAND_IN_KEY_TEXT}.` : undefined}
         controlId={`${uid}-akid`}
         style={{ marginBottom: SPACE.lg }}
       >

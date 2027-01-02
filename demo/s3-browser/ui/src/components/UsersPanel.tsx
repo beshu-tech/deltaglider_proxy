@@ -9,7 +9,7 @@ import CloneNameModal from './CloneNameModal';
 import { useUsers, useCloneUser } from '../queries/users';
 import { useGroups } from '../queries/groups';
 import { useCannedPolicies } from '../queries/cannedPolicies';
-import { presetNameOf } from '../next/usersView';
+import { hasStandInKey, presetNameOf, STAND_IN_KEY_TEXT } from '../next/usersView';
 import { userPresets } from '../userPresets';
 import { useAdminConfig, useIamMode } from '../queries/config';
 import { qk } from '../queries/keys';
@@ -305,7 +305,7 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
               <div data-user-name="" style={{ display: 'flex', alignItems: 'center', gap: 8, flex: '1 1 auto', minWidth: 0, maxWidth: '100%' }}>
                 <div aria-hidden="true" style={{
                   width: 8, height: 8, borderRadius: '50%',
-                  background: user.enabled ? colors.ACCENT_GREEN : colors.TEXT_MUTED,
+                  background: user.enabled && !hasStandInKey(user) ? colors.ACCENT_GREEN : colors.TEXT_MUTED,
                   flexShrink: 0,
                 }} />
                 <div style={{ minWidth: 0 }}>
@@ -327,6 +327,14 @@ export default function UsersPanel({ onSessionExpired, onSavingChange, onNavigat
                   padding: '0 4px', borderRadius: 4, fontFamily: 'var(--font-ui)',
                   flexShrink: 0,
                 }}>Needs a new secret</span>
+              )}
+              {hasStandInKey(user) && !user.needs_new_secret && (
+                <span title={`${STAND_IN_KEY_TEXT}.`} style={{
+                  fontSize: 11, fontWeight: 600,
+                  color: colors.ACCENT_RED, background: tint(colors.ACCENT_RED, 9),
+                  padding: '0 4px', borderRadius: 4, fontFamily: 'var(--font-ui)',
+                  flexShrink: 0,
+                }}>Key signs nothing</span>
               )}
               {isExternal && (
                 <span title="Signs in with an external provider" style={{
