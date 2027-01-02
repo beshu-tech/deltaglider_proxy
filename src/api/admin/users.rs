@@ -890,13 +890,10 @@ fn plan_key_rotation(
     if !changes_key && secret_access_key.is_none() {
         return Ok(None);
     }
-    // A stand-in key signs nothing: a rotation that keeps it gets a new access key id.
-    let new_key = match access_key_id.unwrap_or(current_access_key_id) {
-        k if k == current_access_key_id && iam::keygen::is_stand_in_key(k) => {
-            iam::generate_access_key_id()
-        }
-        k => k.to_string(),
-    };
+    let new_key = replace_stand_in(
+        current_access_key_id,
+        access_key_id.unwrap_or(current_access_key_id),
+    );
     let secret = secret_access_key
         .map(str::to_string)
         .unwrap_or_else(iam::generate_secret_access_key);
@@ -906,6 +903,36 @@ fn plan_key_rotation(
         secret_access_key: secret,
         old_access_key_id: current_access_key_id.to_string(),
     }))
+}
+
+/// THE key rule of every rotation: a stand-in key signs nothing, so a rotation that keeps it gets a generated access key id.
+fn replace_stand_in(current_access_key_id: &str, new_key: &str) -> String {
+    if new_key == current_access_key_id && iam::keygen::is_stand_in_key(new_key) {
+        iam::generate_access_key_id()
+    } else {
+        new_key.to_string()
+    }
+}
+
+/// The keys of `POST /users/:id/rotate-keys`: a part that the request leaves out is generated.
+fn plan_rotate_keys(
+    current_access_key_id: &str,
+    req: Option<&RotateKeysRequest>,
+) -> Result<KeyRotation, AdminError> {
+    let asked = req.and_then(|r| r.access_key_id.as_deref());
+    let new_key = match asked {
+        Some(k) => replace_stand_in(current_access_key_id, k),
+        None => iam::generate_access_key_id(),
+    };
+    let secret = req
+        .and_then(|r| r.secret_access_key.clone())
+        .unwrap_or_else(iam::generate_secret_access_key);
+    check_new_keys(&new_key, &secret, Some(current_access_key_id))?;
+    Ok(KeyRotation {
+        access_key_id: new_key,
+        secret_access_key: secret,
+        old_access_key_id: current_access_key_id.to_string(),
+    })
 }
 
 /// THE rule for keys that an admin write stores (create, rotate, edit): a
@@ -1122,27 +1149,14 @@ pub async fn rotate_user_keys(
         .ok_or_else(AdminError::no_config_db)?;
     let db = db.lock().await;
 
-    let (new_access_key, new_secret_key) = match body {
-        Some(VersionedJson(req)) => (
-            req.access_key_id
-                .unwrap_or_else(iam::generate_access_key_id),
-            req.secret_access_key
-                .unwrap_or_else(iam::generate_secret_access_key),
-        ),
-        None => (
-            iam::generate_access_key_id(),
-            iam::generate_secret_access_key(),
-        ),
-    };
     // Capture the OLD key before rotation: sessions minted with it must die.
     let current = db.get_user_by_id(user_id)?;
-    check_new_keys(
-        &new_access_key,
-        &new_secret_key,
-        Some(&current.access_key_id),
-    )?;
+    let KeyRotation {
+        access_key_id: new_access_key,
+        secret_access_key: new_secret_key,
+        old_access_key_id: old_access_key,
+    } = plan_rotate_keys(&current.access_key_id, body.as_ref().map(|b| &b.0))?;
     let row = check_if_match(&sent, &current)?;
-    let old_access_key = current.access_key_id;
 
     // The same write as a user edit that rotates the keys.
     let actor = actor.after_key_change(&old_access_key, &new_access_key);
@@ -1241,6 +1255,35 @@ mod tests {
         }
         // No key part: no rotation, the stand-in stays until an admin rotates.
         assert_eq!(plan_key_rotation(stand_in, None, None).unwrap(), None);
+    }
+
+    #[test]
+    fn rotate_keys_replaces_a_stand_in_key_also_when_the_request_names_it() {
+        let stand_in = "DISABLED-DUPLICATE-0123456789abcdef";
+        let req = |ak: Option<&str>, sk: Option<&str>| RotateKeysRequest {
+            access_key_id: ak.map(str::to_string),
+            secret_access_key: sk.map(str::to_string),
+        };
+        for body in [
+            None,
+            Some(req(None, None)),
+            Some(req(Some(stand_in), None)),
+            Some(req(Some(stand_in), Some("given-secret-0001"))),
+        ] {
+            let r = plan_rotate_keys(stand_in, body.as_ref()).unwrap();
+            assert!(
+                !iam::keygen::is_stand_in_key(&r.access_key_id),
+                "{:?}",
+                body.as_ref().map(|b| &b.access_key_id)
+            );
+            assert!(iam::keygen::access_key_id_is_valid_new(&r.access_key_id));
+            assert_eq!(r.old_access_key_id, stand_in);
+        }
+        // A normal key named by the request stays; a key left out is generated.
+        let r = plan_rotate_keys("CURRENTKEY01", Some(&req(Some("CURRENTKEY01"), None))).unwrap();
+        assert_eq!(r.access_key_id, "CURRENTKEY01");
+        let r = plan_rotate_keys("CURRENTKEY01", None).unwrap();
+        assert_ne!(r.access_key_id, "CURRENTKEY01");
     }
 
     fn perm(effect: &str, actions: &[&str], resources: &[&str], ip: Option<&str>) -> Permission {
