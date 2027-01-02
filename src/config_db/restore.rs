@@ -871,9 +871,20 @@ fn restore_on(
             user_id_map.get(&ident.user_id),
             provider_id_map.get(&ident.provider_id),
         ) else {
+            let provider = backup
+                .auth_providers
+                .iter()
+                .find(|p| p.id == ident.provider_id)
+                .map_or("<unknown>", |p| p.name.as_str());
+            let user_uid = backup
+                .users
+                .iter()
+                .find(|u| u.id == ident.user_id)
+                .and_then(|u| u.uid.as_deref())
+                .unwrap_or("<none>");
             tracing::warn!(
-                "Skipping external_identity for external_sub '{}': its user or provider is not imported",
-                ident.external_sub
+                "Skipping a sign-in link of provider '{provider}' for user uid '{user_uid}': \
+                 its user or provider is not imported"
             );
             result.external_identities_skipped += 1;
             continue;
