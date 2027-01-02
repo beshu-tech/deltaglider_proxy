@@ -741,6 +741,49 @@ async fn a_delete_job_stops_when_its_admin_is_disabled_or_demoted() {
     }
 }
 
+/// R65-2: an admin is demoted after the last page was deleted, while the job
+/// pauses before its trailing empty page. Every object is gone, so the job
+/// is `completed`, not `failed`. Fails when the walk judges the principal for a page with no work.
+#[tokio::test]
+async fn a_delete_job_that_deleted_everything_is_not_failed_by_a_later_demotion() {
+    let server = TestServer::builder()
+        .auth("BOOTSTRAPL", "BOOTSTRAPLSECRET")
+        .env("DGP_TEST_MAINTENANCE_OBJECT_STALL_MS", "3000")
+        .build()
+        .await;
+    let ep = server.endpoint();
+    let admin = admin_http_client(&ep).await;
+    put_job_objects(&server).await;
+    let (ak, sk) = create_user(&admin, &ep, "dana", admin_perms()).await;
+    let dana = login_as(&ep, &ak, &sk).await;
+    let id = start_delete_job(&dana, &server).await;
+    wait_for_job(&admin, &ep, &id, |r| {
+        r["progress"]["processed"].as_i64().unwrap_or(0) >= JOB_OBJECTS as i64
+    })
+    .await;
+    let resp = admin
+        .put(format!(
+            "{ep}/_/api/admin/users/{}",
+            user_id(&admin, &ep, &ak).await
+        ))
+        .header("if-match", "*")
+        .json(&json!({ "enabled": false }))
+        .send()
+        .await
+        .unwrap();
+    assert!(resp.status().is_success(), "{}", resp.status());
+    let row = wait_for_job(&admin, &ep, &id, |r| {
+        matches!(r["status"].as_str(), Some("completed" | "failed"))
+    })
+    .await;
+    assert_eq!(
+        row["status"], "completed",
+        "nothing was left to delete: {row}"
+    );
+    assert_eq!(row["progress"]["processed"], JOB_OBJECTS, "{row}");
+    assert!(row["last_error"].is_null(), "no error: {row}");
+}
+
 /// Controls: the job of an admin who stays an enabled admin, and the job of
 /// a bootstrap session, both run to the end across pages.
 #[tokio::test]

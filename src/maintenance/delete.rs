@@ -293,6 +293,12 @@ async fn next_page(
     Ok(Some((keys, next)))
 }
 
+/// Pure: whether `cursor` is past every stage: stage 0 (the selected keys) and one stage
+/// per folder, so that no page remains to list.
+fn past_every_stage(params: &DeleteParams, cursor: &Cursor) -> bool {
+    cursor.stage >= 1 && cursor.stage > params.prefixes.len()
+}
+
 /// Pure: the total to show. The browser's count, until the job has handled
 /// more than that (objects written since the count).
 pub fn shown_total(expected: u64, done: i64, failed: i64) -> i64 {
@@ -330,6 +336,7 @@ pub(crate) async fn execute_delete_phases(
         permit: None,
         budget: 0,
         at: Cursor::parse(job.cursor.as_deref()),
+        ended: None,
         c: Counters::of(job),
     };
     // The total shows from the start, not after the first page.
@@ -391,6 +398,8 @@ struct DeleteStep<'a> {
     budget: usize,
     /// The cursor of the page in progress.
     at: Cursor,
+    /// The cursor past every stage, held by the page that lists the last keys (the walk ends there).
+    ended: Option<Cursor>,
     c: Counters,
 }
 
@@ -471,14 +480,17 @@ impl WalkStep for DeleteStep<'_> {
             .into_iter()
             .filter_map(|k| AdminObjectPath::try_from(k).ok())
             .collect();
+        // No page follows the last one, so no principal check judges a page with no work.
+        let last = past_every_stage(self.params, &next);
+        self.ended = last.then(|| next.clone());
         Ok(Page {
             items: if paths.is_empty() {
                 Vec::new()
             } else {
                 vec![paths]
             },
-            is_truncated: true,
-            next_token: Some(next.token()),
+            is_truncated: !last,
+            next_token: (!last).then(|| next.token()),
         })
     }
 
@@ -488,17 +500,20 @@ impl WalkStep for DeleteStep<'_> {
         Ok(())
     }
 
-    /// The cursor after each page. The last page saved the cursor past
-    /// every stage, so the end saves nothing.
+    /// The cursor after each page; the last page saves the cursor past every stage.
     async fn save(&mut self, token: Option<&str>) -> Result<(), Stop> {
-        if let Some(t) = token {
+        let another_page = token.is_some();
+        let token = token
+            .map(str::to_string)
+            .or_else(|| self.ended.take().map(|c| c.token()));
+        if let Some(t) = token.as_deref() {
             self.at = Cursor::parse(Some(t));
             persist_page(self.db, self.job, self.params, &mut self.c, &self.at).await;
         }
         if let Some(actor) = &self.actor {
             actor.flush_refusals();
         }
-        if token.is_some() {
+        if another_page {
             // Test seam: the pause between pages, before the next page's principal check.
             let stall = super::paged::object_stall_ms();
             if stall > 0 {
@@ -655,6 +670,38 @@ mod tests {
         let legacy = r#"{"prefixes":["a/"],"keys":[],"principal":{"type":"admin"}}"#;
         let why = parse_params(legacy).unwrap_err();
         assert_eq!(why, crate::maintenance::principal::OLDER_RELEASE_JOB);
+    }
+
+    /// R65-2: the walk ends on the page whose next cursor is past every stage.
+    #[test]
+    fn the_cursor_past_every_stage_ends_the_walk() {
+        let params = |prefixes: &[&str]| DeleteParams {
+            prefixes: prefixes.iter().map(|p| p.to_string()).collect(),
+            keys: Vec::new(),
+            principal: Principal::Open,
+            expected: 0,
+            etags: Default::default(),
+            modified: Default::default(),
+            listed_backend_time: false,
+            owner_session: None,
+            request_id: None,
+        };
+        let at = |stage| Cursor {
+            stage,
+            ..Cursor::default()
+        };
+        // Keys only: stage 1 is past the end. Two folders: stage 3 is.
+        assert!(!past_every_stage(&params(&[]), &at(0)));
+        assert!(past_every_stage(&params(&[]), &at(1)));
+        assert!(!past_every_stage(&params(&["a/", "b/"]), &at(2)));
+        assert!(past_every_stage(&params(&["a/", "b/"]), &at(3)));
+        // A folder page that goes on keeps its stage.
+        let more = Cursor {
+            stage: 2,
+            after: Some("k".into()),
+            ..Cursor::default()
+        };
+        assert!(!past_every_stage(&params(&["a/", "b/"]), &more));
     }
 
     #[test]
