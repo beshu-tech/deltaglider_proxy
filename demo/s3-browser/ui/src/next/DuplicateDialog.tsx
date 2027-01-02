@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { cloneNameProblem, IAM_NAME_HELP, suggestCopyName } from '../userName';
+import { cloneNameProblem, DUPLICATE_USER_NOTE, IAM_NAME_HELP, suggestCopyName } from '../userName';
 import { ActionDialog } from '../kit/ActionDialog';
 import { BoxedGroup, CheckRow, EntryRow } from '../kit/BoxedList';
 import { StatusText } from '../kit/Status';
@@ -64,7 +64,7 @@ export function DuplicateDialog({ noun, source, existing, members = 0, onConfirm
           isInvalid={Boolean(nameError)}
         />
       </BoxedGroup>
-      {noun === 'user' && <Note>The copy gets new credentials and the same permissions and groups</Note>}
+      {noun === 'user' && <Note>{DUPLICATE_USER_NOTE}</Note>}
       {noun === 'group' && (
         <>
           <Note>The copy gets the same rules</Note>

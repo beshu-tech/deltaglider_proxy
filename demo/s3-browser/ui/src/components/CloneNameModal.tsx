@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Checkbox, Input, Typography } from 'antd';
 import { GuardedModal } from './GuardedModal';
-import { cloneNameProblem, IAM_NAME_HELP, suggestCopyName } from '../userName';
+import { cloneNameProblem, DUPLICATE_USER_NOTE, IAM_NAME_HELP, suggestCopyName } from '../userName';
 import FormLabel from './FormLabel';
 
 const { Text } = Typography;
@@ -68,7 +68,7 @@ export default function CloneNameModal({ noun, source, existing, members = 0, on
       )}
       {noun === 'user' && (
         <Text type="secondary" style={{ display: 'block', fontSize: 12, marginTop: 8 }}>
-          The copy gets new credentials and the same permissions and groups.
+          {DUPLICATE_USER_NOTE}.
         </Text>
       )}
       {noun === 'group' && members > 0 && (

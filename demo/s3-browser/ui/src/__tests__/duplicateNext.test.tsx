@@ -50,7 +50,7 @@ test('Duplicate User: the name first, then the clone with the groups, and the ne
   // The request waits for the name: nothing is created yet.
   expect(http.callsTo('POST', '/_/api/admin/users/3/clone')).toHaveLength(0);
   expect(within(dialog).getByRole('textbox', { name: /Name of the Copy/ })).toHaveValue('ci-uploader-copy');
-  expect(within(dialog).getByText(/new credentials and the same permissions and groups/)).toBeInTheDocument();
+  expect(within(dialog).getByText(/local user with new credentials, the same permission rules/)).toBeInTheDocument();
   await user.click(within(dialog).getByRole('button', { name: 'Duplicate User' }));
   await screen.findByRole('dialog', { name: 'User Duplicated' });
   expect(http.callsTo('POST', '/_/api/admin/users/3/clone')[0].body).toEqual({ name: 'ci-uploader-copy', groups: [{ id: 1, version: 'g1' }] });

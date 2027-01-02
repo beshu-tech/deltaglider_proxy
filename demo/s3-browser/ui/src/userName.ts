@@ -38,6 +38,10 @@ export function suggestCopyName(source: string, existing: readonly string[]): st
   return n;
 }
 
+/** What Duplicate User gives the copy, in both UIs (no final stop). */
+export const DUPLICATE_USER_NOTE =
+  'The copy is a local user with new credentials, the same permission rules and the groups that an admin gave. Groups from a mapping rule do not copy';
+
 /** Why a copy cannot take `name`, or null: the rule of both UIs' Duplicate dialogs. */
 export function cloneNameProblem(name: string, noun: 'user' | 'group', existing: readonly string[]): string | null {
   return iamNameError(name) ?? (existing.includes(name) ? `A ${noun} named ${name} exists. Choose another name.` : null);
