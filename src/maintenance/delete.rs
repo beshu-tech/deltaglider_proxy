@@ -339,6 +339,10 @@ pub(crate) async fn execute_delete_phases(
         ended: None,
         c: Counters::of(job),
     };
+    // A saved cursor past every stage has no page left: no listing, no principal check.
+    if job.cursor.is_some() && past_every_stage(&params, &step.at) {
+        return Ok(());
+    }
     // The total shows from the start, not after the first page.
     persist_page(db, job, &params, &mut step.c, &step.at).await;
     let name = format!("maintenance: delete job #{}", job.id);

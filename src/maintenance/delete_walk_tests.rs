@@ -85,10 +85,21 @@ async fn env_with(engine: DynEngine, dir: tempfile::TempDir, objects: &[&str]) -
 impl Env {
     /// A claimed delete job of `prefixes` and `keys`, at `cursor`.
     async fn job(&self, prefixes: &[&str], keys: &[String], cursor: Option<&Cursor>) -> JobRun {
+        self.job_as(Principal::Open, prefixes, keys, cursor).await
+    }
+
+    /// [`Env::job`] for `principal`.
+    async fn job_as(
+        &self,
+        principal: Principal,
+        prefixes: &[&str],
+        keys: &[String],
+        cursor: Option<&Cursor>,
+    ) -> JobRun {
         let params = DeleteParams {
             prefixes: prefixes.iter().map(|p| p.to_string()).collect(),
             keys: keys.to_vec(),
-            principal: Principal::Open,
+            principal,
             expected: 0,
             etags: Default::default(),
             modified: Default::default(),
@@ -207,6 +218,29 @@ async fn a_delete_job_resumes_at_its_cursor() {
         e.present(&["a.txt", "f/1.txt", "f/2.txt", "g/1.txt"]).await,
         ["a.txt", "f/1.txt"]
     );
+}
+
+/// A job resumed with the cursor past every stage has nothing left: it completes with no
+/// listing and no principal check, so a principal demoted since does not fail it.
+#[tokio::test]
+async fn a_job_resumed_past_every_stage_completes_without_a_principal_check() {
+    use crate::config_db::bindings::BindingToken;
+    use crate::iam::user_ref::UserRef;
+    let e = env(&[]).await;
+    let gone = Principal::User {
+        user: UserRef::for_tests(
+            "0123456789abcdef0123456789abcdef",
+            4,
+            BindingToken::for_tests(4),
+        ),
+        client_ip: None,
+    };
+    let done = Cursor {
+        stage: 2,
+        ..Cursor::default()
+    };
+    let job = e.job_as(gone, &["f/"], &[], Some(&done)).await;
+    e.run(&job, LeaseAlive::always()).await.unwrap();
 }
 
 /// A cancel, a lost lease or a bucket that another job gates stops the
