@@ -141,16 +141,16 @@ function lastEnabled(p: AuthProvider, all: AuthProvider[]): boolean {
 }
 const NO_EXTERNAL = 'No other provider is enabled, so no one can sign in with an external account after this';
 
-/** Disable: new sign-ins stop; the server keeps the sessions that are open (it never ends them on a provider change). */
+/** Disable: new sign-ins stop; open sessions stay, but the groups of its mapping rules end at once. */
 export function disableProviderText(p: AuthProvider, all: AuthProvider[]): string {
-  const out = [`No one can sign in with ${providerLabel(p)} until it is enabled again. Sessions that are open now stay until they end`];
+  const out = [`No one can sign in with ${providerLabel(p)} until it is enabled again. Sessions that are open now stay, but the groups that its mapping rules give end at once`];
   if (lastEnabled(p, all)) out.push(NO_EXTERNAL);
   return sentenceText(out.join('. '));
 }
 
-/** Delete: the database deletes the provider's mapping rules and sign-in links with it (ON DELETE CASCADE), named by `cascadeSentences`; the users stay. */
+/** Delete: the server ends the sessions that signed in through it; its rules and links go with it (ON DELETE CASCADE, `cascadeSentences`); the users stay. */
 export function deleteProviderText(p: AuthProvider, all: AuthProvider[], cascade: readonly string[]): string {
-  const out = [`No one can sign in with ${providerLabel(p)} after this. Sessions that are open now stay until they end`, ...cascade];
+  const out = [`No one can sign in with ${providerLabel(p)} after this, and the sessions that signed in through it end at once`, ...cascade];
   if (lastEnabled(p, all)) out.push(NO_EXTERNAL);
   return sentenceText(out.join('. '));
 }

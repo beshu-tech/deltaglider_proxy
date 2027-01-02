@@ -108,14 +108,14 @@ describe('provider form', () => {
 });
 
 describe('the words of a disable and a delete, true in each branch', () => {
-  test('disable: sign-in stops, open sessions stay; the last enabled provider says so', () => {
-    expect(disableProviderText(GOOGLE, [GOOGLE, OKTA])).toBe('No one can sign in with Google until it is enabled again. Sessions that are open now stay until they end.');
+  test('disable: sign-in stops, open sessions stay but lose the groups of its rules; the last enabled provider says so', () => {
+    expect(disableProviderText(GOOGLE, [GOOGLE, OKTA])).toBe('No one can sign in with Google until it is enabled again. Sessions that are open now stay, but the groups that its mapping rules give end at once.');
     expect(disableProviderText(GOOGLE, [GOOGLE, { ...OKTA, enabled: false }])).toMatch(/No other provider is enabled, so no one can sign in with an external account after this\.$/);
   });
-  test('delete: its rules and sign-in links go with it (cascade); a disabled provider is never "the last enabled"', () => {
+  test('delete: its sessions end, its rules and sign-in links go with it (cascade); a disabled provider is never "the last enabled"', () => {
     const cascade = cascadeOf('provider', 1, { rules: [rule({ provider_id: 1 }), rule({ id: 8, provider_id: 2 }), rule({ id: 9 })], identities: [ident(), ident({ id: 2 }), ident({ id: 3, provider_id: 2 })] });
     const text = deleteProviderText(GOOGLE, [GOOGLE, OKTA], cascadeSentences('provider', cascade!, [GOOGLE, OKTA]));
-    expect(text).toMatch(/^No one can sign in with Google after this\. Sessions that are open now stay until they end\. 1 mapping rule for this provider is deleted with it: email matches \*@co\.com \(Google\)\. The sign-in links of 2 people to it are deleted: .*\. Their users stay\.$/);
+    expect(text).toMatch(/^No one can sign in with Google after this, and the sessions that signed in through it end at once\. 1 mapping rule for this provider is deleted with it: email matches \*@co\.com \(Google\)\. The sign-in links of 2 people to it are deleted: .*\. Their users stay\.$/);
     expect(deleteProviderText({ ...GOOGLE, enabled: false }, [{ ...GOOGLE, enabled: false }], [])).not.toMatch(/No other provider/);
     expect(deleteProviderText(GOOGLE, [GOOGLE], [])).toMatch(/No other provider is enabled/);
   });
