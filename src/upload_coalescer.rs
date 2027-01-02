@@ -2,10 +2,13 @@
 
 //! One upload worker per node: a trigger during an upload runs one more upload
 //! after it, never a second worker, and no trigger is lost. The worker runs only in
-//! a task of its own ([`spawn`]): a dropped wait never cancels it.
+//! a task of its own ([`spawn`]): a dropped wait never cancels it. A run that ends
+//! without finishing parks its change before it counts as ended, so a waiter sees the
+//! park, and a restart finds it (the park marker is on disk).
 
 use super::{upload_with_reconcile, ConfigDbSync, UploadCtx};
 use futures::FutureExt;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tracing::warn;
 
@@ -15,19 +18,34 @@ struct Flags {
     dirty: bool,
 }
 
+/// Where a run that cannot finish parks its change: the park marker, and the ETag it was based on.
+#[derive(Debug)]
+struct Park {
+    marker: PathBuf,
+    last_etag: Arc<tokio::sync::RwLock<Option<String>>>,
+}
+
 /// The flags of the upload worker, held only for flag updates.
 #[derive(Debug)]
 pub struct UploadCoalescer {
     flags: Mutex<Flags>,
+    /// `None` only in unit tests of the flags.
+    park: Option<Park>,
     /// How many worker runs ended; changed only under `flags`.
     ended: tokio::sync::watch::Sender<u64>,
+    /// Test seam: the next upload of a run panics.
+    #[cfg(test)]
+    pub(super) panic_next: std::sync::atomic::AtomicBool,
 }
 
 impl Default for UploadCoalescer {
     fn default() -> Self {
         Self {
             flags: Mutex::default(),
+            park: None,
             ended: tokio::sync::watch::channel(0).0,
+            #[cfg(test)]
+            panic_next: Default::default(),
         }
     }
 }
@@ -48,6 +66,14 @@ impl WorkerEnd {
 }
 
 impl UploadCoalescer {
+    /// A coalescer whose unfinished runs write the park marker `marker` (with `last_etag`).
+    pub fn with_park(marker: PathBuf, last_etag: Arc<tokio::sync::RwLock<Option<String>>>) -> Self {
+        Self {
+            park: Some(Park { marker, last_etag }),
+            ..Self::default()
+        }
+    }
+
     fn flags(&self) -> std::sync::MutexGuard<'_, Flags> {
         self.flags.lock().unwrap_or_else(|p| p.into_inner())
     }
@@ -99,17 +125,40 @@ impl UploadWorker {
         f.dirty = false;
         true
     }
+
+    /// End a run that did not finish, after the caller parked its change.
+    fn end_abnormally(mut self) {
+        self.end_unfinished();
+    }
+
+    fn end_unfinished(&mut self) {
+        let mut f = self.owner.flags();
+        f.in_flight = false;
+        // The upload that was running did not finish: it is still owed.
+        f.dirty = true;
+        self.armed = false;
+        self.owner.ended.send_modify(|n| *n += 1);
+    }
 }
 
 impl Drop for UploadWorker {
+    /// A run dropped while armed (task cancel at runtime shutdown) parks on disk first.
     fn drop(&mut self) {
-        if self.armed {
-            let mut f = self.owner.flags();
-            f.in_flight = false;
-            // The upload that was running did not finish: it is still owed.
-            f.dirty = true;
-            self.owner.ended.send_modify(|n| *n += 1);
+        if !self.armed {
+            return;
         }
+        if let Some(park) = &self.owner.park {
+            let pending = super::PendingUpload {
+                base_etag: park.last_etag.try_read().ok().and_then(|e| e.clone()),
+            };
+            if let Err(e) = super::write_pending_marker(&park.marker, &pending, true) {
+                warn!(
+                    "Config DB S3 sync: could not park the unfinished upload in {}: {e}",
+                    park.marker.display()
+                );
+            }
+        }
+        self.end_unfinished();
     }
 }
 
@@ -123,20 +172,32 @@ pub(super) fn spawn(
 ) {
     let sync = Arc::clone(sync);
     tokio::spawn(async move {
-        let ran = std::panic::AssertUnwindSafe(run(worker, &sync, &ctx, context))
+        let mut worker = worker;
+        let ran = std::panic::AssertUnwindSafe(run(&mut worker, &sync, &ctx, context))
             .catch_unwind()
             .await;
         if ran.is_err() {
-            // The change of the stopped run is still owed: park it.
-            let _guard = sync.upload_lock.lock().await;
-            sync.mark_needs_upload().await;
-            sync.record_push(Err("the upload worker stopped unexpectedly".into()));
+            // Park the owed change and record the error before a waiter wakes.
+            {
+                let _guard = sync.upload_lock.lock().await;
+                sync.mark_needs_upload().await;
+                sync.record_push(Err("the upload worker stopped unexpectedly".into()));
+            }
+            worker.end_abnormally();
         }
     });
 }
 
-async fn run(mut worker: UploadWorker, sync: &ConfigDbSync, ctx: &UploadCtx, context: &str) {
+async fn run(worker: &mut UploadWorker, sync: &ConfigDbSync, ctx: &UploadCtx, context: &str) {
     while worker.upload_again() {
+        #[cfg(test)]
+        if worker
+            .owner
+            .panic_next
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            panic!("injected upload worker panic");
+        }
         if let Err(e) = upload_with_reconcile(
             sync,
             &ctx.config_db,

@@ -68,6 +68,8 @@ pub enum UploadError {
     Conflict,
     /// This node synced before and knows no copy: it reads the bucket and never creates one.
     NoCopyKnown,
+    /// The copy that `If-Match` named is gone: no retry until the copy is back.
+    CopyGone(String),
     Other(String),
 }
 
@@ -104,7 +106,7 @@ impl std::fmt::Display for UploadError {
                 f,
                 "this instance synced before and knows no synced copy: it writes no new copy"
             ),
-            UploadError::Other(e) => write!(f, "{e}"),
+            UploadError::CopyGone(e) | UploadError::Other(e) => write!(f, "{e}"),
         }
     }
 }
@@ -405,14 +407,18 @@ impl ConfigDbSync {
                 _ => "",
             }
         );
+        let last_etag = Arc::new(RwLock::new(
+            pending.as_ref().and_then(|p| p.base_etag.clone()),
+        ));
         Ok(Self {
-            uploads: Default::default(),
+            uploads: Arc::new(upload_coalescer::UploadCoalescer::with_park(
+                pending_marker_path(&local_path),
+                Arc::clone(&last_etag),
+            )),
             s3_client: client,
             bucket: sync_bucket,
             object_key,
-            last_etag: Arc::new(RwLock::new(
-                pending.as_ref().and_then(|p| p.base_etag.clone()),
-            )),
+            last_etag,
             local_path,
             db_keys,
             needs_upload: AtomicBool::new(pending.is_some()),
@@ -559,7 +565,12 @@ impl ConfigDbSync {
             None => self.copy_exists().await,
         };
         let can_land = match present {
-            Ok(false) => matches!(self.put_condition().await, Ok(PutCondition::Create(_))),
+            Ok(false) => match self.put_condition().await {
+                Ok(PutCondition::Create(_)) => true,
+                Ok(PutCondition::Replace(_)) | Err(UploadError::NoCopyKnown) => false,
+                // The sync record could not be read: the upload reports that, on the normal tick.
+                Err(_) => true,
+            },
             // Present, or unknown: the upload itself reports the error.
             Ok(true) | Err(_) => true,
         };
@@ -619,8 +630,13 @@ impl ConfigDbSync {
             base_etag: self.last_etag.read().await.clone(),
         };
         let path = pending_marker_path(&self.local_path);
-        let body = serde_json::to_vec(&marker).unwrap_or_default();
-        if let Err(e) = tokio::fs::write(&path, body).await {
+        let written = {
+            let path = path.clone();
+            tokio::task::spawn_blocking(move || write_pending_marker(&path, &marker, false))
+                .await
+                .unwrap_or_else(|e| Err(std::io::Error::other(e)))
+        };
+        if let Err(e) = written {
             warn!(
                 "Config DB S3 sync: could not persist the pending upload marker {}: {e}",
                 path.display()
@@ -1214,20 +1230,18 @@ impl ConfigDbSync {
                         );
                         return Err(UploadError::Conflict);
                     }
-                    UploadError::Other(_) | UploadError::NoCopyKnown => {
-                        let text = if expected_etag.is_some()
+                    UploadError::Other(_) | UploadError::NoCopyKnown | UploadError::CopyGone(_) => {
+                        if expected_etag.is_some()
                             && crate::coordination::cas::if_match_target_gone(&signal)
                         {
                             self.waiting_for_copy.store(true, Ordering::SeqCst);
-                            copy_gone_text(
+                            return Err(UploadError::CopyGone(copy_gone_text(
                                 &self.bucket,
                                 &self.object_key,
                                 Some(&describe_sdk_error(&e)),
-                            )
-                        } else {
-                            upload_failure_text(&self.bucket, &e)
-                        };
-                        return Err(UploadError::Other(text));
+                            )));
+                        }
+                        return Err(UploadError::Other(upload_failure_text(&self.bucket, &e)));
                     }
                 }
             }
@@ -1970,8 +1984,34 @@ async fn write_sync_base(local_path: &std::path::Path, data: &[u8]) {
 /// `ConfigDbSync` exists). No base ETag: the flush 412s, merges the remote
 /// copy, and uploads on top of it.
 pub fn park_upload(local_path: &std::path::Path) -> std::io::Result<()> {
-    let body = serde_json::to_vec(&PendingUpload { base_etag: None }).unwrap_or_default();
-    std::fs::write(pending_marker_path(local_path), body)
+    write_pending_marker(
+        &pending_marker_path(local_path),
+        &PendingUpload { base_etag: None },
+        false,
+    )
+}
+
+/// Write the park marker, fsync it and its directory; `keep_existing` leaves a marker that is there.
+fn write_pending_marker(
+    marker: &std::path::Path,
+    pending: &PendingUpload,
+    keep_existing: bool,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true);
+    if keep_existing {
+        opts.create_new(true);
+    } else {
+        opts.create(true).truncate(true);
+    }
+    let mut f = match opts.open(marker) {
+        Err(e) if keep_existing && e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
+        opened => opened?,
+    };
+    f.write_all(&serde_json::to_vec(pending).unwrap_or_default())?;
+    f.sync_all()?;
+    crate::config_db::recovery::sync_parent_dir(marker)
 }
 
 /// Open the LIVE config DB with the config DB keys. EVERY path that opens it
@@ -2144,6 +2184,12 @@ pub async fn upload_with_reconcile(
                     });
                     break;
                 }
+            }
+            Err(UploadError::CopyGone(e)) => {
+                // Another `If-Match` PUT can only get the same 404: park now.
+                warn!("Config DB sync ({context}): upload attempt {attempt} failed: {e}");
+                last_err = UploadError::CopyGone(e);
+                break;
             }
             Err(UploadError::Other(e)) => {
                 warn!("Config DB sync ({context}): upload attempt {attempt} failed: {e}");
@@ -4716,6 +4762,124 @@ mod tests {
             names.contains(&"m2-late".to_string()),
             "m2-late never uploaded; peer has {names:?}, park={}",
             sync_a.has_pending_upload()
+        );
+    }
+
+    /// A "present" HEAD under 10 s old after a delete: the flush sends one `If-Match` PUT, never a create.
+    #[tokio::test]
+    async fn a_fresh_present_head_after_a_delete_sends_one_put() {
+        let bucket = "fresh-head";
+        let (endpoint, fake) = crate::storage::fake_s3::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let key = "k".repeat(40);
+        let iam: SharedIamState = Arc::new(arc_swap::ArcSwap::from_pointee(IamState::Disabled));
+        let (sync, db) = mode_node(&endpoint, dir.path(), &key, bucket, None).await;
+        add_user(&db, "first").await;
+        upload_with_reconcile(&sync, &db, &key, &iam, &None, None, "a")
+            .await
+            .unwrap();
+        poll_round(&sync, &db, &key, &iam, &None, None).await;
+        assert_eq!(fake.remove_prefix(&format!("{bucket}/k.db")), 1);
+        add_user(&db, "x").await;
+        {
+            let _g = sync.upload_lock.lock().await;
+            sync.mark_needs_upload().await;
+        }
+        let before = fake.requests().len();
+        let r = flush_owed_upload(&sync, &db, &key, &iam, &None, None, "t").await;
+        assert!(matches!(&r, Flush::Ran(Err(_))), "{r:?}");
+        let puts = fake.requests()[before..]
+            .iter()
+            .filter(|r| r.starts_with("PUT "))
+            .count();
+        assert_eq!(puts, 1, "{:?}", &fake.requests()[before..]);
+        assert_eq!(
+            fake.stored_count(&format!("{bucket}/k.db")),
+            0,
+            "no copy created"
+        );
+        assert!(sync.has_pending_upload());
+        assert!(sync.waiting_for_copy.load(Ordering::SeqCst));
+    }
+
+    /// A flush that waits on a run that panics reports the failure; the park is written first.
+    #[tokio::test]
+    async fn a_flush_on_a_panicking_run_reports_the_failure() {
+        let (endpoint, _fake) = crate::storage::fake_s3::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        let key = "k".repeat(40);
+        let iam: SharedIamState = Arc::new(arc_swap::ArcSwap::from_pointee(IamState::Disabled));
+        let (sync, db) = mode_node(&endpoint, dir.path(), &key, "panic-flush", None).await;
+        add_user(&db, "first").await;
+        upload_with_reconcile(&sync, &db, &key, &iam, &None, None, "a")
+            .await
+            .unwrap();
+        add_user(&db, "owed").await;
+        {
+            let _g = sync.upload_lock.lock().await;
+            sync.mark_needs_upload().await;
+        }
+        sync.uploads.panic_next.store(true, Ordering::SeqCst);
+        let r = flush_owed_upload(&sync, &db, &key, &iam, &None, None, "sync-now endpoint").await;
+        assert!(matches!(&r, Flush::Ran(Err(_))), "{r:?}");
+        assert!(
+            sync.has_pending_upload(),
+            "parked before the flush returned"
+        );
+        assert!(pending_marker_path(&sync.local_path).exists());
+        let r = flush_owed_upload(&sync, &db, &key, &iam, &None, None, "sync-now endpoint").await;
+        assert!(matches!(&r, Flush::Ran(Ok(()))), "{r:?}");
+        assert!(!sync.has_pending_upload());
+    }
+
+    /// A worker task cancelled at runtime shutdown parks its change on disk: the restart owes it.
+    #[test]
+    fn a_worker_cancelled_at_shutdown_parks_its_change_for_the_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = "k".repeat(40);
+        let db_path = dir.path().join("deltaglider_config.db");
+        let marker = pending_marker_path(&db_path);
+        let iam: SharedIamState = Arc::new(arc_swap::ArcSwap::from_pointee(IamState::Disabled));
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let (sync, db) = rt.block_on(async {
+            let (endpoint, _fake) = crate::storage::fake_s3::start().await;
+            let (sync, db) = mode_node(&endpoint, dir.path(), &key, "cancel-park", None).await;
+            add_user(&db, "first").await;
+            upload_with_reconcile(&sync, &db, &key, &iam, &None, None, "a")
+                .await
+                .unwrap();
+            (sync, db)
+        });
+        assert!(!marker.exists());
+        let held = rt.block_on(sync.upload_lock.lock());
+        rt.block_on(async {
+            add_user(&db, "owed").await;
+            sync.request_upload(UploadCtx::new(&db, &key, &iam, &None, None), "admin push");
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        });
+        drop(rt);
+        drop(held);
+        assert!(marker.exists(), "the owed change has no park marker");
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let restarted = rt
+            .block_on(ConfigDbSync::new(
+                &dead_s3_backend(),
+                "sync".into(),
+                "k.db".into(),
+                db_path.clone(),
+                crate::config_db::ConfigDbKeys::primary_only(&key),
+            ))
+            .unwrap();
+        assert!(
+            restarted.has_pending_upload(),
+            "the restart owes the change"
         );
     }
 
