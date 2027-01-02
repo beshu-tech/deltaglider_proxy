@@ -162,7 +162,9 @@ pub fn may_cancel(
                     who: AdminWho::Session { session: owner },
                     ..
                 }) => return owner.user_ref() == user,
-                _ => {}
+                // Any other current-format principal is not this user's.
+                Some(_) => return false,
+                None => {}
             }
             matches!(
                 (legacy_principal(params), session_key),
