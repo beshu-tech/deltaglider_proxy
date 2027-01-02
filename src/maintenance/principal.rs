@@ -139,7 +139,8 @@ struct LegacyPrincipal {
 
 /// Pure: may `session` cancel (or see) a job that `job_params` (the job row's
 /// params JSON) says was started by its stored principal? An admin or open
-/// session cancels any job. A user cancels the jobs of the same reference.
+/// session cancels any job. A user cancels the jobs of the same reference,
+/// also one it started as an admin before it lost the role.
 /// A row of an older release is its starter's when the session's row holds the
 /// stored id and `session_key`, the session's current key, is the stored key.
 /// The display name is never an input. An unreadable row denies a user.
@@ -154,8 +155,14 @@ pub fn may_cancel(
             let Some(params) = job_params else {
                 return false;
             };
-            if let Some(Principal::User { user: owner, .. }) = stored_principal(params) {
-                return owner == *user;
+            match stored_principal(params) {
+                Some(Principal::User { user: owner, .. }) => return owner == *user,
+                // Its starter, demoted since: now a user session of the same person.
+                Some(Principal::Admin {
+                    who: AdminWho::Session { session: owner },
+                    ..
+                }) => return owner.user_ref() == user,
+                _ => {}
             }
             matches!(
                 (legacy_principal(params), session_key),
@@ -237,6 +244,27 @@ mod tests {
         assert!(
             !may_cancel(&user(7, 1), None, bad),
             "an unreadable row denies a user"
+        );
+    }
+
+    /// An admin who lost the admin role still sees (and cancels) the job it
+    /// started as admin: its session is now a user session of the same person.
+    #[test]
+    fn a_demoted_admin_keeps_its_own_job() {
+        let sso_admin = |id, token| Principal::Admin {
+            who: AdminWho::Session {
+                session: SessionRef::User {
+                    user: uref(id, token),
+                },
+            },
+            client_ip: None,
+        };
+        let own = row(sso_admin(7, 1));
+        assert!(may_cancel(&user(7, 1), None, Some(&own)), "its own job");
+        assert!(!may_cancel(&user(8, 1), None, Some(&own)), "another id");
+        assert!(
+            !may_cancel(&user(7, 2), None, Some(&own)),
+            "the same id under another token: another person"
         );
     }
 

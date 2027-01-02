@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { bulkFailureSentence } from '../failureReason';
 import { cancelBulkJob, getBucketMaintenance, getBulkJob, startDeleteJob } from '../adminApi';
-import { ApiError } from '../errorHandling';
+import { ApiError, isNotFoundError } from '../errorHandling';
 import type { ToastMessage } from '../kit/logic';
 import type { MaintenanceJobView } from '../maintenanceStatus';
 import { metaKeyLabel } from '../platform';
@@ -141,7 +141,9 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
             }
             return { ...job, reason: job.objects_failed > 0 ? bulkFailureSentence(failures) : null };
           }
-        } catch {
+        } catch (e) {
+          // A 404: this session may no longer read the job, so no later look sees its end.
+          if (isNotFoundError(e)) break;
           // A failed look: the next one tries again; the last one says the outcome is unknown.
         }
         await pause(LOOK_MS);

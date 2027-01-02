@@ -94,6 +94,30 @@ test('a start that answers after the delay offers no Undo; the result comes when
   vi.useRealTimers();
 });
 
+test('a job that the session can no longer read ends the wait at once with a result toast, not after two minutes', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const pressed = Date.now();
+  let answer: (r: Response) => void = () => {};
+  http.on('POST', '/_/api/admin/jobs', () => new Promise<Response>((resolve) => (answer = resolve)));
+  http.on('GET', '/_/api/admin/objects/jobs/7', json({ error: 'gone', entity: 'job' }, 404));
+  function Spy() {
+    const { start } = useDelayedDelete({ toast: useToast(), refresh: () => {}, onSignIn: () => {} });
+    return <button onClick={() => void start('releases', [{ key: 'a.txt' }])}>delete</button>;
+  }
+  render(
+    <ToastProvider>
+      <Spy />
+    </ToastProvider>,
+  );
+  await userEvent.setup().click(screen.getByText('delete'));
+  await vi.waitFor(() => expect(http.calls.some((c: RecordedRequest) => c.method === 'POST')).toBe(true));
+  vi.setSystemTime(pressed + 32_000);
+  answer(json({ job_id: 7, id: 'maintenance:7', not_before: Math.floor(pressed / 1000) + 30 }, 202));
+  expect(await within(screen.getByRole('status')).findByText(/outcome of the delete is unknown/)).toBeInTheDocument();
+  expect(http.calls.filter((c: RecordedRequest) => c.path === '/_/api/admin/objects/jobs/7')).toHaveLength(1);
+  vi.useRealTimers();
+});
+
 test('another session\'s waiting delete gets no notice, and Ctrl+Z does not cancel it', async () => {
   function Viewer({ jobs }: { jobs: unknown[] }) {
     const toast = useToast();
