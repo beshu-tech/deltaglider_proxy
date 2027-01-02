@@ -64,9 +64,20 @@ test('the result names each backup entry that the restore skipped, with the reas
 test('a user restore says that a session of the admin password stays, not that every session ends', () => {
   const text = restoreSummaryLines(none, 'full').join(' ');
   expect(text).not.toMatch(/Every IAM session on this node ended/);
-  expect(text).toContain('A session that signed in with the admin password stays.');
+  expect(text).toContain('A session that signed in with the admin password stays');
   for (const m of RESTORE_IAM_MODES) {
     expect(m.help, m.iam).not.toMatch(/yours too/);
-    expect(m.help, m.iam).toContain('A session that signed in with the admin password stays.');
+    expect(m.help, m.iam).toContain('A session that signed in with the admin password stays');
   }
+});
+
+test('R63-4 the restore text names only the jobs that it stops: those of IAM and OIDC users, not those of the admin password', () => {
+  for (const m of RESTORE_IAM_MODES) {
+    expect(m.help, m.iam).not.toMatch(/stops every delete, copy and move job/);
+    expect(m.help, m.iam).toContain('The delete, copy and move jobs that these users started on this node stop');
+    expect(m.help, m.iam).toContain('A session that signed in with the admin password stays, and its jobs go on.');
+  }
+  const after = restoreSummaryLines(none, 'full').join(' ');
+  expect(after).not.toMatch(/every delete, copy and move job on this node stopped/);
+  expect(after).toContain('the delete, copy and move jobs that these users started on this node stopped. A session that signed in with the admin password stays, and its jobs go on.');
 });

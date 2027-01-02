@@ -33,7 +33,7 @@ export const RESTORE_MODES: { mode: ImportBackupMode; label: string; help: strin
 
 /** What every restore of users costs on this node; shown before and after it. */
 const RESTORE_ENDS_SESSIONS =
-  'A restore of users ends every session of an IAM user or an OIDC sign-in on this node, and stops every delete, copy and move job on this node. A session that signed in with the admin password stays. Sign in again and start the jobs again.';
+  'A restore of users ends every session of an IAM user or an OIDC sign-in on this node. The delete, copy and move jobs that these users started on this node stop, because each user gets a new node-local identity. A session that signed in with the admin password stays, and its jobs go on. Sign in again and start the stopped jobs again.';
 
 /** How an IAM-writing restore treats the users and groups that exist now. */
 export const RESTORE_IAM_MODES: { iam: ImportIamMode; label: string; help: string }[] = [
@@ -102,7 +102,7 @@ function restoreDidLines(result: ImportBackupResult, mode: ImportBackupMode): st
       ? ` ${plural(deletedUsers, 'user', 'users')} and ${plural(deletedGroups, 'group', 'groups')} that the backup does not hold were deleted.`
       : '';
   lines.push(imported + deleted);
-  lines.push('Every session of an IAM user or an OIDC sign-in on this node ended, and every delete, copy and move job on this node stopped. A session that signed in with the admin password stays. Sign in again and start the jobs again.');
+  lines.push('Every session of an IAM user or an OIDC sign-in on this node ended, and the delete, copy and move jobs that these users started on this node stopped. A session that signed in with the admin password stays, and its jobs go on. Sign in again and start the stopped jobs again.');
   return lines;
 }
 
