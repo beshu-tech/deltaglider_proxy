@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { bulkFailureSentence } from '../failureReason';
 import { cancelBulkJob, getBucketMaintenance, getBulkJob, startDeleteJob } from '../adminApi';
-import { ApiError, isNotFoundError } from '../errorHandling';
+import { ApiError, isFinalJobRead } from '../errorHandling';
 import type { ToastMessage } from '../kit/logic';
 import type { MaintenanceJobView } from '../maintenanceStatus';
 import { metaKeyLabel } from '../platform';
 import type { S3Object } from '../types';
 import {
-  UNDO_DELAY_SECS, deletedNothing, deletedTitle, newRequestId, notSentTitle, pendingDeletes, pendingTitle, resultTitle, sendFailure, settled, startedJob,
+  DELETE_OUTCOME_UNKNOWN, UNDO_DELAY_SECS, deletedNothing, deletedTitle, newRequestId, notSentTitle, pendingDeletes, pendingTitle, resultTitle, sendFailure, settled, startedJob,
   reportPlan, undoFailedTitle, undoOutcome, undoTitle, type UndoResult,
 } from './delayedDelete';
 import { formatClock } from '../dateTime';
@@ -142,8 +142,8 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
             return { ...job, reason: job.objects_failed > 0 ? bulkFailureSentence(failures) : null };
           }
         } catch (e) {
-          // A 404: this session may no longer read the job, so no later look sees its end.
-          if (isNotFoundError(e)) break;
+          // A 401, 403 or 404: this session may no longer read the job, so no later look sees its end.
+          if (isFinalJobRead(e)) break;
           // A failed look: the next one tries again; the last one says the outcome is unknown.
         }
         await pause(LOOK_MS);
@@ -151,7 +151,7 @@ export function useDelayedDelete({ toast, refresh, onSignIn }: Options) {
       if (alive.current) {
         mark(ids, { state: 'done' });
         refresh();
-        if (!quiet) say(jobId, 'The outcome of the delete is unknown; the list shows what the server holds');
+        if (!quiet) say(jobId, DELETE_OUTCOME_UNKNOWN);
       }
       return null;
     },

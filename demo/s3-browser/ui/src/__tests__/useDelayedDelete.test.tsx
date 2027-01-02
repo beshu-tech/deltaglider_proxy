@@ -94,12 +94,12 @@ test('a start that answers after the delay offers no Undo; the result comes when
   vi.useRealTimers();
 });
 
-test('a job that the session can no longer read ends the wait at once with a result toast, not after two minutes', async () => {
+for (const status of [404, 403, 401]) test(`a job that the session can no longer read (${status}) ends the wait at once with a result toast, not after two minutes`, async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   const pressed = Date.now();
   let answer: (r: Response) => void = () => {};
   http.on('POST', '/_/api/admin/jobs', () => new Promise<Response>((resolve) => (answer = resolve)));
-  http.on('GET', '/_/api/admin/objects/jobs/7', json({ error: 'gone', entity: 'job' }, 404));
+  http.on('GET', '/_/api/admin/objects/jobs/7', json({ error: 'gone', entity: 'job' }, status));
   function Spy() {
     const { start } = useDelayedDelete({ toast: useToast(), refresh: () => {}, onSignIn: () => {} });
     return <button onClick={() => void start('releases', [{ key: 'a.txt' }])}>delete</button>;

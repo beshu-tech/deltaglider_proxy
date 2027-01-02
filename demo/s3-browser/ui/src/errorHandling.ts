@@ -213,6 +213,9 @@ type S3LikeError = {
  * text; `status` (0 = no HTTP answer, as in XHR) and `code` carry the facts
  * code decides on, so no caller parses the message.
  */
+/** A job read that no later read can fix: the session ended (401), may not read the job (403) or the job is gone (404). */
+export const isFinalJobRead = (e: unknown): boolean => e instanceof ApiError && (e.status === 401 || e.status === 403 || e.status === 404);
+
 /** True for a 404 from the proxy or the S3 SDK (the thing asked for is not there). */
 export function isNotFoundError(e: unknown): boolean {
   if (e instanceof ApiError) return e.status === 404;

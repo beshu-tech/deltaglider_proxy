@@ -8,8 +8,9 @@
  */
 import { count } from './bulkBatches';
 import type { BulkJob } from './adminApi/bulkObjects';
+import { isFinalJobRead } from './errorHandling';
 import { bulkFailureSentence } from './failureReason';
-import { deletedTitle, resultTitle, settled } from './next/delayedDelete';
+import { DELETE_OUTCOME_UNKNOWN, deletedTitle, resultTitle, settled } from './next/delayedDelete';
 import type { RowId } from './rowKey';
 import { noun } from './utils';
 
@@ -100,11 +101,14 @@ export interface DeleteJobApi {
 
 /** Reads of a started delete job before the browser stops following it (about 10 minutes). */
 const FOLLOW_LOOKS = 600;
+/** Failed reads in a row (a gateway error, no answer) before the outcome counts as unknown. */
+const FOLLOW_MAX_FAILED_READS = 5;
 
 /**
  * Follow a started delete job to its end and say how it ended, with the same
  * sentence as the next UI (`resultTitle`): the count that failed, then why.
- * Null when no end was seen: the list shows what the server holds.
+ * A 401, 403 or 404 on a read, or a run of failed reads, ends the follow with the
+ * "outcome is unknown" warning. Null when the looks ran out: the list shows what the server holds.
  */
 export async function followDeleteJob(
   jobId: number,
@@ -112,12 +116,15 @@ export async function followDeleteJob(
   api: DeleteJobApi,
   { pollMs = 1000, looks = FOLLOW_LOOKS }: { pollMs?: number; looks?: number } = {},
 ): Promise<{ type: 'success' | 'warning'; text: string } | null> {
+  let failedReads = 0;
   for (let look = 0; look < looks; look++) {
     await api.wait(pollMs);
     let view: BulkJob;
     try {
       view = await api.get(jobId);
-    } catch {
+      failedReads = 0;
+    } catch (e) {
+      if (isFinalJobRead(e) || ++failedReads >= FOLLOW_MAX_FAILED_READS) return { type: 'warning', text: DELETE_OUTCOME_UNKNOWN };
       continue;
     }
     if (!settled(view.job.status)) continue;

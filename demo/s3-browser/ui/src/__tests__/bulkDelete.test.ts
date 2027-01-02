@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { bulkDeleteConfirm, deleteJobMessage, followDeleteJob } from '../bulkDelete';
 import type { BulkJob } from '../adminApi/bulkObjects';
+import { ApiError } from '../errorHandling';
 
 // A bulk delete counts the selection in the browser, asks with the exact
 // number, then starts a server job (it survives closing the tab). These are
@@ -85,4 +86,41 @@ test('a delete that went through ends with the count; a running job is followed;
 
 test('a job that never ends in the looks the browser takes ends with no message', async () => {
   assert.equal(await followDeleteJob(5, 2, api(view({ status: 'running' })), { looks: 3 }), null);
+});
+
+// R65-1: a status read that the session may no longer make ends the follow at once.
+const failing = (status: number) => {
+  let reads = 0;
+  return {
+    reads: () => reads,
+    api: {
+      get: async (): Promise<BulkJob> => {
+        reads++;
+        throw new ApiError('refused', status);
+      },
+      wait: async () => {},
+    },
+  };
+};
+
+for (const status of [401, 403, 404]) {
+  test(`a ${status} on the status read stops the follow after one read and says the outcome is unknown`, async () => {
+    const f = failing(status);
+    const end = await followDeleteJob(5, 700, f.api, { looks: 600 });
+    assert.equal(f.reads(), 1);
+    assert.deepEqual(end, { type: 'warning', text: 'The outcome of the delete is unknown; the list shows what the server holds' });
+  });
+}
+
+test('transient read errors are retried a few times, then the outcome is unknown', async () => {
+  const f = failing(503);
+  const end = await followDeleteJob(5, 700, f.api, { looks: 600 });
+  assert.ok(f.reads() > 1 && f.reads() <= 10, `reads: ${f.reads()}`);
+  assert.equal(end?.type, 'warning');
+});
+
+test('a transient error between good reads does not end the follow', async () => {
+  const seq: Array<BulkJob | Error> = [new ApiError('x', 503), view({ status: 'running' }), new ApiError('x', 503), view({ objects_done: 2 })];
+  const api = { get: async () => { const n = seq.shift()!; if (n instanceof Error) throw n; return n; }, wait: async () => {} };
+  assert.deepEqual(await followDeleteJob(5, 2, api), { type: 'success', text: '2 objects deleted' });
 });
