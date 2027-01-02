@@ -281,7 +281,7 @@ pub fn iam_mode_conflict(
 #[path = "upload_coalescer.rs"]
 mod upload_coalescer;
 
-/// What the upload worker needs, owned: it runs in its own task ([`upload_coalescer::spawn`]).
+/// What the upload worker needs, owned: the worker runs in a task of its own.
 pub struct UploadCtx {
     config_db: Option<Arc<Mutex<ConfigDb>>>,
     db_key: String,
@@ -353,7 +353,7 @@ pub struct ConfigDbSync {
 }
 
 impl ConfigDbSync {
-    /// Record a change to upload; the one upload worker ([`upload_coalescer::spawn`]) uploads it.
+    /// Record a change to upload; the one upload worker (in a task of its own) uploads it.
     pub fn request_upload(self: &Arc<Self>, ctx: UploadCtx, context: &'static str) {
         if let Some(worker) = self.uploads.trigger() {
             upload_coalescer::spawn(self, worker, ctx, context);
