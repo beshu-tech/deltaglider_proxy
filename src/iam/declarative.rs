@@ -688,23 +688,17 @@ fn load_current_iam(db: &ConfigDb) -> Result<CurrentIam, String> {
 }
 
 /// Pure: the external users with an active link after this apply: a link whose
-/// provider the incoming YAML declares (enabled or not) with the link's issuer.
+/// provider the incoming YAML declares, enabled or not, of any issuer (an admin
+/// removes an account left on an old issuer).
 fn users_with_active_links(yaml: &DeclarativeIam, db: &CurrentIam) -> HashSet<i64> {
-    let issuers: HashMap<&str, IssuerId> = yaml
+    let declared: HashSet<&str> = yaml
         .auth_providers
         .iter()
-        .map(|p| {
-            let iss = IssuerId::parse(p.issuer_url.as_deref().unwrap_or_default());
-            (p.name.as_str(), iss)
-        })
+        .map(|p| p.name.as_str())
         .collect();
     db.external_identities
         .iter()
-        .filter(|l| {
-            issuers
-                .get(l.provider.as_str())
-                .is_some_and(|iss| *iss == IssuerId::parse(&l.issuer))
-        })
+        .filter(|l| declared.contains(l.provider.as_str()))
         .filter_map(|l| db.users.iter().find(|u| u.name == l.user).map(|u| u.id))
         .collect()
 }
@@ -2583,8 +2577,8 @@ mod tests {
         }
     }
 
-    /// An external user with no active link (provider gone or other issuer)
-    /// is deleted; with what an admin gave it, the delete is destructive and listed.
+    /// An external user with no active link (provider gone) is deleted; with what an
+    /// admin gave it, the delete is destructive and listed. A link of an old issuer keeps it.
     #[test]
     fn diff_deletes_an_external_user_with_no_active_link() {
         let users = vec![
@@ -2607,31 +2601,27 @@ mod tests {
             "bob",
             true,
         );
-        for (what, yaml) in [
-            ("no provider", DeclarativeIam::default()),
-            ("another issuer", {
-                yaml.auth_providers[0].issuer_url = Some("https://other.example".into());
-                yaml.clone()
-            }),
-        ] {
-            let diff = diff_iam(&yaml, &current).unwrap();
-            assert_eq!(
-                diff.users_to_delete,
-                vec![(5, "bob".to_string()), (6, "carol".to_string())],
-                "{what}: a banned user stays"
-            );
-            assert_eq!(diff.external_user_deletes, vec![5], "{what}");
-            assert_eq!(
-                diff.external_grants_stripped,
-                vec![(6, "user 'carol': group(s) readers".to_string())],
-                "{what}"
-            );
-            assert_eq!(
-                diff.local_user_delete_count(),
-                1,
-                "{what}: the boot refuses"
-            );
-        }
+        let what = "no provider";
+        let diff = diff_iam(&DeclarativeIam::default(), &current).unwrap();
+        assert_eq!(
+            diff.users_to_delete,
+            vec![(5, "bob".to_string()), (6, "carol".to_string())],
+            "{what}: a banned user stays"
+        );
+        assert_eq!(diff.external_user_deletes, vec![5], "{what}");
+        assert_eq!(
+            diff.external_grants_stripped,
+            vec![(6, "user 'carol': group(s) readers".to_string())],
+            "{what}"
+        );
+        assert_eq!(
+            diff.local_user_delete_count(),
+            1,
+            "{what}: the boot refuses"
+        );
+        yaml.auth_providers[0].issuer_url = Some("https://other.example".into());
+        let diff = diff_iam(&yaml, &current).unwrap();
+        assert_eq!(diff.users_to_delete, vec![(6, "carol".to_string())]);
     }
 
     #[test]

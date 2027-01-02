@@ -1351,9 +1351,11 @@ async fn declarative_issuer_move(rename: bool) {
         "apply: {}",
         r.text().await.unwrap()
     );
-    assert!(
+    // A rename removes the provider and its links: a user with no link and no grant goes.
+    assert_eq!(
         users().await.iter().any(|u| u["name"] == name),
-        "the apply dropped the user"
+        !rename,
+        "the apply kept or dropped the wrong user"
     );
 
     assert_eq!(session_status().await, 401, "the old session still acts");

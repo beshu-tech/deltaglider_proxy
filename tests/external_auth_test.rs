@@ -665,7 +665,7 @@ async fn test_backup_includes_providers_and_rules() {
     assert!(resp.status().is_success());
     let backup: serde_json::Value = resp.json().await.unwrap();
 
-    assert_eq!(backup["version"], 2);
+    assert_eq!(backup["version"], 3);
     assert!(!backup["auth_providers"].as_array().unwrap().is_empty());
     assert!(!backup["mapping_rules"].as_array().unwrap().is_empty());
     assert_eq!(backup["auth_providers"][0]["name"], "google");
