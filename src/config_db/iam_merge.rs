@@ -248,31 +248,77 @@ pub(crate) fn ext_uid(provider_uid: &str, issuer: &str, sub: &str) -> String {
     format!("e-{}", &n[2..])
 }
 
-/// Pure: the name of the user that a sign-in creates: the display name with
-/// each character outside the IAM name rule as `-` (runs collapsed, ends
-/// trimmed, `user` when nothing is left), cut to fit, then `-` + 12 hex of
-/// sha256(uid). A function of the identity that passes the IAM name rule.
-pub(crate) fn ext_name(head: &str, uid: &str) -> String {
+/// Pure: the name of the user that a sign-in creates: the display name, else the
+/// local part of `email`, else `user`, as a safe head (see [`safe_name_head`]),
+/// then `-` + 12 hex of sha256(uid). A function of the identity that passes the IAM name rule.
+pub(crate) fn ext_name(display: &str, email: Option<&str>, uid: &str) -> String {
     use sha2::{Digest, Sha256};
     let suffix = format!("-{}", &hex::encode(Sha256::digest(uid.as_bytes()))[..12]);
     let keep = crate::names::NAME_MAX_LEN.saturating_sub(suffix.chars().count());
-    let mut safe = String::with_capacity(head.len());
-    for c in head.chars() {
-        let c = if crate::api::admin::users::is_user_name_char(c) {
-            c
-        } else {
-            '-'
-        };
+    let local = email.map(|e| e.rsplit_once('@').map_or(e, |(l, _)| l));
+    let head = [Some(display), local]
+        .into_iter()
+        .flatten()
+        .map(|h| safe_name_head(h, keep))
+        .find(|h| !h.is_empty())
+        .unwrap_or_else(|| "user".to_string());
+    format!("{head}{suffix}")
+}
+
+/// Latin-1 letters U+00C0..=U+00FF as one ASCII letter (`-`: none or two, see [`fold_to_ascii`]).
+const LATIN_1_FOLD: &[u8; 64] = b"AAAAAA-CEEEEIIIIDNOOOOO-OUUUUY--aaaaaa-ceeeeiiiidnooooo-ouuuuy-y";
+/// Latin Extended-A U+0100..=U+017F, the same way.
+const LATIN_EXT_A_FOLD: &[u8; 128] = b"AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIi--JjKkkLlLlLlLlLlNnNnNnnNnOoOoOo--RrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzs";
+
+/// Pure: `c` as one or two ASCII letters when it is a Latin letter with an accent or a ligature.
+fn fold_to_ascii(c: char) -> Option<(char, Option<char>)> {
+    let two = |a, b| Some((a, Some(b)));
+    match c {
+        'Æ' => two('A', 'E'),
+        'æ' => two('a', 'e'),
+        'Þ' => two('T', 'H'),
+        'þ' => two('t', 'h'),
+        'ß' => two('s', 's'),
+        'Ĳ' => two('I', 'J'),
+        'ĳ' => two('i', 'j'),
+        'Œ' => two('O', 'E'),
+        'œ' => two('o', 'e'),
+        _ => {
+            let cp = c as usize;
+            let b = match cp {
+                0xC0..=0xFF => LATIN_1_FOLD[cp - 0xC0],
+                0x100..=0x17F => LATIN_EXT_A_FOLD[cp - 0x100],
+                _ => return None,
+            };
+            (b != b'-').then_some((char::from(b), None))
+        }
+    }
+}
+
+/// Pure: `text` with accents folded to ASCII, combining marks dropped, each other
+/// character outside the IAM name rule as `-` (runs collapsed, ends trimmed), cut to `keep`.
+fn safe_name_head(text: &str, keep: usize) -> String {
+    fn push(safe: &mut String, c: char) {
         if !(c == '-' && safe.ends_with('-')) {
             safe.push(c);
         }
     }
-    let safe: String = safe.trim_matches('-').chars().take(keep).collect();
-    let head = match safe.trim_end_matches('-') {
-        "" | "." | ".." => "user",
-        h => h,
-    };
-    format!("{head}{suffix}")
+    let mut safe = String::with_capacity(text.len());
+    for c in text.chars() {
+        if ('\u{300}'..='\u{36F}').contains(&c) {
+            continue;
+        }
+        if let Some((a, b)) = fold_to_ascii(c) {
+            push(&mut safe, a);
+            b.into_iter().for_each(|b| push(&mut safe, b));
+        } else if crate::api::admin::users::is_user_name_char(c) {
+            push(&mut safe, c);
+        } else {
+            push(&mut safe, '-');
+        }
+    }
+    let cut: String = safe.trim_matches('-').chars().take(keep).collect();
+    cut.trim_end_matches('-').to_string()
 }
 
 fn is_hex32(t: &str) -> bool {
@@ -2029,7 +2075,7 @@ mod tests {
     #[test]
     fn ext_name_passes_the_iam_name_rule_for_any_display_name() {
         let uid = "e-0123456789abcdef0123456789abcdef";
-        let tag = &ext_name("x", uid)[1..];
+        let tag = &ext_name("x", None, uid)[1..];
         for (display, head) in [
             ("a b c", "a-b-c"),
             ("<b>x</b>", "b-x-b"),
@@ -2038,8 +2084,9 @@ mod tests {
             ("$$", "user"),
             ("", "user"),
             ("日本", "user"),
+            ("..", ".."),
         ] {
-            let name = ext_name(display, uid);
+            let name = ext_name(display, None, uid);
             assert_eq!(name, format!("{head}{tag}"), "display {display:?}");
             assert_eq!(
                 crate::api::admin::users::user_name_error(&name),
@@ -2047,13 +2094,43 @@ mod tests {
                 "{name}"
             );
         }
-        let long = ext_name(&"ab ".repeat(40), uid);
+        let long = ext_name(&"ab ".repeat(40), None, uid);
         assert_eq!(
             crate::api::admin::users::user_name_error(&long),
             None,
             "{long}"
         );
         assert!(long.ends_with(tag));
+    }
+
+    /// Accented Latin letters fold to ASCII; a display name with none left falls back to the email local part.
+    #[test]
+    fn ext_name_folds_accents_and_falls_back_to_the_email() {
+        let uid = "e-0123456789abcdef0123456789abcdef";
+        let tag = &ext_name("x", None, uid)[1..];
+        for (display, email, head) in [
+            ("Élodie Dupont", None, "Elodie-Dupont"),
+            ("E\u{301}lodie", None, "Elodie"),
+            ("Łukasz Żółć", None, "Lukasz-Zolc"),
+            ("Straße Æsir", None, "Strasse-AEsir"),
+            ("日本 太郎", Some("taro.yamada@example.jp"), "taro.yamada"),
+            ("日本", Some("José@example.com"), "Jose"),
+            ("日本", Some("日本@example.jp"), "user"),
+            ("日本", None, "user"),
+            ("Ana", Some("other@example.com"), "Ana"),
+        ] {
+            let name = ext_name(display, email, uid);
+            assert_eq!(
+                name,
+                format!("{head}{tag}"),
+                "display {display:?} email {email:?}"
+            );
+            assert_eq!(
+                crate::api::admin::users::user_name_error(&name),
+                None,
+                "{name}"
+            );
+        }
     }
 
     fn perm(resource: &str) -> Permission {

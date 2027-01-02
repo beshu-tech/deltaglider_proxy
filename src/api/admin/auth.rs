@@ -2027,7 +2027,9 @@ fn session_actor_label(method: &AuthMethod, iam: &IamState) -> String {
         } => index
             .and_then(|i| i.resolve_user(user))
             .map(|u| u.name.clone())
-            .unwrap_or_else(|| crate::config_db::iam_merge::ext_name(provider_name, user.uid())),
+            .unwrap_or_else(|| {
+                crate::config_db::iam_merge::ext_name(provider_name, None, user.uid())
+            }),
         AuthMethod::IamBrowserLift { user } => format!("iam:{}", user.access_key_id()),
         AuthMethod::OpenLift => "anonymous".to_string(),
     }
@@ -2437,7 +2439,7 @@ mod tests {
         };
         assert_eq!(
             session_actor_label(&method, &IamState::deny_all()),
-            crate::config_db::iam_merge::ext_name("corp", uid)
+            crate::config_db::iam_merge::ext_name("corp", None, uid)
         );
     }
 

@@ -960,7 +960,7 @@ impl ConfigDb {
     }
 
     /// First sign-in of a link key: the user and its link as one unit. The user
-    /// takes `ext_uid` of the key and `ext_name(display, uid)`, so every node makes
+    /// takes `ext_uid` of the key and `ext_name(display, email, uid)`, so every node makes
     /// the same row. A row that already holds the uid is the person's row: an
     /// external row with no link is linked again (re-attach); any other holder,
     /// and a name that another row holds, refuses (`Refused`).
@@ -995,9 +995,14 @@ impl ConfigDb {
             )
             .optional()?;
         let user_id = match holder {
-            None => {
-                Self::insert_signed_in_user(&tx, &uid, display, access_key_id, secret_access_key)?
-            }
+            None => Self::insert_signed_in_user(
+                &tx,
+                &uid,
+                display,
+                email,
+                access_key_id,
+                secret_access_key,
+            )?,
             // A stand-in key is replaced by the caller, after its disabled check.
             Some((id, source, _)) => {
                 let links: i64 = tx.query_row(
@@ -1037,11 +1042,12 @@ impl ConfigDb {
         tx: &rusqlite::Connection,
         uid: &str,
         display: &str,
+        email: Option<&str>,
         access_key_id: &str,
         secret_access_key: &str,
     ) -> Result<i64, ConfigDbError> {
         crate::iam::UsableSecret::new(secret_access_key)?;
-        let name = super::iam_merge::ext_name(display, uid);
+        let name = super::iam_merge::ext_name(display, email, uid);
         let taken: bool = tx.query_row(
             "SELECT count(*) > 0 FROM users WHERE name = ?1",
             params![name],
